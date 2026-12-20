@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Katydid launcher mark. Source of truth for the adaptive icon foreground. -->
+  <g>
+    <path d="M268 146 Q324 72 370 48" fill="none" stroke="#15161a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M286 196 L340 150 L348 110" fill="none" stroke="#15161a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M300 276 L410 260 L454 290" fill="none" stroke="#15161a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M300 244 L398 300" fill="none" stroke="#15161a" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M398 300 L338 470" fill="none" stroke="#15161a" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="matrix(-1 0 0 1 512 0)">
+    <path d="M268 146 Q324 72 370 48" fill="none" stroke="#15161a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M286 196 L340 150 L348 110" fill="none" stroke="#15161a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M300 276 L410 260 L454 290" fill="none" stroke="#15161a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M300 244 L398 300" fill="none" stroke="#15161a" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M398 300 L338 470" fill="none" stroke="#15161a" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <defs>
+    <clipPath id="wing">
+      <path d="M256 206 Q314 300 256 452 Q198 300 256 206 Z"/>
+    </clipPath>
+  </defs>
+  <path d="M214 186 Q256 176 298 186 L290 238 Q256 230 222 238 Z" fill="#15161a"/>
+  <path d="M256 206 Q314 300 256 452 Q198 300 256 206 Z" fill="#15161a"/>
+  <g clip-path="url(#wing)">
+    <path d="M256 226 L256 440" fill="none" stroke="#e01e2b" stroke-width="7" stroke-linecap="round"/>
+    <g>
+      <path d="M256 262 L295 292" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+      <path d="M256 300 L299 334" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+      <path d="M256 338 L293 374" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+      <path d="M256 376 L283 410" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+    </g>
+    <g transform="matrix(-1 0 0 1 512 0)">
+      <path d="M256 262 L295 292" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+      <path d="M256 300 L299 334" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+      <path d="M256 338 L293 374" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+      <path d="M256 376 L283 410" fill="none" stroke="#e01e2b" stroke-width="6" stroke-linecap="round"/>
+    </g>
+  </g>
+  <ellipse cx="256" cy="168" rx="34" ry="30" fill="#15161a"/>
+  <circle cx="240" cy="161" r="11" fill="#e01e2b"/>
+  <circle cx="272" cy="161" r="11" fill="#e01e2b"/>
+  <circle cx="240" cy="161" r="4.5" fill="#15161a"/>
+  <circle cx="272" cy="161" r="4.5" fill="#15161a"/>
+</svg>
