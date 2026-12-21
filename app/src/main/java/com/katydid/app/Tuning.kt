@@ -5,9 +5,15 @@ import androidx.compose.ui.graphics.Color
 /**
  * The single tuning block for Katydid's proximity behaviour.
  *
- * Every distance threshold, banner colour, Overpass budget and haptic pattern
+ * Every distance threshold, banner colour, network setting and haptic pattern
  * lives here. Nothing elsewhere in the app should hard-code a metre value or a
  * colour — if you want to retune the alert, this is the only file to touch.
+ *
+ * Note what is deliberately NOT here any more: Overpass. As of Stage 4 the app
+ * performs no per-location query of any kind. The only URL it knows is
+ * [DATASET_URL], which is byte-identical for every user and carries nothing
+ * about where they are. Overpass now lives exclusively in the build-time
+ * harvester at `tools/build-camera-dataset/`.
  */
 object Tuning {
 
@@ -35,45 +41,56 @@ object Tuning {
     const val MARKER_BODY_DP = 5.0f
     const val MARKER_LENS_DP = 2.2f
 
-    // ---- Overpass budget: be a good citizen of a free, shared API ----
+    // ---- On-device dataset ----
     /**
-     * Tried strictly in order, falling through on any failure. The reference
-     * instance (overpass-api.de) answers HTTP 502/504 under load, which is
-     * enough to block all camera data on its own, so the mirrors are what
-     * actually keep the feed alive.
+     * The static camera dataset. The same URL for every install, requested
+     * with no parameters, no body and no identifying header — so the request
+     * reveals nothing beyond "somebody fetched the public dataset".
      *
-     * **Only ever add planet-wide instances here.** A regional instance is
-     * worse than a dead one: it answers 200 with valid JSON and an empty
-     * element list for anywhere outside its extract, which this app would read
-     * as "no cameras near you" and show as a green Clear. Measured on
-     * 2026-12-20, `overpass.osm.ch` returns `elements: []` for central London
-     * while `maps.mail.ru` returns 509 for the same query — so osm.ch is
-     * deliberately NOT in this list.
+     * TODO after merge: repoint the branch segment at the repository's default
+     * branch once this stage lands, so the URL stops tracking a feature branch.
      */
-    val OVERPASS_ENDPOINTS = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter",
-    )
+    const val DATASET_URL =
+        "https://raw.githubusercontent.com/Enkryptedx/katydid/stage4-ondevice-data/data/cameras-us.json"
 
-    /** Short pause before falling through to the next endpoint. */
-    const val ENDPOINT_BACKOFF_MS = 400L
+    /** Cached inside app-private storage (`filesDir`), never external storage. */
+    const val DATASET_FILENAME = "cameras-us.json"
 
-    const val SEARCH_RADIUS_METERS = 3000
-    const val OVERPASS_TIMEOUT_SECONDS = 25
+    /** Re-download once the cached copy is older than this. */
+    const val DATASET_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
 
-    /** Hard floor between two Overpass requests, however they were triggered. */
-    const val MIN_FETCH_INTERVAL_MS = 30_000L
+    /** Refuse an implausibly small body rather than caching an error page. */
+    const val DATASET_MIN_BYTES = 2048L
 
-    /** A routine fix only re-queries once the user has moved this far. */
-    const val REFETCH_AFTER_MOVE_METERS = 1000.0
+    // ---- Local matching ----
+    /**
+     * How far out the nearest-camera search looks. Anything beyond this is
+     * reported as "no camera nearby" rather than a precise large distance,
+     * which keeps the bounding-box prefilter small.
+     */
+    const val NEAREST_SEARCH_METERS = 5000.0
 
+    /** Cameras drawn on the map around the user. */
+    const val MARKER_RADIUS_METERS = 3000.0
+
+    /** Hard cap on markers handed to the overlay, to bound a dense downtown. */
+    const val MARKER_LIMIT = 3000
+
+    /** Re-run the local match only after the user has moved this far. */
+    const val REMATCH_AFTER_MOVE_METERS = 25.0
+
+    // ---- Network (dataset download only) ----
     const val CONNECT_TIMEOUT_MS = 15_000
-    const val READ_TIMEOUT_MS = 30_000
+    const val READ_TIMEOUT_MS = 60_000
 
     // ---- Map motion and bounds ----
     const val RECENTER_ZOOM = 17.0
     const val INITIAL_ZOOM = 4.0
+
+    /**
+     * One animated move (pan + zoom together) rather than a snap then a pan.
+     */
+    const val RECENTER_ANIMATION_MS = 900L
 
     /**
      * Floor the zoom so the viewport can never be wider than one world. Below
@@ -81,9 +98,6 @@ object Tuning {
      * map, which is both confusing and makes camera dots appear to duplicate.
      */
     const val MIN_ZOOM = 3.0
-
-    /** One animated move (pan + zoom together) rather than a snap then a pan. */
-    const val RECENTER_ANIMATION_MS = 900L
 
     // ---- Haptics: fired only on escalation, never continuously ----
     /** Entering AMBER: one short pulse. */
