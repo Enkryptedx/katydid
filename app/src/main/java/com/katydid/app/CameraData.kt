@@ -21,6 +21,55 @@ import kotlin.math.cos
 import kotlin.math.max
 
 /**
+ * The four buckets the user can switch on and off.
+ *
+ * OpenStreetMap's `surveillance:type` is free text and the harvested dataset
+ * carries well over thirty distinct spellings (`ALPR`, `alpr`, `ALRP`,
+ * `camera;radar`, `gun_shot_detection`, `SC511`, …). Collapsing them here
+ * once, at parse time, keeps the free text out of every later scan.
+ */
+enum class CameraKind(val label: String, val shortLabel: String) {
+    ALPR("Plate reader (ALPR)", "plate readers"),
+    CAMERA("Camera", "cameras"),
+    GUNSHOT("Gunshot detector", "gunshot detectors"),
+    OTHER("Other / unspecified", "other"),
+}
+
+/**
+ * Sorts one raw `surveillance:type` string into a [CameraKind].
+ *
+ * Order matters: a node tagged `ALPR;camera` is a plate reader that also
+ * happens to be a camera, and the plate reader is the part worth warning
+ * about, so plate-reader and gunshot matches are tested before the generic
+ * camera match.
+ *
+ * Values that only describe the *zone* (`public`, `private`, `outdoor`,
+ * `indoor`) say nothing about the device, so they land in [CameraKind.OTHER]
+ * rather than being promoted to a camera we were never told about.
+ */
+fun classifyCameraType(type: String?): CameraKind {
+    val value = type?.lowercase()?.trim()
+    if (value.isNullOrEmpty()) return CameraKind.OTHER
+    // "alrp" is a recurring transposition in the source data; "anpr" is the
+    // British spelling of the same device.
+    if (value.contains("alpr") || value.contains("alrp") || value.contains("anpr")) {
+        return CameraKind.ALPR
+    }
+    if (value.contains("gunshot") || value.contains("gun_shot") ||
+        value.contains("gun shot") || value.contains("shotspotter")
+    ) {
+        return CameraKind.GUNSHOT
+    }
+    if (value.contains("camera") || value.contains("webcam") ||
+        value.contains("ptz") || value.contains("pan tilt zoom") ||
+        value.contains("red_light") || value.contains("traffic")
+    ) {
+        return CameraKind.CAMERA
+    }
+    return CameraKind.OTHER
+}
+
+/**
  * One mapped surveillance camera, as drawn on the map.
  *
  * This is public OpenStreetMap data, not user data. The user's own position is
@@ -30,6 +79,18 @@ data class SurveillanceCamera(
     val latitude: Double,
     val longitude: Double,
     val type: String?,
+    val kind: CameraKind,
+)
+
+/**
+ * One viewport scan: the capped set to draw, plus the true total in view.
+ *
+ * Both come out of a single pass, because the count is only honest if it is
+ * measured over the same filter and the same bounds as the dots.
+ */
+data class CameraViewport(
+    val cameras: List<SurveillanceCamera>,
+    val total: Int,
 )
 
 /** Great-circle distance in metres, via the platform's own implementation. */
@@ -61,6 +122,7 @@ class CameraIndex(
     private val lats: DoubleArray,
     private val lons: DoubleArray,
     private val types: Array<String?>,
+    private val kinds: ByteArray,
 ) {
     val size: Int get() = lats.size
 
@@ -84,25 +146,51 @@ class CameraIndex(
         return if (best <= maxMeters) best else null
     }
 
-    /** Cameras within [radiusMeters], for drawing. Capped at [limit]. */
-    fun within(
-        userLat: Double,
-        userLon: Double,
-        radiusMeters: Double,
+    /**
+     * Everything inside the current map viewport whose kind is switched on,
+     * capped at [limit] for drawing, alongside the uncapped total.
+     *
+     * A plain linear pass: at ~200k points the comparisons are primitive
+     * doubles and a full scan costs a couple of milliseconds, which is cheaper
+     * than maintaining a spatial tree that would have to be rebuilt on every
+     * dataset refresh.
+     */
+    fun inBounds(
+        south: Double,
+        north: Double,
+        west: Double,
+        east: Double,
+        allowed: Set<CameraKind>,
         limit: Int,
-    ): List<SurveillanceCamera> {
-        val latDelta = radiusMeters / METERS_PER_DEGREE_LAT
-        val lonDelta = radiusMeters / lonMetersPerDegree(userLat)
+    ): CameraViewport {
+        if (allowed.isEmpty()) return CameraViewport(emptyList(), 0)
+        // osmdroid reports a box that straddles the antimeridian as west > east.
+        val wraps = west > east
         val found = ArrayList<SurveillanceCamera>(64)
+        var total = 0
         for (index in lats.indices) {
-            if (found.size >= limit) break
-            if (abs(lats[index] - userLat) > latDelta) continue
-            if (longitudeDelta(lons[index], userLon) > lonDelta) continue
-            if (metersBetween(userLat, userLon, lats[index], lons[index]) > radiusMeters) continue
-            found += SurveillanceCamera(lats[index], lons[index], types[index])
+            val latitude = lats[index]
+            if (latitude < south || latitude > north) continue
+            val longitude = lons[index]
+            val inside = if (wraps) {
+                longitude >= west || longitude <= east
+            } else {
+                longitude >= west && longitude <= east
+            }
+            if (!inside) continue
+            if (CameraKind.entries[kinds[index].toInt()] !in allowed) continue
+            total++
+            if (found.size < limit) found += cameraAt(index)
         }
-        return found
+        return CameraViewport(found, total)
     }
+
+    private fun cameraAt(index: Int) = SurveillanceCamera(
+        latitude = lats[index],
+        longitude = lons[index],
+        type = types[index],
+        kind = CameraKind.entries[kinds[index].toInt()],
+    )
 
     private fun lonMetersPerDegree(latitude: Double): Double =
         max(METERS_PER_DEGREE_LAT * cos(Math.toRadians(latitude)), 1.0)
@@ -123,6 +211,7 @@ class CameraIndex(
             var lats = DoubleArray(4096)
             var lons = DoubleArray(4096)
             var types = arrayOfNulls<String>(4096)
+            var kinds = ByteArray(4096)
             var count = 0
             // Camera types repeat heavily ("ALPR", "camera"); interning keeps
             // one copy of each instead of 100k equal strings.
@@ -156,16 +245,25 @@ class CameraIndex(
                             lats = lats.copyOf(grown)
                             lons = lons.copyOf(grown)
                             types = types.copyOf(grown)
+                            kinds = kinds.copyOf(grown)
                         }
                         lats[count] = latitude
                         lons[count] = longitude
                         types[count] = type
+                        // Classified once here, so no viewport scan or filter
+                        // check ever touches the raw string again.
+                        kinds[count] = classifyCameraType(type).ordinal.toByte()
                         count++
                     }
                     reader.endArray()
                 }
             }
-            return CameraIndex(lats.copyOf(count), lons.copyOf(count), types.copyOf(count))
+            return CameraIndex(
+                lats.copyOf(count),
+                lons.copyOf(count),
+                types.copyOf(count),
+                kinds.copyOf(count),
+            )
         }
     }
 }

@@ -70,12 +70,20 @@ sideloading needs "install from unknown sources" for whichever app delivers it.
 
 ## Prebuilt sideload APKs
 
-Tracked in [`dist/`](dist/) for direct download:
+Tracked in [`dist/`](dist/) for direct download.
+
+**`dist/katydid-debug.apk` is always the current build** — the filename does
+not change between versions, so the same link always serves the latest APK.
+Check `versionName` with `aapt dump badging` if you need to know which build
+you are holding.
 
 | Build | File |
 | --- | --- |
+| **Current (0.4.2 — marker/filter polish)** | **`dist/katydid-debug.apk`** |
 | Stage 1 — green banner only | `dist/katydid-stage1-debug.apk` |
 | Stage 2 — map + foreground location | `dist/katydid-stage2-debug.apk` |
+| Stage 3 — camera proximity alerts | `dist/katydid-stage3-debug.apk` |
+| Stage 4 — on-device matching | `dist/katydid-stage4-debug.apk` |
 
 ## Attribution
 

@@ -36,10 +36,52 @@ object Tuning {
     // ---- Camera marker, drawn deliberately unlike the blue "you" marker ----
     val MarkerHalo = Color(0xFFFFFFFF)
     val MarkerBody = Color(0xFF0F172A)
-    val MarkerLens = Color(0xFF22D3EE)
     const val MARKER_HALO_DP = 7.0f
     const val MARKER_BODY_DP = 5.0f
     const val MARKER_LENS_DP = 2.2f
+
+    /**
+     * One lens colour per kind, so the filter toggles are legible on the map
+     * itself rather than only in the menu. All four stay clear of the blue
+     * "you are here" dot.
+     */
+    val LensAlpr = Color(0xFFFFB020)
+    val LensCamera = Color(0xFF22D3EE)
+    val LensGunshot = Color(0xFFF472B6)
+    val LensOther = Color(0xFFB9C2CC)
+
+    /** Ring drawn around the camera whose info popup is open. */
+    val MarkerSelected = Color(0xFFFFFFFF)
+    const val MARKER_SELECTED_RING_DP = 11.0f
+    const val MARKER_SELECTED_STROKE_DP = 2.0f
+
+    /** Finger-sized tap target around a dot, independent of the drawn radius. */
+    const val MARKER_TAP_SLOP_DP = 22.0f
+
+    // ---- "You are here" dot: a filled blue circle with a thin white outline ----
+    val LocationDotFill = Color(0xFF1D7FF2)
+    val LocationDotOutline = Color(0xFFFFFFFF)
+
+    /** Accuracy circle, drawn by the overlay underneath the dot. */
+    val LocationAccuracy = Color(0xFF1D7FF2)
+    const val LOCATION_DOT_RADIUS_DP = 7.0f
+    const val LOCATION_DOT_OUTLINE_DP = 2.5f
+
+    /** Soft drop shadow, so the dot reads on light and dark tiles alike. */
+    const val LOCATION_DOT_SHADOW_DP = 3.0f
+
+    // ---- Viewport-driven markers and the "cameras in view" count ----
+    /**
+     * Map moves arrive continuously while a finger is down; coalesce them so
+     * the dataset is scanned once per gesture rather than once per frame.
+     */
+    const val VIEWPORT_DEBOUNCE_MS = 220L
+
+    /**
+     * Grace period after a programmatic re-centre before the viewport is
+     * re-read, so the count reflects where the animation landed.
+     */
+    const val VIEWPORT_SETTLE_MS = 300L
 
     // ---- On-device dataset ----
     /**
@@ -70,10 +112,15 @@ object Tuning {
      */
     const val NEAREST_SEARCH_METERS = 5000.0
 
-    /** Cameras drawn on the map around the user. */
-    const val MARKER_RADIUS_METERS = 3000.0
-
-    /** Hard cap on markers handed to the overlay, to bound a dense downtown. */
+    /**
+     * Hard cap on markers handed to the overlay, to bound a dense downtown.
+     *
+     * Markers now follow the map viewport rather than a fixed radius around
+     * the user, so this is the only bound on how many dots one draw pass can
+     * be asked for. The "cameras in view" count is deliberately NOT capped by
+     * it — the count is measured over the whole dataset so it stays true even
+     * where the draw list is full.
+     */
     const val MARKER_LIMIT = 3000
 
     /** Re-run the local match only after the user has moved this far. */
