@@ -1,0 +1,104 @@
+package com.katydid.app
+
+import android.location.Location
+import androidx.compose.ui.graphics.Color
+import kotlin.math.roundToInt
+
+/**
+ * Ordered by severity — the ordinal is what the haptics use to tell an
+ * escalation from a de-escalation.
+ */
+enum class AlertLevel { UNKNOWN, CLEAR, AMBER, RED }
+
+data class BannerState(
+    val level: AlertLevel,
+    val headline: String,
+    val detail: String,
+    val color: Color,
+)
+
+/**
+ * Decides what the top banner says, entirely from local state.
+ *
+ * Two rules matter more than the thresholds:
+ *
+ *  1. **Never falsely reassure.** Without a dataset on the device, or without
+ *     a location fix, the banner is neutral grey — not green "Clear". Absence
+ *     of evidence is not evidence of absence.
+ *  2. **A stale dataset still counts as data.** An old local copy is reported
+ *     with its age rather than thrown away, because last week's camera
+ *     positions are far better than no information at all.
+ */
+fun resolveBanner(
+    user: Location?,
+    index: CameraIndex?,
+    nearestMeters: Double?,
+    downloading: Boolean,
+    error: String?,
+    ageDays: Long?,
+): BannerState {
+    if (index == null) {
+        val detail = when {
+            downloading -> "Downloading the camera dataset\u2026"
+            error != null -> error
+            else -> "Tap the locate button to download"
+        }
+        return BannerState(
+            level = AlertLevel.UNKNOWN,
+            headline = "Camera data not downloaded yet",
+            detail = detail,
+            color = Tuning.UnknownBanner,
+        )
+    }
+
+    val age = when {
+        ageDays == null -> ""
+        ageDays <= 0L -> " \u00b7 updated today"
+        ageDays == 1L -> " \u00b7 1 day old"
+        else -> " \u00b7 $ageDays days old"
+    }
+    val onDevice = "${index.size} cameras on device$age"
+
+    if (user == null) {
+        return BannerState(
+            level = AlertLevel.UNKNOWN,
+            headline = "Waiting for a location fix",
+            detail = onDevice,
+            color = Tuning.UnknownBanner,
+        )
+    }
+
+    if (nearestMeters != null) {
+        val metres = nearestMeters.roundToInt()
+        if (nearestMeters <= Tuning.RED_METERS) {
+            return BannerState(
+                level = AlertLevel.RED,
+                headline = "Camera close \u2014 $metres m",
+                detail = onDevice,
+                color = Tuning.RedBanner,
+            )
+        }
+        if (nearestMeters <= Tuning.AMBER_METERS) {
+            return BannerState(
+                level = AlertLevel.AMBER,
+                headline = "Camera nearby \u2014 $metres m",
+                detail = onDevice,
+                color = Tuning.AmberBanner,
+            )
+        }
+        return BannerState(
+            level = AlertLevel.CLEAR,
+            headline = "Clear",
+            detail = "$onDevice \u00b7 nearest $metres m",
+            color = Tuning.GreenBanner,
+        )
+    }
+
+    val radiusKm = (Tuning.NEAREST_SEARCH_METERS / 1000.0).roundToInt()
+    return BannerState(
+        level = AlertLevel.CLEAR,
+        headline = "Clear",
+        detail = "$onDevice \u00b7 none within $radiusKm km",
+        color = Tuning.GreenBanner,
+    )
+}
