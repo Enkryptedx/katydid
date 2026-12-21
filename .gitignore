@@ -9,5 +9,7 @@ captures/
 local.properties
 *.apk
 *.aab
+# Published sideload builds are tracked on purpose.
+!dist/*.apk
 *.keystore
 *.jks
