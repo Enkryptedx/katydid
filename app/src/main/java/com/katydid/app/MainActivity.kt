@@ -17,13 +17,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
@@ -60,27 +67,34 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
-import org.osmdroid.views.overlay.mylocation.IMyLocationProvider
-import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /**
- * Katydid V1 — Stage 4.
+ * Katydid V1 — Stage 5 (polish).
  *
  * Proximity banner on top, full-screen OpenStreetMap below with the user's
- * position, nearby surveillance cameras, a locate-me button and the required
- * OSM attribution.
+ * position as a blue dot, nearby surveillance cameras as tappable coloured
+ * dots, per-type filters, a count of what is in view, a locate-me button and
+ * the required OSM attribution.
  *
  * **The user's location never leaves the device.** There is no per-location
  * query anywhere in this app. Camera positions come from a static dataset
  * downloaded from one fixed URL that is byte-identical for every user, cached
- * in app-private storage, and matched entirely on-device. The only other
- * network traffic is the background map tiles, which osmdroid fetches by tile
- * coordinate (offline tiles are a separate, later stage).
+ * in app-private storage, and matched entirely on-device. The filters, the
+ * popup distance and the in-view count are all computed locally against that
+ * cached file. The only other network traffic is the background map tiles,
+ * which osmdroid fetches by tile coordinate (offline tiles are a separate,
+ * later stage).
  *
  * Foreground location only — no ACCESS_BACKGROUND_LOCATION.
  */
@@ -115,6 +129,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * The current map viewport, as plain numbers.
+ *
+ * A value type rather than osmdroid's `BoundingBox` so Compose can compare two
+ * viewports: returning to bounds already scanned then costs nothing instead of
+ * re-scanning the dataset.
+ */
+private data class MapBounds(
+    val south: Double,
+    val north: Double,
+    val west: Double,
+    val east: Double,
+)
+
 @Composable
 fun KatydidScreen() {
     val context = LocalContext.current
@@ -134,10 +162,19 @@ fun KatydidScreen() {
 
     // Local match results, recomputed off the main thread.
     var nearestMeters by remember { mutableStateOf<Double?>(null) }
-    var visibleCameras by remember { mutableStateOf<List<SurveillanceCamera>>(emptyList()) }
     var matchedIndex by remember { mutableStateOf<CameraIndex?>(null) }
     var lastMatchLat by remember { mutableStateOf(Double.NaN) }
     var lastMatchLon by remember { mutableStateOf(Double.NaN) }
+
+    // Map view state: what is drawn, how many are in view, what is tapped.
+    var bounds by remember { mutableStateOf<MapBounds?>(null) }
+    var drawnCameras by remember { mutableStateOf<List<SurveillanceCamera>>(emptyList()) }
+    var inViewCount by remember { mutableStateOf<Int?>(null) }
+    var selectedCamera by remember { mutableStateOf<SurveillanceCamera?>(null) }
+
+    // All four kinds visible until the user says otherwise.
+    var enabledKinds by remember { mutableStateOf(CameraKind.entries.toSet()) }
+    var filtersOpen by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -182,12 +219,15 @@ fun KatydidScreen() {
 
     // All proximity matching happens here, on-device, against the cached
     // dataset. Re-run when the fix moves meaningfully or the dataset changes.
+    //
+    // Deliberately unfiltered: the banner warns about every kind of device
+    // regardless of what the user has hidden on the map. A filter is a display
+    // preference, and must never quietly switch off a warning.
     LaunchedEffect(userLocation, index) {
         val fix = userLocation
         val current = index
         if (fix == null || current == null) {
             nearestMeters = null
-            visibleCameras = emptyList()
             return@LaunchedEffect
         }
         val indexChanged = current !== matchedIndex
@@ -198,25 +238,42 @@ fun KatydidScreen() {
         }
         if (moved < Tuning.REMATCH_AFTER_MOVE_METERS) return@LaunchedEffect
 
-        val outcome = withContext(Dispatchers.Default) {
-            val nearest = current.nearestMeters(
+        val nearest = withContext(Dispatchers.Default) {
+            current.nearestMeters(
                 fix.latitude,
                 fix.longitude,
                 Tuning.NEAREST_SEARCH_METERS,
             )
-            val drawn = current.within(
-                fix.latitude,
-                fix.longitude,
-                Tuning.MARKER_RADIUS_METERS,
-                Tuning.MARKER_LIMIT,
-            )
-            nearest to drawn
         }
-        nearestMeters = outcome.first
-        visibleCameras = outcome.second
+        nearestMeters = nearest
         matchedIndex = current
         lastMatchLat = fix.latitude
         lastMatchLon = fix.longitude
+    }
+
+    // Which cameras to draw, and how many are in view. Keyed on the viewport
+    // and the filter set, so panning, zooming and toggling a kind all land
+    // here and nowhere else.
+    LaunchedEffect(bounds, index, enabledKinds) {
+        val box = bounds
+        val current = index
+        if (box == null || current == null) {
+            drawnCameras = emptyList()
+            inViewCount = null
+            return@LaunchedEffect
+        }
+        val viewport = withContext(Dispatchers.Default) {
+            current.inBounds(
+                south = box.south,
+                north = box.north,
+                west = box.west,
+                east = box.east,
+                allowed = enabledKinds,
+                limit = Tuning.MARKER_LIMIT,
+            )
+        }
+        drawnCameras = viewport.cameras
+        inViewCount = viewport.total
     }
 
     /** Locate-me: fresh fix, clean re-centre, and a dataset refresh if due. */
@@ -269,20 +326,63 @@ fun KatydidScreen() {
             OsmMap(
                 locationGranted = locationGranted,
                 locateRequest = locateRequest,
-                cameras = visibleCameras,
+                cameras = drawnCameras,
+                selected = selectedCamera,
                 onLocation = { userLocation = it },
+                onSelect = { selectedCamera = it },
+                onBounds = { bounds = it },
                 modifier = Modifier.fillMaxSize(),
             )
 
-            GpsStatusPill(
-                locationGranted = locationGranted,
-                providerEnabled = providerEnabled,
-                hasFix = userLocation != null,
-                onRetry = locateMe,
+            // Stacked so a wide "Location unavailable" pill and the in-view
+            // count can never land on top of each other.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp),
-            )
+            ) {
+                GpsStatusPill(
+                    locationGranted = locationGranted,
+                    providerEnabled = providerEnabled,
+                    hasFix = userLocation != null,
+                    onRetry = locateMe,
+                )
+                CamerasInViewPill(
+                    count = inViewCount,
+                    filtered = enabledKinds.size < CameraKind.entries.size,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+
+            // Filter control, with its panel hanging directly beneath it.
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 16.dp, top = 8.dp),
+            ) {
+                FilterButton(
+                    active = enabledKinds.size < CameraKind.entries.size,
+                    onClick = { filtersOpen = !filtersOpen },
+                )
+                if (filtersOpen) {
+                    CameraFilterPanel(
+                        enabled = enabledKinds,
+                        onToggle = { kind ->
+                            val next = if (kind in enabledKinds) {
+                                enabledKinds - kind
+                            } else {
+                                enabledKinds + kind
+                            }
+                            enabledKinds = next
+                            // A hidden camera must not keep an open popup.
+                            if (selectedCamera?.kind !in next) selectedCamera = null
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
 
             MapAttribution(
                 modifier = Modifier
@@ -297,6 +397,18 @@ fun KatydidScreen() {
                     .align(Alignment.BottomEnd)
                     .padding(end = 16.dp, bottom = 32.dp),
             )
+
+            // Sits above both the attribution and the locate button.
+            selectedCamera?.let { camera ->
+                CameraInfoPopup(
+                    camera = camera,
+                    user = userLocation,
+                    onDismiss = { selectedCamera = null },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 84.dp),
+                )
+            }
         }
     }
 }
@@ -385,6 +497,31 @@ private fun GpsStatusPill(
     }
 }
 
+/**
+ * How many cameras are inside the current viewport, under the current filters.
+ *
+ * Counted over the whole on-device dataset rather than over the drawn dots, so
+ * it stays true in a dense downtown where the draw list is capped.
+ */
+@Composable
+private fun CamerasInViewPill(
+    count: Int?,
+    filtered: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (count == null) return
+    val shown = String.format(Locale.US, "%,d", count)
+    val suffix = if (filtered) " (filtered)" else ""
+    StatusPill(
+        text = when (count) {
+            0 -> "No cameras in view$suffix"
+            1 -> "1 camera in view$suffix"
+            else -> "$shown cameras in view$suffix"
+        },
+        modifier = modifier,
+    )
+}
+
 @Composable
 private fun StatusPill(
     text: String,
@@ -447,22 +584,183 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Forwards every fix up to Compose while leaving osmdroid's own follow
- * behaviour untouched.
- */
-private class ReportingLocationOverlay(
-    provider: GpsMyLocationProvider,
-    private val map: MapView,
-    private val onFix: (Location) -> Unit,
-) : MyLocationNewOverlay(provider, map) {
-
-    override fun onLocationChanged(location: Location?, source: IMyLocationProvider?) {
-        super.onLocationChanged(location, source)
-        // Arrives on a provider thread; hop to the main thread before touching
-        // Compose state.
-        if (location != null) map.post { onFix(location) }
+/** Opens the camera-type filters. Tinted while any kind is hidden. */
+@Composable
+private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val glyph = if (active) Tuning.AmberBanner else Tuning.GreenBanner
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = Color.White,
+        contentColor = glyph,
+        modifier = modifier.semantics { contentDescription = "Filter camera types" },
+    ) {
+        // A funnel, drawn for the same reason as the locate glyph: no icon
+        // dependency for one vector.
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val stroke = 2.dp.toPx()
+            val top = size.height * 0.22f
+            val waist = size.height * 0.52f
+            val bottom = size.height * 0.80f
+            val left = size.width * 0.12f
+            val right = size.width * 0.88f
+            val midLeft = size.width * 0.40f
+            val midRight = size.width * 0.60f
+            drawLine(glyph, Offset(left, top), Offset(right, top), stroke)
+            drawLine(glyph, Offset(left, top), Offset(midLeft, waist), stroke)
+            drawLine(glyph, Offset(right, top), Offset(midRight, waist), stroke)
+            drawLine(glyph, Offset(midLeft, waist), Offset(midLeft, bottom), stroke)
+            drawLine(glyph, Offset(midRight, waist), Offset(midRight, waist + stroke), stroke)
+            drawLine(glyph, Offset(midLeft, bottom), Offset(midRight, bottom), stroke)
+        }
     }
+}
+
+/** Checkboxes for the four camera kinds, each tinted like its map dot. */
+@Composable
+private fun CameraFilterPanel(
+    enabled: Set<CameraKind>,
+    onToggle: (CameraKind) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xF21A1A1A))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "Show on map",
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
+        )
+        for (kind in CameraKind.entries) {
+            val tint = lensColorOf(kind)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable { onToggle(kind) },
+            ) {
+                Checkbox(
+                    checked = kind in enabled,
+                    onCheckedChange = { onToggle(kind) },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = tint,
+                        uncheckedColor = Color.White.copy(alpha = 0.6f),
+                        checkmarkColor = Color(0xFF101418),
+                    ),
+                    modifier = Modifier.size(32.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                // The same colour the dot is drawn in, so the list reads as a
+                // legend as well as a filter.
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(tint),
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+                Text(
+                    text = kind.label,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * What a tapped camera is, and how far away it is.
+ *
+ * The distance is computed here on the device between the tapped point and the
+ * in-memory fix; nothing about either is sent anywhere.
+ */
+@Composable
+private fun CameraInfoPopup(
+    camera: SurveillanceCamera,
+    user: Location?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val distance = user?.let {
+        metersBetween(it.latitude, it.longitude, camera.latitude, camera.longitude)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .widthIn(max = 320.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xF21A1A1A))
+            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(11.dp)
+                .clip(CircleShape)
+                .background(lensColorOf(camera.kind)),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = camera.kind.label,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = when {
+                    distance != null -> formatDistance(distance)
+                    else -> "Distance unknown — no location fix"
+                },
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // The raw OSM tag, when it says more than the bucket does.
+            camera.type?.takeIf { !it.equals(camera.kind.label, ignoreCase = true) }?.let { raw ->
+                Text(
+                    text = "OSM tag: $raw",
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable { onDismiss() }
+                .semantics { contentDescription = "Close camera details" }
+                .padding(10.dp),
+        ) {
+            Canvas(modifier = Modifier.size(12.dp)) {
+                val stroke = 1.8.dp.toPx()
+                val tint = Color.White.copy(alpha = 0.8f)
+                drawLine(tint, Offset(0f, 0f), Offset(size.width, size.height), stroke)
+                drawLine(tint, Offset(size.width, 0f), Offset(0f, size.height), stroke)
+            }
+        }
+    }
+}
+
+private fun lensColorOf(kind: CameraKind): Color = when (kind) {
+    CameraKind.ALPR -> Tuning.LensAlpr
+    CameraKind.CAMERA -> Tuning.LensCamera
+    CameraKind.GUNSHOT -> Tuning.LensGunshot
+    CameraKind.OTHER -> Tuning.LensOther
+}
+
+/** Metres under a kilometre, then one decimal of a kilometre. */
+private fun formatDistance(meters: Double): String = if (meters < 1000.0) {
+    "${meters.roundToInt()} m from you"
+} else {
+    String.format(Locale.US, "%.1f km from you", meters / 1000.0)
 }
 
 @Composable
@@ -470,13 +768,18 @@ private fun OsmMap(
     locationGranted: Boolean,
     locateRequest: Int,
     cameras: List<SurveillanceCamera>,
+    selected: SurveillanceCamera?,
     onLocation: (Location) -> Unit,
+    onSelect: (SurveillanceCamera?) -> Unit,
+    onBounds: (MapBounds) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current.density
     val currentOnLocation by rememberUpdatedState(onLocation)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnBounds by rememberUpdatedState(onBounds)
 
     val mapView = remember {
         MapView(context).apply {
@@ -499,15 +802,34 @@ private fun OsmMap(
         }
     }
 
-    val cameraOverlay = remember { CameraMarkersOverlay(density) }
+    val cameraOverlay = remember {
+        CameraMarkersOverlay(density) { camera -> currentOnSelect(camera) }
+    }
 
     val locationOverlay = remember {
-        ReportingLocationOverlay(GpsMyLocationProvider(context), mapView) {
+        LocationDotOverlay(GpsMyLocationProvider(context), mapView, density) {
             currentOnLocation(it)
         }
     }
 
-    // Cameras go in beneath the location overlay so the "you are here" marker
+    /** Read the viewport straight off the map and hand it up. */
+    val reportBounds: () -> Unit = {
+        val box = mapView.boundingBox
+        // Before the first layout pass the box is degenerate; a zero-height
+        // viewport would scan the dataset for nothing and report a count of 0.
+        if (box != null && box.latNorth > box.latSouth) {
+            currentOnBounds(
+                MapBounds(
+                    south = box.latSouth,
+                    north = box.latNorth,
+                    west = box.lonWest,
+                    east = box.lonEast,
+                ),
+            )
+        }
+    }
+
+    // Cameras go in beneath the location overlay so the "you are here" dot
     // is never hidden under a camera dot.
     DisposableEffect(mapView) {
         if (!mapView.overlays.contains(cameraOverlay)) {
@@ -516,8 +838,36 @@ private fun OsmMap(
         onDispose { mapView.overlays.remove(cameraOverlay) }
     }
 
+    // Every pan and zoom, coalesced: a drag fires these continuously.
+    DisposableEffect(mapView) {
+        val listener = DelayedMapListener(
+            object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean {
+                    reportBounds()
+                    return false
+                }
+
+                override fun onZoom(event: ZoomEvent?): Boolean {
+                    reportBounds()
+                    return false
+                }
+            },
+            Tuning.VIEWPORT_DEBOUNCE_MS,
+        )
+        mapView.addMapListener(listener)
+        // First report once the view has been measured, so the count is right
+        // before the user touches anything.
+        mapView.post { reportBounds() }
+        onDispose { mapView.removeMapListener(listener) }
+    }
+
     LaunchedEffect(cameras) {
         cameraOverlay.cameras = cameras
+        mapView.invalidate()
+    }
+
+    LaunchedEffect(selected) {
+        cameraOverlay.selected = selected
         mapView.invalidate()
     }
 
@@ -558,12 +908,16 @@ private fun OsmMap(
         locationOverlay.enableFollowLocation()
         locationOverlay.runOnFirstFix {
             val fix = locationOverlay.myLocation ?: return@runOnFirstFix
-            mapView.post { smoothRecenter(mapView, fix.latitude, fix.longitude) }
+            mapView.post {
+                smoothRecenter(mapView, fix.latitude, fix.longitude)
+                settleBounds(mapView, reportBounds)
+            }
         }
         // A cached fix is available immediately; centre on it rather than
         // waiting for the next provider callback.
         locationOverlay.myLocation?.let { fix ->
             smoothRecenter(mapView, fix.latitude, fix.longitude)
+            settleBounds(mapView, reportBounds)
         }
         mapView.invalidate()
     }
@@ -584,6 +938,20 @@ private fun smoothRecenter(mapView: MapView, latitude: Double, longitude: Double
         org.osmdroid.util.GeoPoint(latitude, longitude),
         Tuning.RECENTER_ZOOM,
         Tuning.RECENTER_ANIMATION_MS,
+    )
+}
+
+/**
+ * Re-read the viewport once a programmatic re-centre has finished.
+ *
+ * The animation does emit scroll events, but the last one arrives mid-flight;
+ * without this the in-view count describes a viewport the map has already
+ * left.
+ */
+private fun settleBounds(mapView: MapView, report: () -> Unit) {
+    mapView.postDelayed(
+        { report() },
+        Tuning.RECENTER_ANIMATION_MS + Tuning.VIEWPORT_SETTLE_MS,
     )
 }
 
