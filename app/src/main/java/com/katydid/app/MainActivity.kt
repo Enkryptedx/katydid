@@ -3,15 +3,18 @@ package com.katydid.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
 import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -55,19 +60,20 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.IMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
 
 /**
- * Katydid V1 — Stage 2.
+ * Katydid V1 — Stage 3.
  *
- * Green "Clear" banner on top, full-screen OpenStreetMap (osmdroid) below,
- * centered on the user's current location. A "Locate me" button re-centers on
- * demand, and a status pill reports GPS state instead of leaving the user
- * staring at the world map.
+ * Proximity banner on top, full-screen OpenStreetMap below with the user's
+ * position, mapped surveillance cameras, a locate-me button and the required
+ * OSM attribution.
  *
  * Foreground location only — no ACCESS_BACKGROUND_LOCATION. Zero retention:
- * nothing is stored or transmitted except the map tiles osmdroid fetches.
+ * camera data lives in memory for the life of the screen and nothing new is
+ * written to disk beyond osmdroid's existing tile cache.
  */
 class MainActivity : ComponentActivity() {
 
@@ -104,14 +110,19 @@ class MainActivity : ComponentActivity() {
 fun KatydidScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
     var providerEnabled by remember { mutableStateOf(hasLocationProvider(context)) }
-    var hasFix by remember { mutableStateOf(false) }
 
-    // Bumped to ask the map for a fresh fix + re-centre. Any change re-runs the
-    // effect in OsmMap, so one counter serves both the button and the retry pill.
+    /** Latest fix. In memory only; dropped when the screen leaves composition. */
+    var userLocation by remember { mutableStateOf<Location?>(null) }
+
+    // Bumped to ask the map for a fresh fix + re-centre. One counter serves
+    // both the locate-me button and the retry pill.
     var locateRequest by remember { mutableIntStateOf(0) }
+
+    val cameraData = remember { CameraDataController(userAgent = context.packageName) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -149,14 +160,52 @@ fun KatydidScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    /** Fresh-fix request. Re-prompts first if we still have no permission. */
+    // Every fix offers Overpass a chance to refresh; the controller's own
+    // gates decide whether a request actually goes out.
+    LaunchedEffect(userLocation) {
+        val fix = userLocation ?: return@LaunchedEffect
+        cameraData.refresh(scope, fix.latitude, fix.longitude, manual = false)
+    }
+
+    /** Locate-me / retry: fresh fix, clean re-centre, and a manual camera refresh. */
     val locateMe: () -> Unit = {
         providerEnabled = hasLocationProvider(context)
         if (!locationGranted) {
             requestPermission()
         } else {
-            hasFix = false
             locateRequest++
+            userLocation?.let { fix ->
+                cameraData.refresh(scope, fix.latitude, fix.longitude, manual = true)
+            }
+        }
+    }
+
+    val cameras = cameraData.cameras
+    val banner = remember(
+        userLocation,
+        cameras,
+        cameraData.lastFetchFailed,
+        cameraData.isFetching,
+        cameraData.lastError,
+    ) {
+        resolveBanner(
+            user = userLocation,
+            cameras = cameras,
+            fetchFailed = cameraData.lastFetchFailed,
+            fetching = cameraData.isFetching,
+            error = cameraData.lastError,
+        )
+    }
+
+    // Haptics on escalation only. Effects do not subscribe to snapshot reads,
+    // so holding the previous level in state here cannot loop recomposition.
+    val vibrator = remember { Haptics.vibratorOf(context) }
+    val previousLevel = remember { mutableStateOf(AlertLevel.UNKNOWN) }
+    LaunchedEffect(banner.level) {
+        val before = previousLevel.value
+        previousLevel.value = banner.level
+        if (banner.level.ordinal > before.ordinal) {
+            Haptics.pulseFor(vibrator, banner.level)
         }
     }
 
@@ -165,19 +214,20 @@ fun KatydidScreen() {
             .fillMaxSize()
             .safeDrawingPadding(),
     ) {
-        ClearBanner()
+        ProximityBanner(banner)
         Box(modifier = Modifier.weight(1f)) {
             OsmMap(
                 locationGranted = locationGranted,
                 locateRequest = locateRequest,
-                onFix = { hasFix = true },
+                cameras = cameras.orEmpty(),
+                onLocation = { userLocation = it },
                 modifier = Modifier.fillMaxSize(),
             )
 
             GpsStatusPill(
                 locationGranted = locationGranted,
                 providerEnabled = providerEnabled,
-                hasFix = hasFix,
+                hasFix = userLocation != null,
                 onRetry = locateMe,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -201,23 +251,39 @@ fun KatydidScreen() {
     }
 }
 
-/** Stage 1 banner, kept as a top band. Stage 3 will drive its state. */
+/**
+ * The Stage 1 banner, now driven by proximity. Colour fades between states so
+ * a change reads as a transition rather than a flash.
+ */
 @Composable
-private fun ClearBanner() {
+private fun ProximityBanner(state: BannerState) {
+    val color by animateColorAsState(targetValue = state.color, label = "bannerColor")
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(96.dp)
-            .background(ClearGreen),
+            .background(color),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = "Clear",
-            color = Color.White,
-            fontSize = 40.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) {
+            Text(
+                text = state.headline,
+                color = Tuning.BannerText,
+                fontSize = if (state.level == AlertLevel.CLEAR) 40.sp else 26.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = state.detail,
+                color = Tuning.BannerText.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -293,7 +359,7 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     SmallFloatingActionButton(
         onClick = onClick,
         containerColor = Color.White,
-        contentColor = ClearGreen,
+        contentColor = Tuning.GreenBanner,
         modifier = modifier.semantics { contentDescription = "Locate me" },
     ) {
         // Drawn rather than imported so we add no material-icons-extended dependency.
@@ -303,17 +369,45 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val tick = half * 0.3f
             drawCircle(
-                color = ClearGreen,
+                color = Tuning.GreenBanner,
                 radius = half * 0.55f,
                 center = center,
                 style = Stroke(width = stroke),
             )
-            drawCircle(color = ClearGreen, radius = stroke * 0.9f, center = center)
-            drawLine(ClearGreen, Offset(center.x, 0f), Offset(center.x, tick), stroke)
-            drawLine(ClearGreen, Offset(center.x, size.height - tick), Offset(center.x, size.height), stroke)
-            drawLine(ClearGreen, Offset(0f, center.y), Offset(tick, center.y), stroke)
-            drawLine(ClearGreen, Offset(size.width - tick, center.y), Offset(size.width, center.y), stroke)
+            drawCircle(color = Tuning.GreenBanner, radius = stroke * 0.9f, center = center)
+            drawLine(Tuning.GreenBanner, Offset(center.x, 0f), Offset(center.x, tick), stroke)
+            drawLine(
+                Tuning.GreenBanner,
+                Offset(center.x, size.height - tick),
+                Offset(center.x, size.height),
+                stroke,
+            )
+            drawLine(Tuning.GreenBanner, Offset(0f, center.y), Offset(tick, center.y), stroke)
+            drawLine(
+                Tuning.GreenBanner,
+                Offset(size.width - tick, center.y),
+                Offset(size.width, center.y),
+                stroke,
+            )
         }
+    }
+}
+
+/**
+ * Forwards every fix up to Compose while leaving osmdroid's own follow
+ * behaviour untouched.
+ */
+private class ReportingLocationOverlay(
+    provider: GpsMyLocationProvider,
+    private val map: MapView,
+    private val onFix: (Location) -> Unit,
+) : MyLocationNewOverlay(provider, map) {
+
+    override fun onLocationChanged(location: Location?, source: IMyLocationProvider?) {
+        super.onLocationChanged(location, source)
+        // Arrives on a provider thread; hop to the main thread before touching
+        // Compose state.
+        if (location != null) map.post { onFix(location) }
     }
 }
 
@@ -321,12 +415,14 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 private fun OsmMap(
     locationGranted: Boolean,
     locateRequest: Int,
-    onFix: () -> Unit,
+    cameras: List<SurveillanceCamera>,
+    onLocation: (Location) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentOnFix by rememberUpdatedState(onFix)
+    val density = LocalDensity.current.density
+    val currentOnLocation by rememberUpdatedState(onLocation)
 
     val mapView = remember {
         MapView(context).apply {
@@ -337,8 +433,26 @@ private fun OsmMap(
         }
     }
 
+    val cameraOverlay = remember { CameraMarkersOverlay(density) }
+
     val locationOverlay = remember {
-        MyLocationNewOverlay(GpsMyLocationProvider(context), mapView)
+        ReportingLocationOverlay(GpsMyLocationProvider(context), mapView) {
+            currentOnLocation(it)
+        }
+    }
+
+    // Cameras go in beneath the location overlay so the "you are here" marker
+    // is never hidden under a camera dot.
+    DisposableEffect(mapView) {
+        if (!mapView.overlays.contains(cameraOverlay)) {
+            mapView.overlays.add(0, cameraOverlay)
+        }
+        onDispose { mapView.overlays.remove(cameraOverlay) }
+    }
+
+    LaunchedEffect(cameras) {
+        cameraOverlay.cameras = cameras
+        mapView.invalidate()
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -378,18 +492,12 @@ private fun OsmMap(
         locationOverlay.enableFollowLocation()
         locationOverlay.runOnFirstFix {
             val fix = locationOverlay.myLocation ?: return@runOnFirstFix
-            mapView.post {
-                currentOnFix()
-                mapView.controller.setZoom(17.0)
-                mapView.controller.animateTo(fix)
-            }
+            mapView.post { smoothRecenter(mapView, fix.latitude, fix.longitude) }
         }
         // A cached fix is available immediately; centre on it rather than
         // waiting for the next provider callback.
         locationOverlay.myLocation?.let { fix ->
-            currentOnFix()
-            mapView.controller.setZoom(17.0)
-            mapView.controller.animateTo(fix)
+            smoothRecenter(mapView, fix.latitude, fix.longitude)
         }
         mapView.invalidate()
     }
@@ -397,6 +505,20 @@ private fun OsmMap(
     AndroidView(
         factory = { mapView },
         modifier = modifier,
+    )
+}
+
+/**
+ * One animated move instead of the Stage 2 "snap the zoom, then pan" pair,
+ * which is what made the recenter look glitchy: `animateTo` takes the target
+ * zoom and the duration together, so pan and zoom interpolate as a single
+ * motion.
+ */
+private fun smoothRecenter(mapView: MapView, latitude: Double, longitude: Double) {
+    mapView.controller.animateTo(
+        org.osmdroid.util.GeoPoint(latitude, longitude),
+        Tuning.RECENTER_ZOOM,
+        Tuning.RECENTER_ANIMATION_MS,
     )
 }
 
@@ -425,5 +547,3 @@ private fun hasLocationProvider(context: Context): Boolean {
         .getOrDefault(false)
     return gps || network
 }
-
-private val ClearGreen = Color(0xFF1B8E3C)

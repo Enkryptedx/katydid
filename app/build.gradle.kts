@@ -12,8 +12,8 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1-stage2"
+        versionCode = 4
+        versionName = "0.3.0-stage3"
     }
 
     buildTypes {
@@ -49,5 +49,7 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.animation)
+    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid.android)
 }
