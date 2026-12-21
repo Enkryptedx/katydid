@@ -47,11 +47,11 @@ object Tuning {
      * with no parameters, no body and no identifying header — so the request
      * reveals nothing beyond "somebody fetched the public dataset".
      *
-     * TODO after merge: repoint the branch segment at the repository's default
-     * branch once this stage lands, so the URL stops tracking a feature branch.
+     * Points at the repository's default branch, not a feature branch, so the
+     * data source survives feature branches being deleted.
      */
     const val DATASET_URL =
-        "https://raw.githubusercontent.com/Enkryptedx/katydid/stage4-ondevice-data/data/cameras-us.json"
+        "https://raw.githubusercontent.com/Enkryptedx/katydid/stage1-compose-scaffold/data/cameras-us.json"
 
     /** Cached inside app-private storage (`filesDir`), never external storage. */
     const val DATASET_FILENAME = "cameras-us.json"
