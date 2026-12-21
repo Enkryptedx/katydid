@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -282,6 +283,10 @@ private fun ProximityBanner(state: BannerState) {
                 color = Tuning.BannerText.copy(alpha = 0.85f),
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
+                // A multi-endpoint failure message is long; keep it inside the
+                // fixed-height banner rather than letting it push the layout.
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -428,8 +433,20 @@ private fun OsmMap(
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+
+            // Zoomed out, osmdroid will otherwise tile the world into stacked
+            // copies: the same street appears several times and camera dots
+            // look duplicated. Switch off both repetitions, pin the scrollable
+            // area to the real world bounds, and floor the zoom so the
+            // viewport can never be wider than one world.
+            setVerticalMapRepetitionEnabled(false)
+            setHorizontalMapRepetitionEnabled(false)
+            val tileSystem = MapView.getTileSystem()
+            setScrollableAreaLimitLatitude(tileSystem.maxLatitude, tileSystem.minLatitude, 0)
+            setMinZoomLevel(Tuning.MIN_ZOOM)
+
             // osmdroid draws its own attribution-free tiles; ours is the Compose overlay.
-            controller.setZoom(4.0)
+            controller.setZoom(Tuning.INITIAL_ZOOM)
         }
     }
 

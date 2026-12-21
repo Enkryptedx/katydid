@@ -36,7 +36,29 @@ object Tuning {
     const val MARKER_LENS_DP = 2.2f
 
     // ---- Overpass budget: be a good citizen of a free, shared API ----
-    const val OVERPASS_ENDPOINT = "https://overpass-api.de/api/interpreter"
+    /**
+     * Tried strictly in order, falling through on any failure. The reference
+     * instance (overpass-api.de) answers HTTP 502/504 under load, which is
+     * enough to block all camera data on its own, so the mirrors are what
+     * actually keep the feed alive.
+     *
+     * **Only ever add planet-wide instances here.** A regional instance is
+     * worse than a dead one: it answers 200 with valid JSON and an empty
+     * element list for anywhere outside its extract, which this app would read
+     * as "no cameras near you" and show as a green Clear. Measured on
+     * 2026-12-20, `overpass.osm.ch` returns `elements: []` for central London
+     * while `maps.mail.ru` returns 509 for the same query — so osm.ch is
+     * deliberately NOT in this list.
+     */
+    val OVERPASS_ENDPOINTS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+    )
+
+    /** Short pause before falling through to the next endpoint. */
+    const val ENDPOINT_BACKOFF_MS = 400L
+
     const val SEARCH_RADIUS_METERS = 3000
     const val OVERPASS_TIMEOUT_SECONDS = 25
 
@@ -49,8 +71,16 @@ object Tuning {
     const val CONNECT_TIMEOUT_MS = 15_000
     const val READ_TIMEOUT_MS = 30_000
 
-    // ---- Map motion ----
+    // ---- Map motion and bounds ----
     const val RECENTER_ZOOM = 17.0
+    const val INITIAL_ZOOM = 4.0
+
+    /**
+     * Floor the zoom so the viewport can never be wider than one world. Below
+     * roughly this level osmdroid would otherwise show stacked copies of the
+     * map, which is both confusing and makes camera dots appear to duplicate.
+     */
+    const val MIN_ZOOM = 3.0
 
     /** One animated move (pan + zoom together) rather than a snap then a pan. */
     const val RECENTER_ANIMATION_MS = 900L

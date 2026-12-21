@@ -39,7 +39,9 @@ fun resolveBanner(
     if (user == null) return unavailable("Waiting for a location fix")
     if (cameras == null) {
         return if (fetchFailed) {
-            unavailable(error?.let { "OpenStreetMap lookup failed: $it" } ?: "OpenStreetMap lookup failed")
+            // The client already names every endpoint it tried and what each
+            // one did; pass that through rather than flattening it.
+            unavailable(error ?: "OpenStreetMap lookup failed")
         } else {
             unavailable(if (fetching) "Checking OpenStreetMap\u2026" else "No camera data yet")
         }
@@ -74,9 +76,7 @@ fun resolveBanner(
     // Nothing within the rings. Only say "Clear" if the data behind that claim
     // is actually current.
     if (fetchFailed) {
-        return unavailable(
-            error?.let { "OpenStreetMap lookup failed: $it" } ?: "OpenStreetMap lookup failed",
-        )
+        return unavailable(error ?: "OpenStreetMap lookup failed")
     }
     val detail = when {
         nearest == null -> "No mapped cameras within ${Tuning.SEARCH_RADIUS_METERS / 1000} km"
