@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Harvest OpenStreetMap surveillance cameras across the US into a static file.
+
+THIS RUNS AT BUILD TIME, ON A DEVELOPER MACHINE. It is never executed by the
+app. The app only ever downloads the finished file from a fixed URL that is
+identical for every user, which is what keeps user coordinates on the device.
+
+Output: data/cameras-us.json - a minified JSON array of {"lat","lon","type"?},
+coordinates rounded to 5 decimal places (~1.1 m).
+
+Usage:
+    python3 tools/build-camera-dataset/build_camera_dataset.py
+    python3 tools/build-camera-dataset/build_camera_dataset.py --region conus
+    python3 tools/build-camera-dataset/build_camera_dataset.py --no-cache
+
+Tiles are cached under tools/build-camera-dataset/.cache so an interrupted run
+resumes instead of re-querying Overpass. Delete that directory (or pass
+--no-cache) to force a full refresh.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# ---------------------------------------------------------------------------
+# Overpass endpoints, tried in order with fall-through.
+#
+# These are BUILD-TIME endpoints only and deliberately do NOT appear anywhere
+# in the Android app any more. The queries below are whole-state bounding
+# boxes with no connection to any user's position.
+# ---------------------------------------------------------------------------
+ENDPOINTS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+]
+
+USER_AGENT = "katydid-dataset-builder/1.0 (+https://github.com/Enkryptedx/katydid)"
+QUERY_TIMEOUT = 180
+HTTP_TIMEOUT = 300
+SLEEP_BETWEEN = 2.0
+BACKOFF = 3.0
+MAX_DEPTH = 5
+
+# Probe query used once at startup to find which instances are actually alive.
+# Most of the public Overpass fleet is frequently down; re-discovering that per
+# tile cost minutes of wall clock per tile for no information.
+PROBE_QUERY = '[out:json][timeout:25];node["man_made"="surveillance"](18.40,-66.10,18.42,-66.08);out skel qt;'
+
+# (south, west, north, east, initial step in degrees)
+REGIONS = {
+    "conus": (24.0, -125.1, 49.6, -66.8, 8.0),
+    "alaska": (51.0, -180.0, 71.6, -129.0, 8.0),
+    "aleutians": (50.0, 172.0, 54.0, 180.0, 4.0),
+    "hawaii": (18.5, -160.6, 22.6, -154.6, 4.0),
+    "puerto-rico": (17.8, -67.6, 18.6, -64.5, 4.0),
+    "guam-cnmi": (13.2, 144.5, 15.5, 146.2, 4.0),
+    "american-samoa": (-14.6, -171.2, -14.0, -169.3, 4.0),
+}
+
+# Deliberately not alphabetical: the lower 48 carry almost every user and
+# almost every camera, so they are harvested first. If a run has to be cut
+# short, what already landed is the part that matters.
+REGION_ORDER = [
+    "conus",
+    "hawaii",
+    "puerto-rico",
+    "alaska",
+    "aleutians",
+    "guam-cnmi",
+    "american-samoa",
+]
+
+CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+OUT_PATH = os.path.join(REPO_ROOT, "data", "cameras-us.json")
+
+
+class OverpassFailure(Exception):
+    pass
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def build_query(south: float, west: float, north: float, east: float) -> str:
+    return (
+        f"[out:json][timeout:{QUERY_TIMEOUT}];"
+        f'node["man_made"="surveillance"]'
+        f"({south:.4f},{west:.4f},{north:.4f},{east:.4f});"
+        f"out body qt;"
+    )
+
+
+def post_overpass(endpoint: str, query: str) -> list:
+    """One attempt against one endpoint. Raises OverpassFailure on anything odd."""
+    payload = urllib.parse.urlencode({"data": query}).encode("utf-8")
+    request = urllib.request.Request(
+        endpoint,
+        data=payload,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    context = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT, context=context) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as error:
+        raise OverpassFailure(f"HTTP {error.code}") from error
+    except Exception as error:  # timeout, DNS, TLS, reset
+        raise OverpassFailure(type(error).__name__) from error
+
+    stripped = raw.lstrip()
+    if not stripped.startswith("{"):
+        # A loaded mirror answers 200 with an XHTML OSM3S error page.
+        raise OverpassFailure("non-JSON response")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise OverpassFailure("undecodable JSON") from error
+
+    # Overpass also reports failure inside a 200 body: empty elements plus a
+    # remark. Reading that as "no cameras here" would silently punch a hole in
+    # the dataset, so treat it as a failure.
+    remark = str(parsed.get("remark", ""))
+    lowered = remark.lower()
+    if remark and ("error" in lowered or "timed out" in lowered or "out of memory" in lowered):
+        raise OverpassFailure(f"remark: {remark[:80]}")
+
+    return parsed.get("elements", [])
+
+
+# Whichever endpoint answered last is tried first next time. With most of the
+# public instances down, re-probing the dead ones for every tile wasted far
+# more wall-clock time than the queries themselves.
+_preferred: list[str] = []
+
+
+def endpoints_in_preference_order() -> list:
+    ordered = list(_preferred)
+    ordered += [e for e in ENDPOINTS if e not in _preferred]
+    return ordered
+
+
+def probe_endpoints() -> None:
+    """Find the live instances once, so no tile pays to rediscover the dead."""
+    alive = []
+    for endpoint in ENDPOINTS:
+        host = urllib.parse.urlparse(endpoint).netloc
+        started = time.time()
+        try:
+            post_overpass(endpoint, PROBE_QUERY)
+        except OverpassFailure as failure:
+            log(f"  probe {host}: DOWN ({failure}) [{time.time() - started:.0f}s]")
+            continue
+        log(f"  probe {host}: alive [{time.time() - started:.0f}s]")
+        alive.append(endpoint)
+    if alive:
+        # Live instances first, dead ones kept as a last resort in case they
+        # recover partway through a long run.
+        _preferred.extend(alive)
+    else:
+        log("  WARNING: no endpoint answered the probe; trying anyway")
+
+
+def query_tile(south: float, west: float, north: float, east: float) -> list:
+    """Try every endpoint in turn. Raises OverpassFailure only if all fail."""
+    query = build_query(south, west, north, east)
+    failures = []
+    ordered = endpoints_in_preference_order()
+    for index, endpoint in enumerate(ordered):
+        try:
+            elements = post_overpass(endpoint, query)
+        except OverpassFailure as failure:
+            host = urllib.parse.urlparse(endpoint).netloc
+            failures.append(f"{host} {failure}")
+            if index < len(ordered) - 1:
+                time.sleep(BACKOFF)
+            continue
+        _preferred.clear()
+        _preferred.append(endpoint)
+        return elements
+    raise OverpassFailure("; ".join(failures))
+
+
+def cache_path(south: float, west: float, north: float, east: float) -> str:
+    name = f"{south:.4f}_{west:.4f}_{north:.4f}_{east:.4f}.json"
+    return os.path.join(CACHE_DIR, name)
+
+
+def harvest_tile(
+    south: float,
+    west: float,
+    north: float,
+    east: float,
+    depth: int,
+    use_cache: bool,
+    stats: dict,
+) -> list:
+    """Query one tile, subdividing into quarters if Overpass cannot serve it."""
+    path = cache_path(south, west, north, east)
+    if use_cache and os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            elements = json.load(handle)
+        stats["cached"] += 1
+        log(f"  cached  [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] {len(elements)} nodes")
+        return elements
+
+    try:
+        elements = query_tile(south, west, north, east)
+    except OverpassFailure as failure:
+        if depth >= MAX_DEPTH:
+            stats["failed"] += 1
+            stats["failed_tiles"].append(
+                {"bbox": [south, west, north, east], "error": str(failure)}
+            )
+            log(f"  FAILED  [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] {failure}")
+            return []
+        log(f"  split   [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] ({failure})")
+        mid_lat = (south + north) / 2.0
+        mid_lon = (west + east) / 2.0
+        merged = []
+        for quarter in (
+            (south, west, mid_lat, mid_lon),
+            (south, mid_lon, mid_lat, east),
+            (mid_lat, west, north, mid_lon),
+            (mid_lat, mid_lon, north, east),
+        ):
+            merged.extend(harvest_tile(*quarter, depth + 1, use_cache, stats))
+        return merged
+
+    stats["queried"] += 1
+    if use_cache:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(elements, handle)
+    log(f"  ok      [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] {len(elements)} nodes")
+    time.sleep(SLEEP_BETWEEN)
+    return elements
+
+
+def tiles_for(region: tuple) -> list:
+    south, west, north, east, step = region
+    out = []
+    lat = south
+    while lat < north:
+        lon = west
+        top = min(lat + step, north)
+        while lon < east:
+            right = min(lon + step, east)
+            out.append((lat, lon, top, right))
+            lon = right
+        lat = top
+    return out
+
+
+def camera_type(tags: dict) -> str | None:
+    for key in ("surveillance:type", "surveillance"):
+        value = tags.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:24]
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--region", action="append", choices=sorted(REGIONS), default=None)
+    parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument("--out", default=OUT_PATH)
+    args = parser.parse_args()
+
+    use_cache = not args.no_cache
+    regions = args.region or [r for r in REGION_ORDER if r in REGIONS]
+    stats = {"queried": 0, "cached": 0, "failed": 0, "failed_tiles": []}
+
+    log("probing Overpass endpoints")
+    probe_endpoints()
+
+    by_id: dict[int, dict] = {}
+    started = time.time()
+
+    for name in regions:
+        tiles = tiles_for(REGIONS[name])
+        log(f"{name}: {len(tiles)} tiles")
+        for south, west, north, east in tiles:
+            for element in harvest_tile(south, west, north, east, 0, use_cache, stats):
+                if element.get("type") != "node":
+                    continue
+                lat = element.get("lat")
+                lon = element.get("lon")
+                if lat is None or lon is None:
+                    continue
+                by_id[int(element["id"])] = element
+
+    # Dedupe on the rounded position too, not just the node id. Directional
+    # ALPR installations are routinely mapped as several nodes on one point,
+    # which are identical once rounded and would only bloat the file - the
+    # nearest-camera distance is unchanged by dropping them.
+    cameras = []
+    seen_positions = set()
+    for element in by_id.values():
+        lat = round(float(element["lat"]), 5)
+        lon = round(float(element["lon"]), 5)
+        kind = camera_type(element.get("tags") or {})
+        key = (lat, lon, kind)
+        if key in seen_positions:
+            continue
+        seen_positions.add(key)
+        entry = {"lat": lat, "lon": lon}
+        if kind:
+            entry["type"] = kind
+        cameras.append(entry)
+
+    # Stable order keeps the committed file's diff meaningful between refreshes.
+    cameras.sort(key=lambda c: (c["lat"], c["lon"]))
+
+    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump(cameras, handle, separators=(",", ":"), ensure_ascii=False)
+
+    elapsed = time.time() - started
+    size = os.path.getsize(args.out)
+    log("")
+    log(f"cameras      : {len(cameras)}")
+    log(f"tiles queried: {stats['queried']} (cached {stats['cached']}, failed {stats['failed']})")
+    log(f"output       : {args.out} ({size} bytes)")
+    log(f"elapsed      : {elapsed:.0f}s")
+    if stats["failed_tiles"]:
+        log("")
+        log("INCOMPLETE - these tiles failed on every endpoint at max depth:")
+        for entry in stats["failed_tiles"]:
+            log(f"  {entry['bbox']} {entry['error']}")
+        log("Re-run to retry only the missing tiles (successful tiles are cached).")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

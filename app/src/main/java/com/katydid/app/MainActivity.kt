@@ -57,6 +57,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.views.MapView
@@ -64,17 +66,23 @@ import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.IMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
- * Katydid V1 — Stage 3.
+ * Katydid V1 — Stage 4.
  *
  * Proximity banner on top, full-screen OpenStreetMap below with the user's
- * position, mapped surveillance cameras, a locate-me button and the required
+ * position, nearby surveillance cameras, a locate-me button and the required
  * OSM attribution.
  *
- * Foreground location only — no ACCESS_BACKGROUND_LOCATION. Zero retention:
- * camera data lives in memory for the life of the screen and nothing new is
- * written to disk beyond osmdroid's existing tile cache.
+ * **The user's location never leaves the device.** There is no per-location
+ * query anywhere in this app. Camera positions come from a static dataset
+ * downloaded from one fixed URL that is byte-identical for every user, cached
+ * in app-private storage, and matched entirely on-device. The only other
+ * network traffic is the background map tiles, which osmdroid fetches by tile
+ * coordinate (offline tiles are a separate, later stage).
+ *
+ * Foreground location only — no ACCESS_BACKGROUND_LOCATION.
  */
 class MainActivity : ComponentActivity() {
 
@@ -116,14 +124,20 @@ fun KatydidScreen() {
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
     var providerEnabled by remember { mutableStateOf(hasLocationProvider(context)) }
 
-    /** Latest fix. In memory only; dropped when the screen leaves composition. */
+    /** Latest fix. Stays in this process: never serialised, never transmitted. */
     var userLocation by remember { mutableStateOf<Location?>(null) }
 
-    // Bumped to ask the map for a fresh fix + re-centre. One counter serves
-    // both the locate-me button and the retry pill.
+    // Bumped to ask the map for a fresh fix + re-centre.
     var locateRequest by remember { mutableIntStateOf(0) }
 
-    val cameraData = remember { CameraDataController(userAgent = context.packageName) }
+    val dataset = remember { CameraDatasetRepository(context.applicationContext) }
+
+    // Local match results, recomputed off the main thread.
+    var nearestMeters by remember { mutableStateOf<Double?>(null) }
+    var visibleCameras by remember { mutableStateOf<List<SurveillanceCamera>>(emptyList()) }
+    var matchedIndex by remember { mutableStateOf<CameraIndex?>(null) }
+    var lastMatchLat by remember { mutableStateOf(Double.NaN) }
+    var lastMatchLon by remember { mutableStateOf(Double.NaN) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -145,11 +159,14 @@ fun KatydidScreen() {
 
     LaunchedEffect(Unit) {
         if (!locationGranted) requestPermission()
+        // Load the cached dataset, and fetch a fresh copy if it is missing or
+        // older than a week. This runs regardless of whether we have a fix:
+        // the download has nothing to do with where the user is.
+        dataset.ensureReady(scope)
     }
 
     // The user can grant the permission or switch Location on from system
-    // settings while we are backgrounded; re-read both on every resume so the
-    // pill never reports a stale "unavailable".
+    // settings while we are backgrounded; re-read both on every resume.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -161,40 +178,72 @@ fun KatydidScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Every fix offers Overpass a chance to refresh; the controller's own
-    // gates decide whether a request actually goes out.
-    LaunchedEffect(userLocation) {
-        val fix = userLocation ?: return@LaunchedEffect
-        cameraData.refresh(scope, fix.latitude, fix.longitude, manual = false)
+    val index = dataset.index
+
+    // All proximity matching happens here, on-device, against the cached
+    // dataset. Re-run when the fix moves meaningfully or the dataset changes.
+    LaunchedEffect(userLocation, index) {
+        val fix = userLocation
+        val current = index
+        if (fix == null || current == null) {
+            nearestMeters = null
+            visibleCameras = emptyList()
+            return@LaunchedEffect
+        }
+        val indexChanged = current !== matchedIndex
+        val moved = if (indexChanged || lastMatchLat.isNaN()) {
+            Double.MAX_VALUE
+        } else {
+            metersBetween(lastMatchLat, lastMatchLon, fix.latitude, fix.longitude)
+        }
+        if (moved < Tuning.REMATCH_AFTER_MOVE_METERS) return@LaunchedEffect
+
+        val outcome = withContext(Dispatchers.Default) {
+            val nearest = current.nearestMeters(
+                fix.latitude,
+                fix.longitude,
+                Tuning.NEAREST_SEARCH_METERS,
+            )
+            val drawn = current.within(
+                fix.latitude,
+                fix.longitude,
+                Tuning.MARKER_RADIUS_METERS,
+                Tuning.MARKER_LIMIT,
+            )
+            nearest to drawn
+        }
+        nearestMeters = outcome.first
+        visibleCameras = outcome.second
+        matchedIndex = current
+        lastMatchLat = fix.latitude
+        lastMatchLon = fix.longitude
     }
 
-    /** Locate-me / retry: fresh fix, clean re-centre, and a manual camera refresh. */
+    /** Locate-me: fresh fix, clean re-centre, and a dataset refresh if due. */
     val locateMe: () -> Unit = {
         providerEnabled = hasLocationProvider(context)
         if (!locationGranted) {
             requestPermission()
         } else {
             locateRequest++
-            userLocation?.let { fix ->
-                cameraData.refresh(scope, fix.latitude, fix.longitude, manual = true)
-            }
+            dataset.ensureReady(scope)
         }
     }
 
-    val cameras = cameraData.cameras
-    val banner = remember(
-        userLocation,
-        cameras,
-        cameraData.lastFetchFailed,
-        cameraData.isFetching,
-        cameraData.lastError,
-    ) {
+    val ageDays = remember(dataset.updatedAt) {
+        dataset.updatedAt.takeIf { it > 0L }?.let {
+            TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - it)
+        }
+    }
+
+    val banner = remember(userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays) {
         resolveBanner(
             user = userLocation,
-            cameras = cameras,
-            fetchFailed = cameraData.lastFetchFailed,
-            fetching = cameraData.isFetching,
-            error = cameraData.lastError,
+            index = index,
+            nearestMeters = nearestMeters,
+            downloading = dataset.isWorking,
+            error = dataset.lastError,
+            ageDays = ageDays,
         )
     }
 
@@ -220,7 +269,7 @@ fun KatydidScreen() {
             OsmMap(
                 locationGranted = locationGranted,
                 locateRequest = locateRequest,
-                cameras = cameras.orEmpty(),
+                cameras = visibleCameras,
                 onLocation = { userLocation = it },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -277,14 +326,14 @@ private fun ProximityBanner(state: BannerState) {
                 fontSize = if (state.level == AlertLevel.CLEAR) 40.sp else 26.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = state.detail,
                 color = Tuning.BannerText.copy(alpha = 0.85f),
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
-                // A multi-endpoint failure message is long; keep it inside the
-                // fixed-height banner rather than letting it push the layout.
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -526,10 +575,9 @@ private fun OsmMap(
 }
 
 /**
- * One animated move instead of the Stage 2 "snap the zoom, then pan" pair,
- * which is what made the recenter look glitchy: `animateTo` takes the target
- * zoom and the duration together, so pan and zoom interpolate as a single
- * motion.
+ * One animated move instead of a "snap the zoom, then pan" pair, which is what
+ * made the recenter look glitchy: `animateTo` takes the target zoom and the
+ * duration together, so pan and zoom interpolate as a single motion.
  */
 private fun smoothRecenter(mapView: MapView, latitude: Double, longitude: Double) {
     mapView.controller.animateTo(

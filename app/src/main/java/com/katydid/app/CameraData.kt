@@ -1,36 +1,35 @@
 package com.katydid.app
 
+import android.content.Context
 import android.location.Location
-import android.os.SystemClock
+import android.util.JsonReader
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
-import java.net.URLEncoder
 import java.net.UnknownHostException
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
 
 /**
- * One mapped surveillance camera from OpenStreetMap.
+ * One mapped surveillance camera, as drawn on the map.
  *
- * Held in memory for the life of the screen only — never written to disk,
- * never sent anywhere. Zero retention.
+ * This is public OpenStreetMap data, not user data. The user's own position is
+ * never stored in any of these types and never leaves the device.
  */
 data class SurveillanceCamera(
-    val id: Long,
     val latitude: Double,
     val longitude: Double,
-    val kind: String?,
-    val operator: String?,
+    val type: String?,
 )
 
 /** Great-circle distance in metres, via the platform's own implementation. */
@@ -45,208 +44,253 @@ fun metersBetween(
     return out[0].toDouble()
 }
 
-class OverpassException(message: String) : Exception(message)
+private const val METERS_PER_DEGREE_LAT = 111_320.0
 
 /**
- * Minimal Overpass client built on [HttpURLConnection] and `org.json`, both of
- * which ship with the platform — no HTTP or JSON dependency is added.
+ * The downloaded dataset, held as parallel primitive arrays.
+ *
+ * A list of ~100k boxed objects would cost several times the memory and churn
+ * the GC on every scan; three flat arrays stay compact and let the bounding-box
+ * prefilter run as plain double comparisons.
+ *
+ * Every method here is pure local computation. Nothing in this class performs
+ * I/O or takes a network call, which is what makes "your location never leaves
+ * the device" checkable rather than a claim.
  */
-object OverpassClient {
-
-    /** Exactly the query in the Stage 3 spec, with the centre substituted. */
-    fun buildQuery(latitude: Double, longitude: Double): String = buildString {
-        append("[out:json][timeout:").append(Tuning.OVERPASS_TIMEOUT_SECONDS).append("];\n")
-        append("(node[\"man_made\"=\"surveillance\"](around:")
-        append(Tuning.SEARCH_RADIUS_METERS).append(',')
-        append(latitude).append(',').append(longitude)
-        append("););\n")
-        append("out body;")
-    }
+class CameraIndex(
+    private val lats: DoubleArray,
+    private val lons: DoubleArray,
+    private val types: Array<String?>,
+) {
+    val size: Int get() = lats.size
 
     /**
-     * Tries each endpoint in [Tuning.OVERPASS_ENDPOINTS] in turn, falling
-     * through on any failure — 5xx, 429, a timeout, an unreachable host, or a
-     * 200 that is not actually JSON. Only when every endpoint has failed does
-     * this throw, and the thrown message names what each one did.
+     * Distance in metres to the nearest camera within [maxMeters], or null if
+     * there is none that close.
+     *
+     * The box fully contains the circle of radius [maxMeters], so the minimum
+     * found inside the box is the true nearest whenever it is within range.
      */
-    suspend fun fetch(
-        latitude: Double,
-        longitude: Double,
-        userAgent: String,
-    ): List<SurveillanceCamera> = withContext(Dispatchers.IO) {
-        val payload = "data=" + URLEncoder.encode(buildQuery(latitude, longitude), "UTF-8")
-        val failures = ArrayList<String>(Tuning.OVERPASS_ENDPOINTS.size)
-        var result: List<SurveillanceCamera>? = null
+    fun nearestMeters(userLat: Double, userLon: Double, maxMeters: Double): Double? {
+        val latDelta = maxMeters / METERS_PER_DEGREE_LAT
+        val lonDelta = maxMeters / lonMetersPerDegree(userLat)
+        var best = Double.MAX_VALUE
+        for (index in lats.indices) {
+            if (abs(lats[index] - userLat) > latDelta) continue
+            if (longitudeDelta(lons[index], userLon) > lonDelta) continue
+            val distance = metersBetween(userLat, userLon, lats[index], lons[index])
+            if (distance < best) best = distance
+        }
+        return if (best <= maxMeters) best else null
+    }
 
-        for ((index, endpoint) in Tuning.OVERPASS_ENDPOINTS.withIndex()) {
-            try {
-                result = requestFrom(endpoint, payload, userAgent)
-                break
-            } catch (cancellation: CancellationException) {
-                // A cancelled screen is not an endpoint failure.
-                throw cancellation
-            } catch (failure: Throwable) {
-                failures += "${hostOf(endpoint)} ${describe(failure)}"
-                if (index < Tuning.OVERPASS_ENDPOINTS.lastIndex) {
-                    delay(Tuning.ENDPOINT_BACKOFF_MS)
+    /** Cameras within [radiusMeters], for drawing. Capped at [limit]. */
+    fun within(
+        userLat: Double,
+        userLon: Double,
+        radiusMeters: Double,
+        limit: Int,
+    ): List<SurveillanceCamera> {
+        val latDelta = radiusMeters / METERS_PER_DEGREE_LAT
+        val lonDelta = radiusMeters / lonMetersPerDegree(userLat)
+        val found = ArrayList<SurveillanceCamera>(64)
+        for (index in lats.indices) {
+            if (found.size >= limit) break
+            if (abs(lats[index] - userLat) > latDelta) continue
+            if (longitudeDelta(lons[index], userLon) > lonDelta) continue
+            if (metersBetween(userLat, userLon, lats[index], lons[index]) > radiusMeters) continue
+            found += SurveillanceCamera(lats[index], lons[index], types[index])
+        }
+        return found
+    }
+
+    private fun lonMetersPerDegree(latitude: Double): Double =
+        max(METERS_PER_DEGREE_LAT * cos(Math.toRadians(latitude)), 1.0)
+
+    /** Wrap-aware, so the Aleutians do not fall off the edge of the filter. */
+    private fun longitudeDelta(a: Double, b: Double): Double {
+        val raw = abs(a - b)
+        return if (raw > 180.0) 360.0 - raw else raw
+    }
+
+    companion object {
+        /**
+         * Streams the array with [JsonReader] rather than building a document
+         * tree: the file is a few MB and a tree of ~100k objects would spike
+         * memory for no benefit.
+         */
+        fun parse(file: File): CameraIndex {
+            var lats = DoubleArray(4096)
+            var lons = DoubleArray(4096)
+            var types = arrayOfNulls<String>(4096)
+            var count = 0
+            // Camera types repeat heavily ("ALPR", "camera"); interning keeps
+            // one copy of each instead of 100k equal strings.
+            val pool = HashMap<String, String>()
+
+            file.bufferedReader(Charsets.UTF_8).use { source ->
+                JsonReader(source).use { reader ->
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        var latitude = Double.NaN
+                        var longitude = Double.NaN
+                        var type: String? = null
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            when (reader.nextName()) {
+                                "lat" -> latitude = reader.nextDouble()
+                                "lon" -> longitude = reader.nextDouble()
+                                "type" -> {
+                                    val raw = reader.nextString()
+                                    type = pool.getOrPut(raw) { raw }
+                                }
+
+                                else -> reader.skipValue()
+                            }
+                        }
+                        reader.endObject()
+                        if (latitude.isNaN() || longitude.isNaN()) continue
+
+                        if (count == lats.size) {
+                            val grown = lats.size * 2
+                            lats = lats.copyOf(grown)
+                            lons = lons.copyOf(grown)
+                            types = types.copyOf(grown)
+                        }
+                        lats[count] = latitude
+                        lons[count] = longitude
+                        types[count] = type
+                        count++
+                    }
+                    reader.endArray()
                 }
             }
+            return CameraIndex(lats.copyOf(count), lons.copyOf(count), types.copyOf(count))
         }
-
-        result ?: throw OverpassException(
-            "all ${Tuning.OVERPASS_ENDPOINTS.size} Overpass endpoints failed \u00b7 " +
-                failures.joinToString("; "),
-        )
-    }
-
-    private fun requestFrom(
-        endpoint: String,
-        payload: String,
-        userAgent: String,
-    ): List<SurveillanceCamera> {
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = Tuning.CONNECT_TIMEOUT_MS
-            readTimeout = Tuning.READ_TIMEOUT_MS
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", userAgent)
-        }
-        try {
-            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw OverpassException("HTTP $code")
-            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            // A loaded mirror can answer 200 with an HTML holding page. Treat
-            // anything that is not a JSON object as a failure so we fall
-            // through instead of reporting zero cameras as a real result.
-            if (!body.trimStart().startsWith("{")) throw OverpassException("non-JSON response")
-
-            val root = JSONObject(body)
-            // Overpass also reports failure *inside* a 200 JSON body: an empty
-            // element list plus a "remark". Reading that as a real result is
-            // how a timeout turns into a green "Clear", so treat it as a
-            // failure and fall through to the next endpoint.
-            val remark = root.optString("remark").takeIf { it.isNotBlank() }
-            if (remark != null && remarkIsFailure(remark)) {
-                throw OverpassException("remark: ${remark.take(60)}")
-            }
-            return parseElements(root)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun hostOf(endpoint: String): String =
-        runCatching { URL(endpoint).host }.getOrDefault(endpoint)
-
-    private fun describe(failure: Throwable): String = when (failure) {
-        is SocketTimeoutException -> "timed out"
-        is UnknownHostException -> "unreachable"
-        is OverpassException -> failure.message ?: "failed"
-        else -> failure.message?.take(60) ?: failure::class.java.simpleName
-    }
-
-    private fun remarkIsFailure(remark: String): Boolean {
-        val lower = remark.lowercase()
-        return "error" in lower || "timed out" in lower || "out of memory" in lower
-    }
-
-    private fun parseElements(root: JSONObject): List<SurveillanceCamera> {
-        val elements = root.optJSONArray("elements") ?: return emptyList()
-        val cameras = ArrayList<SurveillanceCamera>(elements.length())
-        for (index in 0 until elements.length()) {
-            val element = elements.optJSONObject(index) ?: continue
-            if (element.optString("type") != "node") continue
-            val latitude = element.optDouble("lat", Double.NaN)
-            val longitude = element.optDouble("lon", Double.NaN)
-            if (latitude.isNaN() || longitude.isNaN()) continue
-            val tags = element.optJSONObject("tags")
-            cameras += SurveillanceCamera(
-                id = element.optLong("id"),
-                latitude = latitude,
-                longitude = longitude,
-                kind = tags?.optString("surveillance:type")?.ifBlank { null },
-                operator = tags?.optString("operator")?.ifBlank { null },
-            )
-        }
-        return cameras
     }
 }
 
+class DatasetException(message: String) : Exception(message)
+
 /**
- * Holds the in-memory camera set and decides when an Overpass request is
- * actually allowed.
+ * Owns the cached camera dataset: load it, and fetch a fresh copy when the
+ * cached one is missing or older than [Tuning.DATASET_MAX_AGE_MS].
  *
- * Gates, in order:
- *  - one request in flight at a time;
- *  - the very first request always goes;
- *  - after that, never more often than [Tuning.MIN_FETCH_INTERVAL_MS];
- *  - past that floor, a manual refresh or a previous failure goes through,
- *    and a routine fix only goes once the user has moved
- *    [Tuning.REFETCH_AFTER_MOVE_METERS].
+ * The download is a plain GET of [Tuning.DATASET_URL] — the same URL, with the
+ * same bytes, for every user on every device. No query string, no request body,
+ * no identifier, and above all no coordinates. The server learns only that some
+ * IP asked for a public file.
  */
-class CameraDataController(private val userAgent: String) {
+class CameraDatasetRepository(private val context: Context) {
 
-    /** `null` until a fetch has ever succeeded — not the same as "empty". */
-    var cameras by mutableStateOf<List<SurveillanceCamera>?>(null)
+    var index by mutableStateOf<CameraIndex?>(null)
         private set
 
-    var lastFetchFailed by mutableStateOf(false)
+    /** Cache file mtime, or 0 when there is no cached copy. */
+    var updatedAt by mutableStateOf(0L)
         private set
 
-    var isFetching by mutableStateOf(false)
+    var isWorking by mutableStateOf(false)
         private set
 
     var lastError by mutableStateOf<String?>(null)
         private set
 
-    private var lastAttemptAt = 0L
-    private var lastLatitude = Double.NaN
-    private var lastLongitude = Double.NaN
     private var job: Job? = null
 
-    fun refresh(scope: CoroutineScope, latitude: Double, longitude: Double, manual: Boolean) {
-        if (job?.isActive == true) return
-        val now = SystemClock.elapsedRealtime()
-        if (!shouldFetch(now, latitude, longitude, manual)) return
+    private val cacheFile: File
+        get() = File(context.filesDir, Tuning.DATASET_FILENAME)
 
-        lastAttemptAt = now
-        lastLatitude = latitude
-        lastLongitude = longitude
-        isFetching = true
+    val isStale: Boolean
+        get() = updatedAt == 0L ||
+            System.currentTimeMillis() - updatedAt > Tuning.DATASET_MAX_AGE_MS
+
+    /**
+     * Load whatever is cached, then download if it is missing or stale.
+     * Safe to call repeatedly; overlapping work is dropped.
+     */
+    fun ensureReady(scope: CoroutineScope, force: Boolean = false) {
+        if (job?.isActive == true) return
         job = scope.launch {
-            runCatching { OverpassClient.fetch(latitude, longitude, userAgent) }
-                .onSuccess {
-                    cameras = it
-                    lastFetchFailed = false
-                    lastError = null
+            isWorking = true
+            try {
+                if (index == null) {
+                    loadCached()
                 }
-                .onFailure { failure ->
-                    // Keep whatever we already had: a stale RED is still a real
-                    // warning. The failure flag stops us claiming "Clear".
-                    lastFetchFailed = true
-                    lastError = failure.message ?: failure::class.java.simpleName
+                if (force || index == null || isStale) {
+                    download()
                 }
-            isFetching = false
+            } finally {
+                isWorking = false
+            }
         }
     }
 
-    private fun shouldFetch(
-        now: Long,
-        latitude: Double,
-        longitude: Double,
-        manual: Boolean,
-    ): Boolean {
-        // A manual refresh is the user asking right now: it skips the routine
-        // floor entirely and runs the full endpoint fallback immediately. The
-        // in-flight guard above is what still stops it being spammed.
-        if (manual) return true
-        if (lastAttemptAt == 0L) return true
-        if (now - lastAttemptAt < Tuning.MIN_FETCH_INTERVAL_MS) return false
-        if (lastFetchFailed) return true
-        val moved = metersBetween(lastLatitude, lastLongitude, latitude, longitude)
-        return moved >= Tuning.REFETCH_AFTER_MOVE_METERS
+    private suspend fun loadCached() = withContext(Dispatchers.IO) {
+        val file = cacheFile
+        if (!file.exists() || file.length() < Tuning.DATASET_MIN_BYTES) return@withContext
+        runCatching { CameraIndex.parse(file) }
+            .onSuccess {
+                index = it
+                updatedAt = file.lastModified()
+                lastError = null
+            }
+            .onFailure {
+                // A truncated or corrupt cache must not wedge the app.
+                file.delete()
+                lastError = "cached dataset unreadable"
+            }
+    }
+
+    private suspend fun download() = withContext(Dispatchers.IO) {
+        val target = cacheFile
+        val temp = File(target.parentFile, "${Tuning.DATASET_FILENAME}.part")
+        runCatching {
+            fetchTo(temp)
+            // Parse BEFORE replacing the good copy, so a half-served or
+            // error-page response can never evict working data.
+            val parsed = CameraIndex.parse(temp)
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            parsed
+        }.onSuccess { parsed ->
+            index = parsed
+            updatedAt = target.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+            lastError = null
+        }.onFailure { failure ->
+            temp.delete()
+            lastError = describe(failure)
+        }
+    }
+
+    private fun fetchTo(destination: File) {
+        val connection = (URL(Tuning.DATASET_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = Tuning.CONNECT_TIMEOUT_MS
+            readTimeout = Tuning.READ_TIMEOUT_MS
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw DatasetException("HTTP $code")
+            destination.parentFile?.mkdirs()
+            connection.inputStream.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (destination.length() < Tuning.DATASET_MIN_BYTES) {
+                throw DatasetException("response too small (${destination.length()} bytes)")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun describe(failure: Throwable): String = when (failure) {
+        is SocketTimeoutException -> "download timed out"
+        is UnknownHostException -> "no network"
+        is DatasetException -> failure.message ?: "download failed"
+        else -> failure.message?.take(60) ?: failure::class.java.simpleName
     }
 }

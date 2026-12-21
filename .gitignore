@@ -13,3 +13,8 @@ local.properties
 !dist/*.apk
 *.keystore
 *.jks
+
+# Harvester tile cache (resumable scratch, not source)
+tools/build-camera-dataset/.cache/
+__pycache__/
+*.pyc
