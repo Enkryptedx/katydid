@@ -59,24 +59,44 @@ object Tuning {
     const val MARKER_TAP_SLOP_DP = 22.0f
 
     /**
-     * Below this zoom, individual pins are not drawn at all - only the
-     * "N cameras in view" count.
+     * Target on-screen size of one cluster cell.
      *
-     * Two reasons. First, at state or multi-state scale thousands of dots
-     * overlap into a meaningless smear, so the count is strictly more useful
-     * than the pins. Second, osmdroid's projection stops being trustworthy
-     * once the viewport approaches a whole world: points were landing in a
-     * band at the bottom of the screen rather than at their true coordinates.
-     * Not drawing is both the better UI and the honest answer.
+     * Converted to a geographic cell at the current zoom, so clustering
+     * happens on a *latitude/longitude* grid rather than a pixel grid. That
+     * choice is what stops cluster counts flickering: a pixel grid moves with
+     * the viewport origin, so panning re-partitioned the same points and the
+     * badges bounced. A geographic grid is anchored to the world, so a cluster
+     * keeps its members and its number until the zoom step changes.
      */
-    const val MARKER_MIN_ZOOM = 11.0
+    const val CLUSTER_CELL_DP = 46.0f
 
     /**
-     * Pins whose projected positions fall inside the same square of this size
-     * are drawn as one pin carrying a count badge, so the map visibly agrees
-     * with the in-view count instead of hiding duplicates under each other.
+     * Hard cap on distinct clusters built from one viewport scan. Past this
+     * the scan keeps counting (so the in-view total stays true) but stops
+     * creating new cells.
      */
-    const val MARKER_CLUSTER_CELL_DP = 13.0f
+    const val CLUSTER_MAX = 1200
+
+    /**
+     * A cell whose members span less than this in both axes is treated as a
+     * stack of coincident pins rather than a cluster: drawn as a normal
+     * per-type pin with a small "N here" badge, exactly as before. Roughly 17m.
+     */
+    const val STACK_SPREAD_DEG = 0.00015
+
+    /** How far tapping a cluster zooms in. */
+    const val CLUSTER_TAP_ZOOM_STEP = 2.0
+
+    // ---- Cluster circle: deliberately unlike a single pin ----
+    val ClusterFill = Color(0xE6143041)
+    val ClusterStroke = Color(0xFFFFFFFF)
+    val ClusterText = Color(0xFFFFFFFF)
+
+    /** Radius grows with the log of the count, so 10 and 10,000 both fit. */
+    const val CLUSTER_RADIUS_BASE_DP = 13.0f
+    const val CLUSTER_RADIUS_STEP_DP = 4.6f
+    const val CLUSTER_STROKE_DP = 1.6f
+    const val CLUSTER_TEXT_DP = 11.0f
 
     /** The little numeric badge on a stacked pin. */
     val MarkerBadgeFill = Color(0xFF101418)
@@ -139,16 +159,6 @@ object Tuning {
      */
     const val NEAREST_SEARCH_METERS = 5000.0
 
-    /**
-     * Hard cap on markers handed to the overlay, to bound a dense downtown.
-     *
-     * Markers now follow the map viewport rather than a fixed radius around
-     * the user, so this is the only bound on how many dots one draw pass can
-     * be asked for. The "cameras in view" count is deliberately NOT capped by
-     * it — the count is measured over the whole dataset so it stays true even
-     * where the draw list is full.
-     */
-    const val MARKER_LIMIT = 3000
 
     /** Re-run the local match only after the user has moved this far. */
     const val REMATCH_AFTER_MOVE_METERS = 25.0

@@ -16,8 +16,10 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 
 /**
@@ -83,14 +85,40 @@ data class SurveillanceCamera(
 )
 
 /**
- * One viewport scan: the capped set to draw, plus the true total in view.
+ * One drawable map item: either a single camera, a stack of coincident
+ * cameras, or a cluster standing in for many.
+ *
+ * [label] is formatted when the cluster is built, off the draw thread, so the
+ * draw pass never allocates a string.
+ */
+data class CameraCluster(
+    /** Centroid of the members, which is where the circle is drawn. */
+    val latitude: Double,
+    val longitude: Double,
+    val count: Int,
+    val label: String,
+    /** The first member: supplies the per-type colour and the tap popup. */
+    val representative: SurveillanceCamera,
+    /**
+     * True when every member sits on effectively the same spot. Those are
+     * drawn as one normal per-type pin with an "N here" badge rather than as a
+     * cluster circle, because they are not a region worth zooming into - they
+     * really are one location with several cameras on it.
+     */
+    val tight: Boolean,
+)
+
+/**
+ * One viewport scan: what to draw, plus the true total in view.
  *
  * Both come out of a single pass, because the count is only honest if it is
- * measured over the same filter and the same bounds as the dots.
+ * measured over the same filter and the same bounds as the markers.
  */
 data class CameraViewport(
-    val cameras: List<SurveillanceCamera>,
+    val clusters: List<CameraCluster>,
     val total: Int,
+    /** The cluster cap was hit; the total is still exact. */
+    val truncated: Boolean,
 )
 
 /** Great-circle distance in metres, via the platform's own implementation. */
@@ -147,27 +175,51 @@ class CameraIndex(
     }
 
     /**
-     * Everything inside the current map viewport whose kind is switched on,
-     * capped at [limit] for drawing, alongside the uncapped total.
+     * Clusters everything inside the current map viewport whose kind is
+     * switched on, onto a geographic grid of [cellLatDeg] x [cellLonDeg].
      *
-     * A plain linear pass: at ~200k points the comparisons are primitive
-     * doubles and a full scan costs a couple of milliseconds, which is cheaper
-     * than maintaining a spatial tree that would have to be rebuilt on every
-     * dataset refresh.
+     * The aggregation happens *inside* the scan: points are folded into cell
+     * accumulators as they are visited, so a state-wide viewport holding
+     * 100k cameras produces a few hundred small cluster objects and never
+     * builds a list of 100k. That is the difference between this and handing a
+     * clusterer the whole dataset.
+     *
+     * A plain linear pass over primitive arrays: at ~200k points the
+     * comparisons are primitive doubles and a full scan costs a couple of
+     * milliseconds, which is cheaper than maintaining a spatial tree that
+     * would have to be rebuilt on every dataset refresh. It runs off the main
+     * thread on each viewport settle, never per frame.
      */
-    fun inBounds(
+    fun clusterInBounds(
         south: Double,
         north: Double,
         west: Double,
         east: Double,
         allowed: Set<CameraKind>,
-        limit: Int,
+        cellLatDeg: Double,
+        cellLonDeg: Double,
+        maxClusters: Int,
     ): CameraViewport {
-        if (allowed.isEmpty()) return CameraViewport(emptyList(), 0)
+        if (allowed.isEmpty()) return CameraViewport(emptyList(), 0, false)
         // osmdroid reports a box that straddles the antimeridian as west > east.
         val wraps = west > east
-        val found = ArrayList<SurveillanceCamera>(64)
+        val latCell = if (cellLatDeg > 0.0) cellLatDeg else 1e-7
+        val lonCell = if (cellLonDeg > 0.0) cellLonDeg else 1e-7
+
+        val slotOfCell = HashMap<Long, Int>(256)
+        var capacity = 256
+        var sumLat = DoubleArray(capacity)
+        var sumLon = DoubleArray(capacity)
+        var minLat = DoubleArray(capacity)
+        var maxLat = DoubleArray(capacity)
+        var minLon = DoubleArray(capacity)
+        var maxLon = DoubleArray(capacity)
+        var counts = IntArray(capacity)
+        var firstIndex = IntArray(capacity)
+        var slots = 0
         var total = 0
+        var truncated = false
+
         for (index in lats.indices) {
             val latitude = lats[index]
             if (latitude < south || latitude > north) continue
@@ -180,9 +232,75 @@ class CameraIndex(
             if (!inside) continue
             if (CameraKind.entries[kinds[index].toInt()] !in allowed) continue
             total++
-            if (found.size < limit) found += cameraAt(index)
+
+            val key = cellKey(latitude, longitude, latCell, lonCell)
+            val existing = slotOfCell[key]
+            if (existing != null) {
+                counts[existing]++
+                sumLat[existing] += latitude
+                sumLon[existing] += longitude
+                if (latitude < minLat[existing]) minLat[existing] = latitude
+                if (latitude > maxLat[existing]) maxLat[existing] = latitude
+                if (longitude < minLon[existing]) minLon[existing] = longitude
+                if (longitude > maxLon[existing]) maxLon[existing] = longitude
+                continue
+            }
+            if (slots >= maxClusters) {
+                // Keep counting: the in-view total stays exact even once we
+                // stop making new cells.
+                truncated = true
+                continue
+            }
+            if (slots == capacity) {
+                capacity *= 2
+                sumLat = sumLat.copyOf(capacity)
+                sumLon = sumLon.copyOf(capacity)
+                minLat = minLat.copyOf(capacity)
+                maxLat = maxLat.copyOf(capacity)
+                minLon = minLon.copyOf(capacity)
+                maxLon = maxLon.copyOf(capacity)
+                counts = counts.copyOf(capacity)
+                firstIndex = firstIndex.copyOf(capacity)
+            }
+            sumLat[slots] = latitude
+            sumLon[slots] = longitude
+            minLat[slots] = latitude
+            maxLat[slots] = latitude
+            minLon[slots] = longitude
+            maxLon[slots] = longitude
+            counts[slots] = 1
+            firstIndex[slots] = index
+            slotOfCell[key] = slots
+            slots++
         }
-        return CameraViewport(found, total)
+
+        val clusters = ArrayList<CameraCluster>(slots)
+        for (slot in 0 until slots) {
+            val count = counts[slot]
+            val tight = (maxLat[slot] - minLat[slot]) <= Tuning.STACK_SPREAD_DEG &&
+                (maxLon[slot] - minLon[slot]) <= Tuning.STACK_SPREAD_DEG
+            clusters += CameraCluster(
+                latitude = sumLat[slot] / count,
+                longitude = sumLon[slot] / count,
+                count = count,
+                // Formatted here, never in the draw loop.
+                label = if (count > 1) String.format(Locale.US, "%,d", count) else "",
+                representative = cameraAt(firstIndex[slot]),
+                tight = tight,
+            )
+        }
+        return CameraViewport(clusters, total, truncated)
+    }
+
+    private fun cellKey(
+        latitude: Double,
+        longitude: Double,
+        cellLatDeg: Double,
+        cellLonDeg: Double,
+    ): Long {
+        val row = floor(latitude / cellLatDeg).toLong()
+        val column = floor(longitude / cellLonDeg).toLong()
+        return (row shl 32) xor (column and 0xFFFFFFFFL)
     }
 
     private fun cameraAt(index: Int) = SurveillanceCamera(
