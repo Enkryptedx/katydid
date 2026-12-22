@@ -58,6 +58,33 @@ object Tuning {
     /** Finger-sized tap target around a dot, independent of the drawn radius. */
     const val MARKER_TAP_SLOP_DP = 22.0f
 
+    /**
+     * Below this zoom, individual pins are not drawn at all - only the
+     * "N cameras in view" count.
+     *
+     * Two reasons. First, at state or multi-state scale thousands of dots
+     * overlap into a meaningless smear, so the count is strictly more useful
+     * than the pins. Second, osmdroid's projection stops being trustworthy
+     * once the viewport approaches a whole world: points were landing in a
+     * band at the bottom of the screen rather than at their true coordinates.
+     * Not drawing is both the better UI and the honest answer.
+     */
+    const val MARKER_MIN_ZOOM = 11.0
+
+    /**
+     * Pins whose projected positions fall inside the same square of this size
+     * are drawn as one pin carrying a count badge, so the map visibly agrees
+     * with the in-view count instead of hiding duplicates under each other.
+     */
+    const val MARKER_CLUSTER_CELL_DP = 13.0f
+
+    /** The little numeric badge on a stacked pin. */
+    val MarkerBadgeFill = Color(0xFF101418)
+    val MarkerBadgeText = Color(0xFFFFFFFF)
+    const val MARKER_BADGE_RADIUS_DP = 7.0f
+    const val MARKER_BADGE_TEXT_DP = 9.0f
+    const val MARKER_BADGE_STROKE_DP = 1.2f
+
     // ---- "You are here" dot: a filled blue circle with a thin white outline ----
     val LocationDotFill = Color(0xFF1D7FF2)
     val LocationDotOutline = Color(0xFFFFFFFF)

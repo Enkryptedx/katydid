@@ -95,8 +95,23 @@ fun rememberRadioScan(
     }
 
     // Re-evaluated on every grant change so the UI stops asking once allowed.
-    state.bluetoothState = resolveBluetoothAvailability(context, bluetooth, locationGranted, permissionTick)
-    state.wifiState = resolveWifiAvailability(context, wifi, locationGranted, permissionTick)
+    // Results already in hand outrank the permission prediction: if a radio is
+    // demonstrably producing devices, the section must not still be showing a
+    // "Permission needed" button above the list it is filling.
+    state.bluetoothState = resolveBluetoothAvailability(
+        context = context,
+        scanner = bluetooth,
+        locationGranted = locationGranted,
+        hasResults = state.bluetooth.isNotEmpty(),
+        permissionTick = permissionTick,
+    )
+    state.wifiState = resolveWifiAvailability(
+        context = context,
+        scanner = wifi,
+        locationGranted = locationGranted,
+        hasResults = state.wifi.isNotEmpty(),
+        permissionTick = permissionTick,
+    )
 
     val running = foreground
 
@@ -187,9 +202,12 @@ private fun resolveWifiAvailability(
     context: Context,
     scanner: WifiRadioScanner,
     locationGranted: Boolean,
+    hasResults: Boolean,
     @Suppress("UNUSED_PARAMETER") permissionTick: Int,
 ): RadioAvailability = when {
     !scanner.isSupported -> RadioAvailability.UNSUPPORTED
+    // Access points in the list are proof the scan is working.
+    hasResults -> RadioAvailability.READY
     !RadioPermissions.wifiUsable(context, locationGranted) -> RadioAvailability.NEEDS_PERMISSION
     !scanner.isEnabled -> RadioAvailability.RADIO_OFF
     else -> RadioAvailability.READY
@@ -199,9 +217,13 @@ private fun resolveBluetoothAvailability(
     context: Context,
     scanner: BluetoothRadioScanner,
     locationGranted: Boolean,
+    hasResults: Boolean,
     @Suppress("UNUSED_PARAMETER") permissionTick: Int,
 ): RadioAvailability = when {
     !scanner.isSupported -> RadioAvailability.UNSUPPORTED
+    // Devices in the list are proof the scan is working, whatever the
+    // permission check predicted.
+    hasResults -> RadioAvailability.READY
     !RadioPermissions.bluetoothUsable(context, locationGranted) -> RadioAvailability.NEEDS_PERMISSION
     !scanner.isEnabled -> RadioAvailability.RADIO_OFF
     else -> RadioAvailability.READY
