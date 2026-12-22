@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Map tiles only. No analytics, no telemetry, nothing else leaves the device. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -11,6 +12,63 @@
 
     <!-- Normal/install-time permission: escalation buzz only, no runtime prompt. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!--
+        Stage 5: passive radio detection.
+
+        LISTEN ONLY. The app reads the public advertisements that nearby
+        devices broadcast of their own accord. It never connects, pairs,
+        bonds, or transmits anything beyond the standard OS scan.
+
+        neverForLocation is a binding declaration to the platform that we do
+        not derive the user's position from scan results - which we do not.
+
+        BLUETOOTH_CONNECT is deliberately ABSENT: the advertised device name
+        is read from the advertisement payload (ScanRecord.getDeviceName()),
+        which needs no connect permission. Asking for CONNECT would buy the
+        ability to bond with devices, which this app must never do.
+    -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+
+    <!-- Legacy path (API 26-30), where scanning predates the 12+ split. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+
+    <!--
+        WiFi: the standard system scan, and nothing else.
+
+        This is the same public access-point list the phone's own WiFi screen
+        shows: WifiManager.startScan() plus getScanResults(). There is NO
+        monitor mode, NO raw packet capture, NO deauthentication, NO joining
+        of any network, and no attempt to read or guess a credential. Those
+        would need root and/or a different radio mode; this app has neither
+        and asks for neither.
+
+        CHANGE_WIFI_STATE is what permits startScan(). It can also toggle the
+        radio and add network configurations - capabilities this app never
+        uses. ACCESS_WIFI_STATE permits reading the results.
+    -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
 
     <uses-feature
         android:name="android.hardware.location.gps"

@@ -12,8 +12,8 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.2"
+        versionCode = 9
+        versionName = "0.5.0-stage5"
     }
 
     buildTypes {
@@ -49,6 +49,9 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    // ProcessLifecycleOwner: whole-app foreground/background, so radio scanning
+    // follows the process rather than one screen's composition.
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.animation)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid.android)
