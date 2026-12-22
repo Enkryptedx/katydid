@@ -233,4 +233,37 @@ object Tuning {
      */
     const val RSSI_NEAR_DBM = -62
     const val RSSI_MEDIUM_DBM = -80
+
+    /**
+     * Cut-offs for the 1-4 signal bars shown on each card, in dBm.
+     *
+     * Finer-grained than Near/Medium/Far so the bars still convey something
+     * once two devices share a bucket, but equally approximate - see the RSSI
+     * note above.
+     */
+    const val BARS_4_DBM = -55
+    const val BARS_3_DBM = -70
+    const val BARS_2_DBM = -85
+
+    /**
+     * How often the device lists are republished to the UI.
+     *
+     * Scan callbacks arrive many times a second. Pushing each one into Compose
+     * state re-rendered the list continuously, which is what made rows move
+     * under a reading finger. Sightings are now recorded into the store as
+     * they arrive and the UI is refreshed on this interval instead, so the
+     * numbers inside a card settle rather than strobe - and the
+     * "Nearby - N flagged" tab count, being derived from the same lists, is
+     * throttled by exactly the same tick.
+     */
+    const val UI_REFRESH_MS = 1_500L
+
+    /**
+     * Minimum time a device stays listed after it was last heard.
+     *
+     * Debounces removal so an intermittent advertiser does not flicker out of
+     * the list between beacons. [RADIO_FORGET_MS] is the real retention limit
+     * and is far longer, so this is a floor rather than a competing timeout.
+     */
+    const val DEVICE_LINGER_MS = 5_000L
 }

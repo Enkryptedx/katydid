@@ -59,6 +59,21 @@ enum class Closeness(val label: String) {
 }
 
 /**
+ * 1-4 signal bars, the visual companion to Near/Medium/Far.
+ *
+ * Bars rather than a dBm figure on the main card: "-73 dBm" tells a general
+ * audience nothing, and worse, it reads as a precise measurement of distance,
+ * which it is not. The number is still available in the card's details for
+ * anyone who wants it.
+ */
+fun signalBars(rssi: Int): Int = when {
+    rssi >= Tuning.BARS_4_DBM -> 4
+    rssi >= Tuning.BARS_3_DBM -> 3
+    rssi >= Tuning.BARS_2_DBM -> 2
+    else -> 1
+}
+
+/**
  * A signature-library hit.
  *
  * [evidence] names *why* this matched, so the UI can show its working and the
@@ -90,8 +105,25 @@ data class DetectedDevice(
     val channel: Int?,
     val match: SignatureMatch?,
     val lastSeenElapsed: Long,
+    /**
+     * Position in first-seen order, assigned once by [RadioDeviceStore] and
+     * never revised. This is what holds a row still: list order is a function
+     * of when a device was first heard, not of how strong it sounds right now,
+     * so a row cannot slide out from under a reading finger when its signal
+     * drifts. The scanners leave this at the default; the store fills it in.
+     */
+    val order: Long = 0L,
+    /**
+     * Signal at the moment of first sighting, also fixed for life.
+     *
+     * The Flagged list is ordered strongest-first by *this*, not by the live
+     * reading, so it opens with the closest detection without re-sorting
+     * itself every time a number twitches.
+     */
+    val firstRssi: Int = rssi,
 ) {
     val closeness: Closeness get() = Closeness.fromRssi(rssi)
+    val bars: Int get() = signalBars(rssi)
 }
 
 /**
@@ -107,22 +139,42 @@ class RadioDeviceStore {
     /** Keys already buzzed for, so one device cannot buzz twice. */
     private val alerted = HashSet<String>()
 
+    /** Monotonic, so first-seen order is explicit rather than incidental. */
+    private var nextOrder = 0L
+
     /**
      * Records a sighting.
+     *
+     * A device already known keeps its [DetectedDevice.order] and
+     * [DetectedDevice.firstRssi] from its first sighting; only the live values
+     * are replaced. That is what makes the list stable: re-hearing a device
+     * updates what its card says, never where its card sits.
      *
      * @return true when this is a newly seen surveillance match, which is the
      *   only thing that earns a haptic buzz.
      */
     fun record(device: DetectedDevice): Boolean {
-        devices[device.key] = device
+        val existing = devices[device.key]
+        devices[device.key] = if (existing == null) {
+            device.copy(order = nextOrder++, firstRssi = device.rssi)
+        } else {
+            device.copy(order = existing.order, firstRssi = existing.firstRssi)
+        }
         val worthAlerting = device.match?.surveillance == true
         if (!worthAlerting) return false
         return alerted.add(device.key)
     }
 
-    /** Drops anything not heard from inside the retention window. */
+    /**
+     * Drops anything not heard from inside the retention window.
+     *
+     * Removal is debounced well past [Tuning.DEVICE_LINGER_MS]: an intermittent
+     * advertiser keeps its row between beacons instead of flickering out and
+     * back, which would shuffle everything below it.
+     */
     fun prune(nowElapsed: Long = SystemClock.elapsedRealtime()) {
-        val cutoff = nowElapsed - Tuning.RADIO_FORGET_MS
+        val grace = maxOf(Tuning.RADIO_FORGET_MS, Tuning.DEVICE_LINGER_MS)
+        val cutoff = nowElapsed - grace
         val gone = devices.entries.filter { it.value.lastSeenElapsed < cutoff }.map { it.key }
         for (key in gone) {
             devices.remove(key)
@@ -133,20 +185,44 @@ class RadioDeviceStore {
     }
 
     /**
-     * Flagged devices first, then unknowns, each strongest-signal first, so
-     * the thing worth looking at is never below the fold.
+     * One radio's devices in a **stable** order: flagged first, then
+     * recognised-but-not-surveillance, then unknowns, and within each group by
+     * first-seen order.
+     *
+     * Deliberately not sorted by live RSSI. Sorting by signal meant every scan
+     * callback could reshuffle the list, so rows moved while the user was
+     * reading them. A device now takes a position when it is first heard and
+     * keeps it until it is dropped.
      */
     fun snapshot(kind: RadioKind): List<DetectedDevice> = devices.values
         .filter { it.kind == kind }
-        .sortedWith(
-            compareByDescending<DetectedDevice> { it.match?.surveillance == true }
-                .thenByDescending { it.match != null }
-                .thenByDescending { it.rssi },
-        )
+        .sortedWith(STABLE_ORDER)
+
+    /**
+     * Flagged devices from both radios together, strongest first by the signal
+     * at first sighting, then first-seen order. Fixed at discovery time, so
+     * this list is ordered by closeness without re-sorting as readings drift.
+     */
+    fun flagged(): List<DetectedDevice> = devices.values
+        .filter { it.match?.surveillance == true }
+        .sortedWith(FLAGGED_ORDER)
 
     fun clear() {
         devices.clear()
         alerted.clear()
+        // Order restarts with the table: nothing survives backgrounding.
+        nextOrder = 0L
+    }
+
+    private companion object {
+        val STABLE_ORDER = compareByDescending<DetectedDevice> {
+            it.match?.surveillance == true
+        }
+            .thenByDescending { it.match != null }
+            .thenBy { it.order }
+
+        val FLAGGED_ORDER = compareByDescending<DetectedDevice> { it.firstRssi }
+            .thenBy { it.order }
     }
 }
 

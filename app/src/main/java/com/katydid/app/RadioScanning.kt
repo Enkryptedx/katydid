@@ -36,6 +36,10 @@ class RadioScanState {
     var wifiState by mutableStateOf(RadioAvailability.READY)
         internal set
 
+    /** Signature matches from both radios, strongest-at-discovery first. */
+    var flagged by mutableStateOf<List<DetectedDevice>>(emptyList())
+        internal set
+
     /** True only inside a scan window, so the UI can say "scanning…" honestly. */
     var scanning by mutableStateOf(false)
         internal set
@@ -123,6 +127,7 @@ fun rememberRadioScan(
             store.clear()
             state.bluetooth = emptyList()
             state.wifi = emptyList()
+            state.flagged = emptyList()
         }
     }
 
@@ -133,10 +138,15 @@ fun rememberRadioScan(
             return@LaunchedEffect
         }
 
+        // Sightings are recorded as they arrive but NOT published here: a BLE
+        // callback can fire many times a second, and writing the list into
+        // Compose state each time re-rendered it continuously, which is what
+        // moved rows under the user's finger. Publishing happens on the
+        // throttled tick below. The haptic still fires immediately, because an
+        // alert that waits is not an alert.
         val onDevice: (DetectedDevice) -> Unit = { device ->
             // record() returns true only for a newly seen signature match.
             if (store.record(device)) currentAlert()
-            state.bluetooth = store.snapshot(RadioKind.BLUETOOTH)
         }
 
         try {
@@ -145,8 +155,6 @@ fun rememberRadioScan(
                 delay(Tuning.RADIO_SCAN_WINDOW_MS)
                 bluetooth.stop()
                 state.scanning = false
-                store.prune()
-                state.bluetooth = store.snapshot(RadioKind.BLUETOOTH)
                 delay(Tuning.RADIO_SCAN_REST_MS)
             }
         } finally {
@@ -166,9 +174,9 @@ fun rememberRadioScan(
             return@LaunchedEffect
         }
 
+        // Record only; the throttled tick publishes. See the Bluetooth note.
         val onDevice: (DetectedDevice) -> Unit = { device ->
             if (store.record(device)) currentAlert()
-            state.wifi = store.snapshot(RadioKind.WIFI)
         }
 
         try {
@@ -178,11 +186,28 @@ fun rememberRadioScan(
             while (true) {
                 wifi.requestScan()
                 delay(Tuning.WIFI_SCAN_INTERVAL_MS)
-                store.prune()
-                state.wifi = store.snapshot(RadioKind.WIFI)
             }
         } finally {
             wifi.stop()
+        }
+    }
+
+    /**
+     * The single publisher: prunes, then hands the UI a fresh ordered snapshot
+     * at a human pace.
+     *
+     * One tick drives the Bluetooth list, the WiFi list and the flagged list
+     * together, so the "Nearby - N flagged" tab count moves on exactly the same
+     * schedule as the rows it counts and cannot bounce independently of them.
+     */
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        while (true) {
+            store.prune()
+            state.bluetooth = store.snapshot(RadioKind.BLUETOOTH)
+            state.wifi = store.snapshot(RadioKind.WIFI)
+            state.flagged = store.flagged()
+            delay(Tuning.UI_REFRESH_MS)
         }
     }
 

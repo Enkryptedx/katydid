@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,23 +45,35 @@ import androidx.compose.ui.unit.sp
  */
 enum class RadioAvailability { READY, NEEDS_PERMISSION, RADIO_OFF, UNSUPPORTED }
 
+/** The three device lists, one visible at a time. */
+private enum class NearbyTab(val label: String) {
+    FLAGGED("Flagged"),
+    BLUETOOTH("Bluetooth"),
+    WIFI("WiFi"),
+}
+
 /**
- * The "Nearby devices" view: what the radios can hear, with the detections
- * that matter pulled to the very top.
+ * The "Nearby devices" view.
  *
- * Ordered deliberately: **How this works -> Flagged -> Bluetooth -> WiFi**.
- * Flagged devices from both radios are surfaced together above everything
- * else, so a tracker or body camera is the first thing on screen rather than
- * something found by scrolling past thirty pairs of earbuds. The per-radio
- * sections below stay complete - a flagged device appears in both, once as an
- * alert and once in its radio's full list - and each collapses so reaching
- * WiFi does not mean scrolling through every Bluetooth device.
+ * Layout: a collapsible "How this works" row, then three chips -
+ * **Flagged / Bluetooth / WiFi** - each carrying its count, then only the
+ * selected list. One tap reaches WiFi instead of a scroll past every
+ * Bluetooth device, which is what the old stacked sections cost.
+ *
+ * "Unknown" is deliberately not a fourth chip: unrecognised devices are not a
+ * category of their own, they are the rest of each radio's list, and splitting
+ * them out would imply Katydid knows something about them that it does not.
+ *
+ * Rows do not move. Order comes from [RadioDeviceStore]'s stable sort and the
+ * lists arrive on a throttled tick, so only the values inside a card change
+ * while the user reads it.
  *
  * Draws over the map rather than replacing it, so the map keeps its state,
  * its fix and its tile cache while the user is in here.
  */
 @Composable
 fun NearbyDevicesPanel(
+    flagged: List<DetectedDevice>,
     bluetooth: List<DetectedDevice>,
     bluetoothState: RadioAvailability,
     wifi: List<DetectedDevice>,
@@ -70,82 +84,165 @@ fun NearbyDevicesPanel(
     onGrantRequest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Both radios' signature matches, strongest signal first.
-    val flagged = remember(bluetooth, wifi) {
-        (bluetooth + wifi)
-            .filter { it.match?.surveillance == true }
-            .sortedByDescending { it.rssi }
-    }
+    // Resets to Flagged every time the panel opens: deliberately not persisted,
+    // because the detections are the point of the screen and that is where a
+    // returning user should land.
+    var tab by remember { mutableStateOf(NearbyTab.FLAGGED) }
 
-    // Section collapse is per-visit, not persisted: the only value this app
-    // writes to disk is the disclaimer boolean.
-    var bluetoothExpanded by remember { mutableStateOf(true) }
-    var wifiExpanded by remember { mutableStateOf(true) }
+    // Which cards have their technical details open. Keyed by device, so a
+    // throttled list refresh cannot collapse what the user just opened.
+    val expandedCards = remember { mutableStateMapOf<String, Boolean>() }
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0E1216))
-            .padding(horizontal = 12.dp),
+            .background(Color(0xFF0E1216)),
     ) {
-        item {
+        Column(modifier = Modifier.padding(horizontal = 12.dp)) {
             HowThisWorksRow(
                 scanning = scanning,
                 expanded = disclaimerExpanded,
                 onToggle = { onDisclaimerToggle(!disclaimerExpanded) },
             )
+            NearbyTabChips(
+                selected = tab,
+                flaggedCount = flagged.size,
+                bluetoothCount = bluetooth.size,
+                wifiCount = wifi.size,
+                onSelect = { tab = it },
+            )
         }
 
-        item { FlaggedHeader(count = flagged.size) }
-        // Keys are prefixed because a flagged device also appears in its radio
-        // section below, and a LazyColumn rejects a duplicate key outright.
-        items(flagged, key = { "flagged:" + it.key }) { device ->
-            DeviceRow(device = device, showRadio = true)
+        val devices = when (tab) {
+            NearbyTab.FLAGGED -> flagged
+            NearbyTab.BLUETOOTH -> bluetooth
+            NearbyTab.WIFI -> wifi
         }
-        if (flagged.isEmpty()) {
-            item {
-                EmptyNote(
-                    "Nothing matching a known surveillance signature right now. " +
-                        "That is not proof nothing is there - only that nothing was recognised.",
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+        ) {
+            // A radio's availability belongs with that radio's list.
+            if (tab == NearbyTab.BLUETOOTH) {
+                item { RadioStateNotice("Bluetooth", bluetoothState, onGrantRequest) }
+            }
+            if (tab == NearbyTab.WIFI) {
+                item { RadioStateNotice("WiFi", wifiState, onGrantRequest) }
+            }
+
+            items(devices, key = { tab.name + ":" + it.key }) { device ->
+                DeviceCard(
+                    device = device,
+                    showRadio = tab == NearbyTab.FLAGGED,
+                    expanded = expandedCards[device.key] == true,
+                    onToggle = {
+                        expandedCards[device.key] = expandedCards[device.key] != true
+                    },
                 )
             }
-        }
 
-        item {
-            RadioSectionHeader(
-                title = "Bluetooth",
-                state = bluetoothState,
-                count = bluetooth.size,
-                expanded = bluetoothExpanded,
-                onToggle = { bluetoothExpanded = !bluetoothExpanded },
-                onGrantRequest = onGrantRequest,
+            if (devices.isEmpty()) {
+                item { EmptyNote(emptyMessageFor(tab, bluetoothState, wifiState)) }
+            }
+
+            item { Spacer(modifier = Modifier.size(24.dp)) }
+        }
+    }
+}
+
+private fun emptyMessageFor(
+    tab: NearbyTab,
+    bluetoothState: RadioAvailability,
+    wifiState: RadioAvailability,
+): String = when (tab) {
+    NearbyTab.FLAGGED ->
+        "Nothing matching a known surveillance signature right now. That is not " +
+            "proof nothing is there — only that nothing was recognised."
+
+    NearbyTab.BLUETOOTH ->
+        if (bluetoothState == RadioAvailability.READY) "Nothing heard yet on Bluetooth." else ""
+
+    NearbyTab.WIFI ->
+        if (wifiState == RadioAvailability.READY) "No access points in range yet." else ""
+}
+
+/**
+ * Flagged / Bluetooth / WiFi, each with its count.
+ *
+ * The counts move on the same throttled tick as the lists, so a chip cannot
+ * sit there counting up and down while the list under it holds still.
+ */
+@Composable
+private fun NearbyTabChips(
+    selected: NearbyTab,
+    flaggedCount: Int,
+    bluetoothCount: Int,
+    wifiCount: Int,
+    onSelect: (NearbyTab) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (entry in NearbyTab.entries) {
+            val count = when (entry) {
+                NearbyTab.FLAGGED -> flaggedCount
+                NearbyTab.BLUETOOTH -> bluetoothCount
+                NearbyTab.WIFI -> wifiCount
+            }
+            Chip(
+                label = entry.label,
+                count = count,
+                selected = entry == selected,
+                alert = entry == NearbyTab.FLAGGED && count > 0,
+                onClick = { onSelect(entry) },
+                modifier = Modifier.weight(1f),
             )
         }
-        if (bluetoothExpanded) {
-            items(bluetooth, key = { "bt:" + it.key }) { device -> DeviceRow(device) }
-            if (bluetoothState == RadioAvailability.READY && bluetooth.isEmpty()) {
-                item { EmptyNote("Nothing heard yet on Bluetooth.") }
-            }
-        }
+    }
+}
 
-        item {
-            RadioSectionHeader(
-                title = "WiFi",
-                state = wifiState,
-                count = wifi.size,
-                expanded = wifiExpanded,
-                onToggle = { wifiExpanded = !wifiExpanded },
-                onGrantRequest = onGrantRequest,
+@Composable
+private fun Chip(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    alert: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textColor = when {
+        selected -> Color.White
+        alert -> Color(0xFFFF9FA8)
+        else -> Color.White.copy(alpha = 0.6f)
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    selected && alert -> Color(0xFF3A1B20)
+                    selected -> Color(0xFF1E262E)
+                    else -> Color(0xFF161C22)
+                },
             )
-        }
-        if (wifiExpanded) {
-            items(wifi, key = { "wifi:" + it.key }) { device -> DeviceRow(device) }
-            if (wifiState == RadioAvailability.READY && wifi.isEmpty()) {
-                item { EmptyNote("No access points in range yet.") }
-            }
-        }
-
-        item { Spacer(modifier = Modifier.size(24.dp)) }
+            .clickable { onClick() },
+    ) {
+        Text(
+            text = "$label $count",
+            color = textColor,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -163,7 +260,7 @@ private fun HowThisWorksRow(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+    Column(modifier = Modifier.padding(top = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Nearby devices",
@@ -235,7 +332,6 @@ private fun Chevron(expanded: Boolean) {
         val tint = Color.White.copy(alpha = 0.65f)
         val midX = size.width / 2f
         if (expanded) {
-            // Pointing up: the section is open.
             drawLine(tint, Offset(0f, size.height * 0.68f), Offset(midX, size.height * 0.32f), stroke)
             drawLine(tint, Offset(midX, size.height * 0.32f), Offset(size.width, size.height * 0.68f), stroke)
         } else {
@@ -246,34 +342,28 @@ private fun Chevron(expanded: Boolean) {
 }
 
 /**
- * The pinned section. Always visible and never collapsible: it is the reason
- * the screen exists, and hiding it behind a tap would defeat the point.
+ * 1-4 signal bars.
+ *
+ * The visual replacement for a dBm figure on the main card: it conveys "closer
+ * or further" at a glance to someone who has never heard of a decibel-milliwatt,
+ * without implying the precision a number would.
  */
 @Composable
-private fun FlaggedHeader(count: Int) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(if (count > 0) Tuning.RedBanner else Color.White.copy(alpha = 0.25f)),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = if (count > 0) "Flagged · $count" else "Flagged",
-            color = if (count > 0) Color(0xFFFF9FA8) else Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = "both radios",
-            color = Color.White.copy(alpha = 0.45f),
-            fontSize = 11.sp,
-        )
+private fun SignalBars(level: Int) {
+    Canvas(modifier = Modifier.size(width = 16.dp, height = 12.dp)) {
+        val bars = 4
+        val gap = size.width * 0.14f
+        val barWidth = (size.width - gap * (bars - 1)) / bars
+        for (index in 0 until bars) {
+            val filled = index < level
+            val fraction = 0.35f + 0.65f * (index + 1) / bars
+            val barHeight = size.height * fraction
+            drawRect(
+                color = if (filled) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
+                topLeft = Offset(index * (barWidth + gap), size.height - barHeight),
+                size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+            )
+        }
     }
 }
 
@@ -291,68 +381,37 @@ private fun LimitLine(text: String) {
     }
 }
 
-/**
- * A collapsible radio section header carrying its own count, so the user can
- * fold Bluetooth away and reach WiFi in one tap.
- */
+/** Permission / radio-off / unsupported, shown above the list it applies to. */
 @Composable
-private fun RadioSectionHeader(
+private fun RadioStateNotice(
     title: String,
     state: RadioAvailability,
-    count: Int,
-    expanded: Boolean,
-    onToggle: () -> Unit,
     onGrantRequest: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+    when (state) {
+        RadioAvailability.READY -> Unit
+
+        RadioAvailability.NEEDS_PERMISSION -> Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .padding(top = 10.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { onToggle() }
-                .padding(vertical = 6.dp),
+                .background(Tuning.AmberBanner)
+                .clickable { onGrantRequest() }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
-                text = if (state == RadioAvailability.READY) "$title · $count" else title,
+                text = "Permission needed — tap to allow scanning",
                 color = Color.White,
-                fontSize = 15.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = if (expanded) "Hide" else "Show",
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = 11.sp,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Chevron(expanded = expanded)
         }
-        when (state) {
-            RadioAvailability.READY -> Unit
 
-            RadioAvailability.NEEDS_PERMISSION -> Box(
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Tuning.AmberBanner)
-                    .clickable { onGrantRequest() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = "Permission needed — tap to allow scanning",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+        RadioAvailability.RADIO_OFF -> StateNote(
+            "$title is switched off. Katydid will not switch it on for you — turn it on in system settings if you want this scan.",
+        )
 
-            RadioAvailability.RADIO_OFF -> StateNote(
-                "$title is switched off. Katydid will not switch it on for you — turn it on in system settings if you want this scan.",
-            )
-
-            RadioAvailability.UNSUPPORTED -> StateNote("This device has no $title radio Katydid can use.")
-        }
+        RadioAvailability.UNSUPPORTED -> StateNote("This device has no $title radio Katydid can use.")
     }
 }
 
@@ -363,108 +422,154 @@ private fun StateNote(text: String) {
         color = Tuning.AmberBanner,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        modifier = Modifier.padding(top = 4.dp),
+        modifier = Modifier.padding(top = 10.dp),
     )
 }
 
 @Composable
 private fun EmptyNote(text: String) {
+    if (text.isEmpty()) return
     Text(
         text = text,
         color = Color.White.copy(alpha = 0.45f),
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        modifier = Modifier.padding(vertical = 6.dp),
+        modifier = Modifier.padding(vertical = 10.dp),
     )
 }
 
 /**
- * One device. A flagged device leads with what it probably is; an unmatched
- * one is listed plainly and never guessed at.
+ * One device.
  *
- * [showRadio] tags the row with which radio heard it, which only matters in
- * the Flagged section where the two are mixed together.
+ * The main line is deliberately plain English: what it probably is, the name
+ * it broadcast, and Near/Medium/Far with bars. No dBm, no MAC tail, no
+ * channel, no beacon type - those are real information but they are jargon,
+ * and on the main card they crowded out the one thing a user actually needs to
+ * read. Tapping the card reveals them for anyone who wants them.
+ *
+ * [showRadio] tags the row with which radio heard it, which only matters on
+ * the Flagged tab where the two are mixed together.
  */
 @Composable
-private fun DeviceRow(device: DetectedDevice, showRadio: Boolean = false) {
+private fun DeviceCard(
+    device: DetectedDevice,
+    showRadio: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
     val flagged = device.match?.surveillance == true
     val accent = when {
         flagged -> Tuning.RedBanner
         device.match != null -> Tuning.AmberBanner
         else -> Color.White.copy(alpha = 0.25f)
     }
-    Row(
-        verticalAlignment = Alignment.Top,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (flagged) Color(0xFF241518) else Color(0xFF161C22))
+            .clickable { onToggle() }
             .padding(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 3.dp)
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(accent),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = device.match?.label ?: unknownLabelFor(device.kind),
-                color = if (flagged) Color(0xFFFF9FA8) else Color.White,
-                fontSize = 14.sp,
-                fontWeight = if (flagged) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 3.dp)
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(accent),
             )
-            // The advertised name / SSID, when the device broadcast one.
-            device.name?.let { name ->
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = name,
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = buildString {
-                    if (showRadio) {
-                        append(if (device.kind == RadioKind.BLUETOOTH) "Bluetooth · " else "WiFi · ")
-                    }
-                    append(device.closeness.label)
-                    append(" · approx · ")
-                    append(device.rssi)
-                    append(" dBm · ")
-                    append(device.shortId)
-                    device.channel?.let {
-                        append(" · ch ")
-                        append(it)
-                    }
-                },
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            // Why this matched, so the user can weigh it themselves.
-            device.match?.let { match ->
-                Text(
-                    text = if (match.bestEffort) {
-                        "${match.evidence} · best-effort match"
-                    } else {
-                        match.evidence
-                    },
-                    color = Color.White.copy(alpha = 0.45f),
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
+                    text = device.match?.label ?: unknownLabelFor(device.kind),
+                    color = if (flagged) Color(0xFFFF9FA8) else Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = if (flagged) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // The advertised name / SSID, when the device broadcast one.
+                device.name?.let { name ->
+                    Text(
+                        text = name,
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.size(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showRadio) {
+                        Text(
+                            text = if (device.kind == RadioKind.BLUETOOTH) "Bluetooth" else "WiFi",
+                            color = Color.White.copy(alpha = 0.5f),
+                            fontSize = 11.sp,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    SignalBars(level = device.bars)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = device.closeness.label,
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = " · approx",
+                        color = Color.White.copy(alpha = 0.4f),
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            Chevron(expanded = expanded)
+        }
+
+        if (expanded) {
+            Spacer(modifier = Modifier.size(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                DetailLine("Signal", "${device.rssi} dBm (approximate, not a distance)")
+                DetailLine(
+                    label = if (device.kind == RadioKind.BLUETOOTH) "Address" else "BSSID",
+                    value = device.shortId,
+                )
+                device.channel?.let { DetailLine("Channel", it.toString()) }
+                device.match?.let { match ->
+                    DetailLine("Matched on", match.evidence)
+                    if (match.bestEffort) {
+                        DetailLine("Confidence", "Best-effort — a guess, not proof")
+                    }
+                }
+                if (device.match == null) {
+                    DetailLine(
+                        label = "Matched on",
+                        value = "Nothing recognised — listed as-is, not guessed at",
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row {
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.4f),
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            modifier = Modifier.width(78.dp),
+        )
+        Text(
+            text = value,
+            color = Color.White.copy(alpha = 0.6f),
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
