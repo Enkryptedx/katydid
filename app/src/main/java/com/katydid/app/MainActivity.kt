@@ -176,6 +176,11 @@ fun KatydidScreen() {
     var enabledKinds by remember { mutableStateOf(CameraKind.entries.toSet()) }
     var filtersOpen by remember { mutableStateOf(false) }
 
+    // Stage 5: which of the two views is showing, and a counter bumped on each
+    // radio-permission result so availability is re-read after a grant.
+    var showNearby by remember { mutableStateOf(false) }
+    var radioPermissionTick by remember { mutableIntStateOf(0) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
@@ -192,6 +197,23 @@ fun KatydidScreen() {
                 Manifest.permission.ACCESS_COARSE_LOCATION,
             ),
         )
+    }
+
+    // Radio scanning is asked for when the user opens the Nearby tab, not at
+    // launch: a permission prompt makes far more sense next to the feature
+    // that needs it than in front of a map.
+    val radioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { radioPermissionTick++ }
+
+    val requestRadioPermissions: () -> Unit = {
+        val needed = RadioPermissions.bluetooth
+        if (needed.isEmpty()) {
+            // Pre-Android-12: the location grant is what unlocks a BLE scan.
+            requestPermission()
+        } else {
+            radioPermissionLauncher.launch(needed)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -316,13 +338,31 @@ fun KatydidScreen() {
         }
     }
 
+    // Radios run only while the Nearby tab is open and the app is foregrounded.
+    val radio = rememberRadioScan(
+        active = showNearby,
+        locationGranted = locationGranted,
+        permissionTick = radioPermissionTick,
+        onSurveillanceDetected = { Haptics.pulseRadioDetection(vibrator) },
+    )
+
+    val flaggedNearby = radio.bluetooth.count { it.match?.surveillance == true }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding(),
     ) {
         ProximityBanner(banner)
+        ViewToggle(
+            showNearby = showNearby,
+            flaggedNearby = flaggedNearby,
+            onSelect = { showNearby = it },
+        )
         Box(modifier = Modifier.weight(1f)) {
+            // The map stays composed underneath the Nearby panel, so switching
+            // tabs does not tear down the MapView, lose the fix, or re-fetch
+            // tiles it already had.
             OsmMap(
                 locationGranted = locationGranted,
                 locateRequest = locateRequest,
@@ -334,6 +374,7 @@ fun KatydidScreen() {
                 modifier = Modifier.fillMaxSize(),
             )
 
+            if (!showNearby) {
             // Stacked so a wide "Location unavailable" pill and the in-view
             // count can never land on top of each other.
             Column(
@@ -409,7 +450,82 @@ fun KatydidScreen() {
                         .padding(start = 16.dp, end = 16.dp, bottom = 84.dp),
                 )
             }
+            }
+
+            if (showNearby) {
+                NearbyDevicesPanel(
+                    bluetooth = radio.bluetooth,
+                    bluetoothState = radio.bluetoothState,
+                    scanning = radio.scanning,
+                    onGrantRequest = requestRadioPermissions,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
+    }
+}
+
+/**
+ * Map / Nearby switch.
+ *
+ * A plain two-segment control rather than a Material `TabRow`: it needs to sit
+ * in one slim strip under the banner without pulling in a tab indicator
+ * animation, and the flagged-device badge is easier to place by hand.
+ */
+@Composable
+private fun ViewToggle(
+    showNearby: Boolean,
+    flaggedNearby: Int,
+    onSelect: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF12171C)),
+    ) {
+        ToggleSegment(
+            label = "Map",
+            selected = !showNearby,
+            onClick = { onSelect(false) },
+            modifier = Modifier.weight(1f),
+        )
+        ToggleSegment(
+            label = if (flaggedNearby > 0) "Nearby · $flaggedNearby flagged" else "Nearby",
+            selected = showNearby,
+            highlight = flaggedNearby > 0,
+            onClick = { onSelect(true) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ToggleSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(40.dp)
+            .background(if (selected) Color(0xFF1E262E) else Color(0xFF12171C))
+            .clickable { onClick() },
+    ) {
+        Text(
+            text = label,
+            color = when {
+                highlight && !selected -> Tuning.AmberBanner
+                selected -> Color.White
+                else -> Color.White.copy(alpha = 0.55f)
+            },
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

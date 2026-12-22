@@ -154,4 +154,46 @@ object Tuning {
     /** Entering RED: a stronger double pulse. */
     val RED_PATTERN = longArrayOf(0L, 140L, 90L, 180L)
     val RED_AMPLITUDES = intArrayOf(0, 255, 0, 255)
+
+    /**
+     * A newly detected device matching a known surveillance signature. One
+     * short double tick, distinct from the camera-proximity patterns so the
+     * two alerts are tellable apart without looking.
+     */
+    val RADIO_PATTERN = longArrayOf(0L, 45L, 70L, 45L)
+    val RADIO_AMPLITUDES = intArrayOf(0, 180, 0, 180)
+
+    // ---- Stage 5: passive radio detection ----
+    /**
+     * Duty cycle. Scanning is a radio cost and a battery cost, so it runs in
+     * windows rather than continuously, and only while the Nearby tab is open
+     * and the app is in the foreground.
+     */
+    const val RADIO_SCAN_WINDOW_MS = 8_000L
+    const val RADIO_SCAN_REST_MS = 7_000L
+
+    /**
+     * Android throttles WifiManager.startScan() hard (4 calls per 2 minutes on
+     * API 29+). Asking faster than this just gets refused, so the WiFi cycle
+     * is paced separately from Bluetooth rather than sharing its window.
+     */
+    const val WIFI_SCAN_INTERVAL_MS = 35_000L
+
+    /**
+     * Drop a device from the list once it has not been heard from for this
+     * long. Nothing is kept beyond it - this is also the retention limit, and
+     * the only store is the in-memory map.
+     */
+    const val RADIO_FORGET_MS = 60_000L
+
+    /**
+     * RSSI cut-offs for Near / Medium / Far, in dBm.
+     *
+     * Deliberately three coarse buckets. RSSI is not a distance: it swings
+     * tens of dB with orientation, bodies, walls and transmit power, so any
+     * metre figure derived from it would be invented precision. The UI says
+     * "approximate" for the same reason.
+     */
+    const val RSSI_NEAR_DBM = -62
+    const val RSSI_MEDIUM_DBM = -80
 }

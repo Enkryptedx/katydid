@@ -48,6 +48,24 @@ object Haptics {
             else -> return
         }
 
+        fire(device, pattern, amplitudes)
+    }
+
+    /**
+     * One buzz when a device matching a known surveillance signature is newly
+     * seen nearby.
+     *
+     * Fired only for signature matches - never for an unknown device, because
+     * buzzing at every passing phone and pair of earbuds would train the user
+     * to ignore the buzz that matters.
+     */
+    fun pulseRadioDetection(vibrator: Vibrator?) {
+        val device = vibrator ?: return
+        if (!device.hasVibrator()) return
+        fire(device, Tuning.RADIO_PATTERN, Tuning.RADIO_AMPLITUDES)
+    }
+
+    private fun fire(device: Vibrator, pattern: LongArray, amplitudes: IntArray) {
         // Devices without amplitude control ignore the intensities entirely, so
         // fall back to the plain timing pattern instead of losing the buzz.
         val effect = if (device.hasAmplitudeControl()) {
