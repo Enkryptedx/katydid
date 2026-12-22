@@ -14,6 +14,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -72,6 +75,7 @@ import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import java.io.File
@@ -141,7 +145,22 @@ private data class MapBounds(
     val north: Double,
     val west: Double,
     val east: Double,
+    /** Needed because whether pins are drawn at all is a function of zoom. */
+    val zoom: Double,
 )
+
+/**
+ * Lets the Compose zoom buttons drive the map without hoisting the whole
+ * [MapView] out of [OsmMap].
+ *
+ * The map composable fills these in once it exists; the buttons are inert
+ * until it does.
+ */
+@Stable
+private class MapZoomControls {
+    internal var zoomIn: (() -> Unit)? = null
+    internal var zoomOut: (() -> Unit)? = null
+}
 
 @Composable
 fun KatydidScreen() {
@@ -170,7 +189,8 @@ fun KatydidScreen() {
     var bounds by remember { mutableStateOf<MapBounds?>(null) }
     var drawnCameras by remember { mutableStateOf<List<SurveillanceCamera>>(emptyList()) }
     var inViewCount by remember { mutableStateOf<Int?>(null) }
-    var selectedCamera by remember { mutableStateOf<SurveillanceCamera?>(null) }
+    var selectedCamera by remember { mutableStateOf<CameraSelection?>(null) }
+    val zoomControls = remember { MapZoomControls() }
 
     // All four kinds visible until the user says otherwise.
     var enabledKinds by remember { mutableStateOf(CameraKind.entries.toSet()) }
@@ -284,6 +304,11 @@ fun KatydidScreen() {
             inViewCount = null
             return@LaunchedEffect
         }
+        // Below the pin threshold the draw list is requested empty rather than
+            // fetched and thrown away: the count still comes back honest from the
+            // same pass, and a world-scale viewport does not build a 3000-entry
+            // list nobody will draw.
+        val drawLimit = if (box.zoom < Tuning.MARKER_MIN_ZOOM) 0 else Tuning.MARKER_LIMIT
         val viewport = withContext(Dispatchers.Default) {
             current.inBounds(
                 south = box.south,
@@ -291,7 +316,7 @@ fun KatydidScreen() {
                 west = box.west,
                 east = box.east,
                 allowed = enabledKinds,
-                limit = Tuning.MARKER_LIMIT,
+                limit = drawLimit,
             )
         }
         drawnCameras = viewport.cameras
@@ -369,7 +394,8 @@ fun KatydidScreen() {
                 locationGranted = locationGranted,
                 locateRequest = locateRequest,
                 cameras = drawnCameras,
-                selected = selectedCamera,
+                selected = selectedCamera?.camera,
+                zoomControls = zoomControls,
                 onLocation = { userLocation = it },
                 onSelect = { selectedCamera = it },
                 onBounds = { bounds = it },
@@ -394,6 +420,7 @@ fun KatydidScreen() {
                 CamerasInViewPill(
                     count = inViewCount,
                     filtered = enabledKinds.size < CameraKind.entries.size,
+                    pinsHidden = (bounds?.zoom ?: Tuning.RECENTER_ZOOM) < Tuning.MARKER_MIN_ZOOM,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -420,7 +447,7 @@ fun KatydidScreen() {
                             }
                             enabledKinds = next
                             // A hidden camera must not keep an open popup.
-                            if (selectedCamera?.kind !in next) selectedCamera = null
+                            if (selectedCamera?.camera?.kind !in next) selectedCamera = null
                         },
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -442,9 +469,21 @@ fun KatydidScreen() {
             )
 
             // Sits above both the attribution and the locate button.
-            selectedCamera?.let { camera ->
+            // Zoom controls live on the right edge, vertically centred, so they
+            // cannot collide with the required attribution at the bottom-left
+            // nor with the locate button at the bottom-right.
+            ZoomButtons(
+                onZoomIn = { zoomControls.zoomIn?.invoke() },
+                onZoomOut = { zoomControls.zoomOut?.invoke() },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp),
+            )
+
+            selectedCamera?.let { selection ->
                 CameraInfoPopup(
-                    camera = camera,
+                    camera = selection.camera,
+                    stackCount = selection.stackCount,
                     user = userLocation,
                     onDismiss = { selectedCamera = null },
                     modifier = Modifier
@@ -485,7 +524,20 @@ private fun ViewToggle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF12171C)),
+            // Above the map in the z-order. The MapView is an AndroidView, a
+            // real View in the hierarchy, and without an explicit zIndex it can
+            // end up drawn and hit-tested over Compose content laid out next to
+            // it - which is what made these tabs miss taps until you happened to
+            // hit a dead spot.
+            .zIndex(2f)
+            .background(Color(0xFF12171C))
+            // Swallows taps that land in the bar but between the two segments,
+            // so nothing falls through to the map underneath. No ripple: this
+            // is a backstop, not a control.
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { },
     ) {
         ToggleSegment(
             label = "Map",
@@ -514,7 +566,9 @@ private fun ToggleSegment(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(40.dp)
+            // 48dp is the Material minimum touch target; the old 40dp strip was
+            // part of why these were fiddly to hit.
+            .height(48.dp)
             .background(if (selected) Color(0xFF1E262E) else Color(0xFF12171C))
             .clickable { onClick() },
     ) {
@@ -627,19 +681,61 @@ private fun GpsStatusPill(
 private fun CamerasInViewPill(
     count: Int?,
     filtered: Boolean,
+    pinsHidden: Boolean,
     modifier: Modifier = Modifier,
 ) {
     if (count == null) return
     val shown = String.format(Locale.US, "%,d", count)
     val suffix = if (filtered) " (filtered)" else ""
-    StatusPill(
-        text = when (count) {
-            0 -> "No cameras in view$suffix"
-            1 -> "1 camera in view$suffix"
-            else -> "$shown cameras in view$suffix"
-        },
+    val head = when (count) {
+        0 -> "No cameras in view$suffix"
+        1 -> "1 camera in view$suffix"
+        else -> "$shown cameras in view$suffix"
+    }
+    // Says why the map is bare rather than leaving the count looking broken.
+    val tail = if (pinsHidden && count > 0) " \u00b7 zoom in to see pins" else ""
+    StatusPill(text = head + tail, modifier = modifier)
+}
+
+/**
+ * Map zoom, as Compose buttons.
+ *
+ * osmdroid's own zoom controls are switched off: they draw themselves at the
+ * bottom of the map, directly over the OpenStreetMap credit, and the credit is
+ * not optional. Ours sit on the right edge instead, clear of both the
+ * attribution and the locate button.
+ */
+@Composable
+private fun ZoomButtons(
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        horizontalAlignment = Alignment.End,
         modifier = modifier,
-    )
+    ) {
+        ZoomButton(glyph = "+", description = "Zoom in", onClick = onZoomIn)
+        Spacer(modifier = Modifier.size(8.dp))
+        ZoomButton(glyph = "\u2212", description = "Zoom out", onClick = onZoomOut)
+    }
+}
+
+@Composable
+private fun ZoomButton(glyph: String, description: String, onClick: () -> Unit) {
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = Color.White,
+        contentColor = Tuning.GreenBanner,
+        modifier = Modifier.semantics { contentDescription = description },
+    ) {
+        Text(
+            text = glyph,
+            color = Tuning.GreenBanner,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }
 
 @Composable
@@ -800,6 +896,7 @@ private fun CameraFilterPanel(
 @Composable
 private fun CameraInfoPopup(
     camera: SurveillanceCamera,
+    stackCount: Int,
     user: Location?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -824,7 +921,11 @@ private fun CameraInfoPopup(
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = camera.kind.label,
+                text = if (stackCount > 1) {
+                    "${camera.kind.label} \u00b7 $stackCount here"
+                } else {
+                    camera.kind.label
+                },
                 color = Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -889,8 +990,9 @@ private fun OsmMap(
     locateRequest: Int,
     cameras: List<SurveillanceCamera>,
     selected: SurveillanceCamera?,
+    zoomControls: MapZoomControls,
     onLocation: (Location) -> Unit,
-    onSelect: (SurveillanceCamera?) -> Unit,
+    onSelect: (CameraSelection?) -> Unit,
     onBounds: (MapBounds) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -916,6 +1018,12 @@ private fun OsmMap(
             val tileSystem = MapView.getTileSystem()
             setScrollableAreaLimitLatitude(tileSystem.maxLatitude, tileSystem.minLatitude, 0)
             setMinZoomLevel(Tuning.MIN_ZOOM)
+
+            // osmdroid's built-in zoom buttons draw at the bottom of the map,
+            // straight over the OpenStreetMap credit - which is required and
+            // must stay legible. Switched off here; Compose draws replacements
+            // on the right edge instead.
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
 
             // osmdroid draws its own attribution-free tiles; ours is the Compose overlay.
             controller.setZoom(Tuning.INITIAL_ZOOM)
@@ -944,8 +1052,20 @@ private fun OsmMap(
                     north = box.latNorth,
                     west = box.lonWest,
                     east = box.lonEast,
+                    zoom = mapView.zoomLevelDouble,
                 ),
             )
+        }
+    }
+
+    // Hand the Compose zoom buttons something to call. Cleared on dispose so a
+    // stale lambda cannot outlive the map it drives.
+    DisposableEffect(mapView, zoomControls) {
+        zoomControls.zoomIn = { mapView.controller.zoomIn() }
+        zoomControls.zoomOut = { mapView.controller.zoomOut() }
+        onDispose {
+            zoomControls.zoomIn = null
+            zoomControls.zoomOut = null
         }
     }
 

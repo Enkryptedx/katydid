@@ -210,9 +210,19 @@ object RadioPermissions {
             locationGranted
         }
 
+    /**
+     * WiFi scan results are readable with NEARBY_WIFI_DEVICES **or** the
+     * location grant, on every API level this app supports.
+     *
+     * Getting this wrong is what made the WiFi section sit on "Permission
+     * needed - tap to allow scanning" while the list below it was filling up:
+     * the check demanded NEARBY_WIFI_DEVICES on API 33+, but the location
+     * permission the app already held was satisfying the platform perfectly
+     * well. Either grant is sufficient, so either grant counts.
+     */
     fun wifiUsable(context: Context, locationGranted: Boolean): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            granted(context, wifi)
+            granted(context, wifi) || locationGranted
         } else {
             locationGranted
         }
