@@ -13,7 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.delay
 
 /**
@@ -42,15 +42,20 @@ class RadioScanState {
 }
 
 /**
- * Runs the radio duty cycle while [active] is true, and stops the moment it is
- * not.
+ * Runs the radio duty cycle for as long as the app is in the foreground, on
+ * any tab, and stops the moment it leaves.
  *
  * Foreground only, by construction:
  *
- * - [active] is wired to the Nearby tab being open, so the radios are idle
- *   whenever the user is looking at the map;
- * - the loop additionally stops on `ON_PAUSE` and resumes on `ON_RESUME`, so
- *   backgrounding the app ends scanning even with the tab open;
+ * - start/stop is tied to [ProcessLifecycleOwner]'s `ON_START`/`ON_STOP`, so
+ *   the radios follow the *app*, not one screen's composition. Scanning
+ *   therefore continues while the user is on the map, which is what lets a
+ *   new-detection buzz reach them there;
+ * - `ON_STOP` fires when the last activity stops - i.e. the app is no longer
+ *   visible - which cancels the loops and stops both scanners;
+ * - the process lifecycle rather than the activity's own deliberately: an
+ *   activity `ON_STOP`/`ON_START` pair also fires on rotation, which would
+ *   needlessly tear the scan down and re-arm every haptic;
  * - there is no service, no `WorkManager` job and no wake lock anywhere in
  *   this app, so there is no path by which a scan could run while the app is
  *   away.
@@ -60,38 +65,51 @@ class RadioScanState {
  */
 @Composable
 fun rememberRadioScan(
-    active: Boolean,
     locationGranted: Boolean,
     permissionTick: Int,
     onSurveillanceDetected: () -> Unit,
 ): RadioScanState {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val state = remember { RadioScanState() }
     val store = remember { RadioDeviceStore() }
     val bluetooth = remember { BluetoothRadioScanner(context.applicationContext) }
     val wifi = remember { WifiRadioScanner(context.applicationContext) }
     val currentAlert by rememberUpdatedState(onSurveillanceDetected)
 
-    // Paused in the background even if the tab is still selected.
-    var resumed by remember { mutableStateOf(true) }
-    DisposableEffect(lifecycleOwner) {
+    // Whole-app foreground state. Seeded from the current state rather than
+    // assumed, because ON_START has already fired by the time this composes.
+    val processOwner = ProcessLifecycleOwner.get()
+    var foreground by remember {
+        mutableStateOf(processOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(processOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> resumed = true
-                Lifecycle.Event.ON_PAUSE -> resumed = false
+                Lifecycle.Event.ON_START -> foreground = true
+                Lifecycle.Event.ON_STOP -> foreground = false
                 else -> Unit
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        processOwner.lifecycle.addObserver(observer)
+        onDispose { processOwner.lifecycle.removeObserver(observer) }
     }
 
     // Re-evaluated on every grant change so the UI stops asking once allowed.
     state.bluetoothState = resolveBluetoothAvailability(context, bluetooth, locationGranted, permissionTick)
     state.wifiState = resolveWifiAvailability(context, wifi, locationGranted, permissionTick)
 
-    val running = active && resumed
+    val running = foreground
+
+    // Going to the background drops the whole in-memory table, so nothing is
+    // held while the app is away. Coming back is a fresh look at the area, and
+    // a device still present counts as newly detected again.
+    LaunchedEffect(foreground) {
+        if (!foreground) {
+            store.clear()
+            state.bluetooth = emptyList()
+            state.wifi = emptyList()
+        }
+    }
 
     LaunchedEffect(running, state.bluetoothState) {
         if (!running || state.bluetoothState != RadioAvailability.READY) {

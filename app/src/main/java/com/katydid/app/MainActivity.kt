@@ -338,9 +338,10 @@ fun KatydidScreen() {
         }
     }
 
-    // Radios run only while the Nearby tab is open and the app is foregrounded.
+    // Radios run for as long as the app is in the foreground, on either tab, so
+    // a new detection can buzz while the user is looking at the map. They stop
+    // when the app leaves the foreground.
     val radio = rememberRadioScan(
-        active = showNearby,
         locationGranted = locationGranted,
         permissionTick = radioPermissionTick,
         onSurveillanceDetected = { Haptics.pulseRadioDetection(vibrator) },

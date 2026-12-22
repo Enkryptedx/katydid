@@ -129,7 +129,8 @@ private fun LimitsNotice(scanning: Boolean) {
             LimitLine("WiFi uses the standard system scan, the same list your WiFi settings screen shows. No monitor mode, no packet capture, no deauth, no joining.")
             LimitLine("Signature matches are a guess, not proof. A label says what a device looks like, not what it is doing.")
             LimitLine("Closeness is approximate. It comes from signal strength, which walls, bodies and transmit power all distort.")
-            LimitLine("Nothing is saved. Addresses and names stay in memory for this screen only.")
+            LimitLine("Scanning runs while Katydid is open, on either tab, and stops when the app leaves the foreground. Nothing scans in the background.")
+            LimitLine("Nothing is saved. Addresses and names stay in memory while the app is open, and are dropped when it goes to the background.")
         }
     }
 }
