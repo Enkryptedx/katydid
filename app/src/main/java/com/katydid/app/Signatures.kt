@@ -224,4 +224,112 @@ object Signatures {
         if (!lower.endsWith("-0000-1000-8000-00805f9b34fb")) return null
         return lower.substring(4, 8)
     }
+
+    // ---------------------------------------------------------------------
+    // WiFi
+    // ---------------------------------------------------------------------
+
+    /**
+     * Vendors whose IEEE prefixes are effectively camera-only product lines,
+     * versus white-label IoT module makers whose prefix says "smart device"
+     * rather than "camera".
+     *
+     * Tuya in particular supplies the radio module inside thousands of
+     * unrelated own-brand products - plugs, bulbs, doorbells, cameras - so a
+     * Tuya prefix must not claim to be a camera. Google Nest and Ring ship
+     * cameras and doorbells alongside thermostats and chimes, so they are
+     * hedged the same way.
+     */
+    private val GENERIC_IOT_VENDORS = setOf("Tuya", "Google Nest", "Ring")
+
+    /**
+     * SSID patterns that look like a camera, DVR or vendor default.
+     *
+     * Word-boundary-ish on purpose: a bare `CAM` substring would match
+     * "CAMPUS" and "CAMDEN" and flag half a neighbourhood.
+     */
+    private val SSID_PATTERNS: List<Pair<Regex, String>> = listOf(
+        Regex("(^|[^a-z])ipc(am)?([^a-z]|$)", RegexOption.IGNORE_CASE) to
+            "network name uses IPC/IP-camera naming",
+        Regex("(^|[^a-z])(cam|camera)([^a-z]|$)", RegexOption.IGNORE_CASE) to
+            "network name contains \"cam\"",
+        Regex("(^|[^a-z])(dvr|nvr|cctv)([^a-z]|$)", RegexOption.IGNORE_CASE) to
+            "network name looks like a recorder (DVR/NVR/CCTV)",
+        Regex(
+            "hikvision|dahua|reolink|amcrest|ezviz|wyze|tapo|lorex|annke|foscam|" +
+                "arlo|uniview|vivotek|swann|axis",
+            RegexOption.IGNORE_CASE,
+        ) to "network name contains a camera vendor name",
+        Regex("smart.?life|tuya", RegexOption.IGNORE_CASE) to
+            "network name matches a Tuya/SmartLife default",
+    )
+
+    /**
+     * Matches one access point from the standard system scan.
+     *
+     * Only [ssid] and [bssid] are consulted, and only the OUI - the first
+     * three bytes - of the BSSID is ever compared. Returns null for "not
+     * recognised", which the UI renders as a plain WiFi network.
+     *
+     * Note what this cannot see: a camera joined to someone's existing WiFi is
+     * a *client*, not an access point, so it broadcasts no beacon of its own
+     * and appears in no scan result. This rule only catches cameras running
+     * their own AP or setup hotspot.
+     */
+    fun matchWifi(ssid: String?, bssid: String?): SignatureMatch? {
+        val prefix = bssid
+            ?.replace(":", "")
+            ?.uppercase(Locale.US)
+            ?.takeIf { it.length >= 6 }
+            ?.substring(0, 6)
+
+        if (prefix != null) {
+            WifiOuiTable.BY_PREFIX[prefix]?.let { vendor ->
+                val generic = vendor in GENERIC_IOT_VENDORS
+                return SignatureMatch(
+                    label = if (generic) {
+                        "Possible camera or smart-home device ($vendor)"
+                    } else {
+                        "Possible WiFi camera ($vendor)"
+                    },
+                    evidence = "BSSID prefix is registered to $vendor (IEEE OUI)",
+                    surveillance = true,
+                    // An OUI names the maker of the radio, not the product.
+                    bestEffort = true,
+                )
+            }
+        }
+
+        val name = ssid?.trim()
+        if (!name.isNullOrEmpty()) {
+            for ((pattern, evidence) in SSID_PATTERNS) {
+                if (pattern.containsMatchIn(name)) {
+                    return SignatureMatch(
+                        label = "Possible WiFi camera",
+                        evidence = evidence,
+                        surveillance = true,
+                        // A name is self-reported and proves nothing.
+                        bestEffort = true,
+                    )
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Centre frequency in MHz -> channel number.
+     *
+     * Read straight off the scan result; no inference, and nothing derived
+     * from it beyond the channel shown in the UI.
+     */
+    fun channelForFrequency(frequencyMhz: Int): Int? = when (frequencyMhz) {
+        2484 -> 14
+        in 2412..2472 -> (frequencyMhz - 2407) / 5
+        // 6 GHz (WiFi 6E): channel 2 sits alone below the main block.
+        5935 -> 2
+        in 5955..7115 -> (frequencyMhz - 5950) / 5
+        in 5160..5885 -> (frequencyMhz - 5000) / 5
+        else -> null
+    }
 }

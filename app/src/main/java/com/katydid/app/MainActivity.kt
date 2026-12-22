@@ -207,9 +207,9 @@ fun KatydidScreen() {
     ) { radioPermissionTick++ }
 
     val requestRadioPermissions: () -> Unit = {
-        val needed = RadioPermissions.bluetooth
+        val needed = RadioPermissions.all
         if (needed.isEmpty()) {
-            // Pre-Android-12: the location grant is what unlocks a BLE scan.
+            // Pre-Android-12/13: the location grant is what unlocks the scans.
             requestPermission()
         } else {
             radioPermissionLauncher.launch(needed)
@@ -346,7 +346,8 @@ fun KatydidScreen() {
         onSurveillanceDetected = { Haptics.pulseRadioDetection(vibrator) },
     )
 
-    val flaggedNearby = radio.bluetooth.count { it.match?.surveillance == true }
+    val flaggedNearby = radio.bluetooth.count { it.match?.surveillance == true } +
+        radio.wifi.count { it.match?.surveillance == true }
 
     Column(
         modifier = Modifier
@@ -456,6 +457,8 @@ fun KatydidScreen() {
                 NearbyDevicesPanel(
                     bluetooth = radio.bluetooth,
                     bluetoothState = radio.bluetoothState,
+                    wifi = radio.wifi,
+                    wifiState = radio.wifiState,
                     scanning = radio.scanning,
                     onGrantRequest = requestRadioPermissions,
                     modifier = Modifier.fillMaxSize(),

@@ -48,6 +48,8 @@ enum class RadioAvailability { READY, NEEDS_PERMISSION, RADIO_OFF, UNSUPPORTED }
 fun NearbyDevicesPanel(
     bluetooth: List<DetectedDevice>,
     bluetoothState: RadioAvailability,
+    wifi: List<DetectedDevice>,
+    wifiState: RadioAvailability,
     scanning: Boolean,
     onGrantRequest: () -> Unit,
     modifier: Modifier = Modifier,
@@ -71,6 +73,19 @@ fun NearbyDevicesPanel(
         items(bluetooth, key = { it.key }) { device -> DeviceRow(device) }
         if (bluetoothState == RadioAvailability.READY && bluetooth.isEmpty()) {
             item { EmptyNote("Nothing heard yet on Bluetooth.") }
+        }
+
+        item {
+            RadioSectionHeader(
+                title = "WiFi",
+                state = wifiState,
+                count = wifi.size,
+                onGrantRequest = onGrantRequest,
+            )
+        }
+        items(wifi, key = { it.key }) { device -> DeviceRow(device) }
+        if (wifiState == RadioAvailability.READY && wifi.isEmpty()) {
+            item { EmptyNote("No access points in range yet.") }
         }
 
         item { Spacer(modifier = Modifier.size(24.dp)) }
@@ -110,7 +125,8 @@ private fun LimitsNotice(scanning: Boolean) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             LimitLine("Listen-only: Katydid reads public broadcasts. It never connects, pairs, joins a network, or transmits.")
-            LimitLine("Only devices broadcasting their own signal appear. A device that stays silent, or speaks only over classic Bluetooth, is invisible here.")
+            LimitLine("Only devices broadcasting their own signal appear. A camera joined to someone's existing WiFi is a client, not an access point — it broadcasts no beacon and cannot show up here.")
+            LimitLine("WiFi uses the standard system scan, the same list your WiFi settings screen shows. No monitor mode, no packet capture, no deauth, no joining.")
             LimitLine("Signature matches are a guess, not proof. A label says what a device looks like, not what it is doing.")
             LimitLine("Closeness is approximate. It comes from signal strength, which walls, bodies and transmit power all distort.")
             LimitLine("Nothing is saved. Addresses and names stay in memory for this screen only.")

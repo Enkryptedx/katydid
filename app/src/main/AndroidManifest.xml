@@ -45,6 +45,31 @@
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
+    <!--
+        WiFi: the standard system scan, and nothing else.
+
+        This is the same public access-point list the phone's own WiFi screen
+        shows: WifiManager.startScan() plus getScanResults(). There is NO
+        monitor mode, NO raw packet capture, NO deauthentication, NO joining
+        of any network, and no attempt to read or guess a credential. Those
+        would need root and/or a different radio mode; this app has neither
+        and asks for neither.
+
+        CHANGE_WIFI_STATE is what permits startScan(). It can also toggle the
+        radio and add network configurations - capabilities this app never
+        uses. ACCESS_WIFI_STATE permits reading the results.
+    -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
+
     <uses-feature
         android:name="android.hardware.location.gps"
         android:required="false" />

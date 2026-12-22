@@ -30,6 +30,12 @@ class RadioScanState {
     var bluetoothState by mutableStateOf(RadioAvailability.READY)
         internal set
 
+    var wifi by mutableStateOf<List<DetectedDevice>>(emptyList())
+        internal set
+
+    var wifiState by mutableStateOf(RadioAvailability.READY)
+        internal set
+
     /** True only inside a scan window, so the UI can say "scanning…" honestly. */
     var scanning by mutableStateOf(false)
         internal set
@@ -64,6 +70,7 @@ fun rememberRadioScan(
     val state = remember { RadioScanState() }
     val store = remember { RadioDeviceStore() }
     val bluetooth = remember { BluetoothRadioScanner(context.applicationContext) }
+    val wifi = remember { WifiRadioScanner(context.applicationContext) }
     val currentAlert by rememberUpdatedState(onSurveillanceDetected)
 
     // Paused in the background even if the tab is still selected.
@@ -82,6 +89,7 @@ fun rememberRadioScan(
 
     // Re-evaluated on every grant change so the UI stops asking once allowed.
     state.bluetoothState = resolveBluetoothAvailability(context, bluetooth, locationGranted, permissionTick)
+    state.wifiState = resolveWifiAvailability(context, wifi, locationGranted, permissionTick)
 
     val running = active && resumed
 
@@ -116,15 +124,57 @@ fun rememberRadioScan(
         }
     }
 
+    // WiFi is paced separately from Bluetooth rather than sharing its window,
+    // because the platform throttles startScan() hard (4 per 2 minutes on API
+    // 29+) and asking faster simply gets refused.
+    LaunchedEffect(running, state.wifiState) {
+        if (!running || state.wifiState != RadioAvailability.READY) {
+            wifi.stop()
+            return@LaunchedEffect
+        }
+
+        val onDevice: (DetectedDevice) -> Unit = { device ->
+            if (store.record(device)) currentAlert()
+            state.wifi = store.snapshot(RadioKind.WIFI)
+        }
+
+        try {
+            // Registers the scan-complete receiver and reads the cached list
+            // immediately, so a throttled refresh still shows something.
+            wifi.start(onDevice)
+            while (true) {
+                wifi.requestScan()
+                delay(Tuning.WIFI_SCAN_INTERVAL_MS)
+                store.prune()
+                state.wifi = store.snapshot(RadioKind.WIFI)
+            }
+        } finally {
+            wifi.stop()
+        }
+    }
+
     // Leaving the screen entirely drops every address we were holding.
     DisposableEffect(Unit) {
         onDispose {
             bluetooth.stop()
+            wifi.stop()
             store.clear()
         }
     }
 
     return state
+}
+
+private fun resolveWifiAvailability(
+    context: Context,
+    scanner: WifiRadioScanner,
+    locationGranted: Boolean,
+    @Suppress("UNUSED_PARAMETER") permissionTick: Int,
+): RadioAvailability = when {
+    !scanner.isSupported -> RadioAvailability.UNSUPPORTED
+    !RadioPermissions.wifiUsable(context, locationGranted) -> RadioAvailability.NEEDS_PERMISSION
+    !scanner.isEnabled -> RadioAvailability.RADIO_OFF
+    else -> RadioAvailability.READY
 }
 
 private fun resolveBluetoothAvailability(
