@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -394,21 +395,40 @@ fun KatydidScreen() {
         onSurveillanceDetected = { Haptics.pulseRadioDetection(vibrator) },
     )
 
-    val flaggedNearby = radio.bluetooth.count { it.match?.surveillance == true } +
-        radio.wifi.count { it.match?.surveillance == true }
+    // Straight from the throttled flagged list, so the tab badge moves on the
+    // same tick as the rows it counts instead of bouncing on its own.
+    val flaggedNearby = radio.flagged.size
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding(),
     ) {
-        ProximityBanner(banner)
-        ViewToggle(
-            showNearby = showNearby,
-            flaggedNearby = flaggedNearby,
-            onSelect = { showNearby = it },
-        )
-        Box(modifier = Modifier.weight(1f)) {
+        // Fixed top region: banner + tabs as one block, drawn and hit-tested
+        // above the map. The MapView is an AndroidView, and during a pinch
+        // osmdroid scales its own canvas, which let a strip of map bleed out
+        // over the tabs. Pinning the block above it and clipping the content
+        // area below removes the gap at any zoom.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .zIndex(3f)
+                .background(Color(0xFF12171C)),
+        ) {
+            ProximityBanner(banner)
+            ViewToggle(
+                showNearby = showNearby,
+                flaggedNearby = flaggedNearby,
+                onSelect = { showNearby = it },
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // Stops the map drawing outside its own bounds mid-zoom.
+                .clipToBounds(),
+        ) {
             // The map stays composed underneath the Nearby panel, so switching
             // tabs does not tear down the MapView, lose the fix, or re-fetch
             // tiles it already had.
@@ -516,6 +536,7 @@ fun KatydidScreen() {
 
             if (showNearby) {
                 NearbyDevicesPanel(
+                    flagged = radio.flagged,
                     bluetooth = radio.bluetooth,
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
