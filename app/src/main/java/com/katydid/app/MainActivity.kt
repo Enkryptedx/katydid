@@ -75,12 +75,16 @@ import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -167,6 +171,12 @@ fun KatydidScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+
+    // The one persisted value in the whole app: whether the "How this works"
+    // row is expanded. UI state, not scan or location data.
+    val uiPrefs = remember { UiPreferences(context) }
+    var disclaimerExpanded by remember { mutableStateOf(uiPrefs.disclaimerExpanded) }
 
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
     var providerEnabled by remember { mutableStateOf(hasLocationProvider(context)) }
@@ -187,7 +197,7 @@ fun KatydidScreen() {
 
     // Map view state: what is drawn, how many are in view, what is tapped.
     var bounds by remember { mutableStateOf<MapBounds?>(null) }
-    var drawnCameras by remember { mutableStateOf<List<SurveillanceCamera>>(emptyList()) }
+    var clusters by remember { mutableStateOf<List<CameraCluster>>(emptyList()) }
     var inViewCount by remember { mutableStateOf<Int?>(null) }
     var selectedCamera by remember { mutableStateOf<CameraSelection?>(null) }
     val zoomControls = remember { MapZoomControls() }
@@ -300,26 +310,38 @@ fun KatydidScreen() {
         val box = bounds
         val current = index
         if (box == null || current == null) {
-            drawnCameras = emptyList()
+            clusters = emptyList()
             inViewCount = null
             return@LaunchedEffect
         }
-        // Below the pin threshold the draw list is requested empty rather than
-            // fetched and thrown away: the count still comes back honest from the
-            // same pass, and a world-scale viewport does not build a 3000-entry
-            // list nobody will draw.
-        val drawLimit = if (box.zoom < Tuning.MARKER_MIN_ZOOM) 0 else Tuning.MARKER_LIMIT
+
+        // Cell size is derived from the zoom, quantised to whole zoom steps.
+        // Quantising is deliberate: it means a pinch does not re-partition the
+        // points on every intermediate zoom value, so the numbers settle
+        // instead of flickering through intermediate groupings.
+        val zoomStep = floor(box.zoom).coerceIn(Tuning.MIN_ZOOM, 22.0)
+        val worldPixels = 256.0 * 2.0.pow(zoomStep)
+        val cellPixels = Tuning.CLUSTER_CELL_DP * density
+        val cellLonDeg = cellPixels * 360.0 / worldPixels
+        // Mercator: a degree of latitude covers more pixels than a degree of
+        // longitude away from the equator, so square-ish cells on screen need
+        // the latitude cell scaled by cos(lat).
+        val centreLat = (box.south + box.north) / 2.0
+        val cellLatDeg = (cellLonDeg * cos(Math.toRadians(centreLat))).coerceAtLeast(1e-7)
+
         val viewport = withContext(Dispatchers.Default) {
-            current.inBounds(
+            current.clusterInBounds(
                 south = box.south,
                 north = box.north,
                 west = box.west,
                 east = box.east,
                 allowed = enabledKinds,
-                limit = drawLimit,
+                cellLatDeg = cellLatDeg,
+                cellLonDeg = cellLonDeg,
+                maxClusters = Tuning.CLUSTER_MAX,
             )
         }
-        drawnCameras = viewport.cameras
+        clusters = viewport.clusters
         inViewCount = viewport.total
     }
 
@@ -393,7 +415,7 @@ fun KatydidScreen() {
             OsmMap(
                 locationGranted = locationGranted,
                 locateRequest = locateRequest,
-                cameras = drawnCameras,
+                clusters = clusters,
                 selected = selectedCamera?.camera,
                 zoomControls = zoomControls,
                 onLocation = { userLocation = it },
@@ -420,7 +442,6 @@ fun KatydidScreen() {
                 CamerasInViewPill(
                     count = inViewCount,
                     filtered = enabledKinds.size < CameraKind.entries.size,
-                    pinsHidden = (bounds?.zoom ?: Tuning.RECENTER_ZOOM) < Tuning.MARKER_MIN_ZOOM,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -500,6 +521,11 @@ fun KatydidScreen() {
                     wifi = radio.wifi,
                     wifiState = radio.wifiState,
                     scanning = radio.scanning,
+                    disclaimerExpanded = disclaimerExpanded,
+                    onDisclaimerToggle = { expanded ->
+                        disclaimerExpanded = expanded
+                        uiPrefs.disclaimerExpanded = expanded
+                    },
                     onGrantRequest = requestRadioPermissions,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -681,20 +707,22 @@ private fun GpsStatusPill(
 private fun CamerasInViewPill(
     count: Int?,
     filtered: Boolean,
-    pinsHidden: Boolean,
     modifier: Modifier = Modifier,
 ) {
     if (count == null) return
     val shown = String.format(Locale.US, "%,d", count)
     val suffix = if (filtered) " (filtered)" else ""
-    val head = when (count) {
-        0 -> "No cameras in view$suffix"
-        1 -> "1 camera in view$suffix"
-        else -> "$shown cameras in view$suffix"
-    }
-    // Says why the map is bare rather than leaving the count looking broken.
-    val tail = if (pinsHidden && count > 0) " \u00b7 zoom in to see pins" else ""
-    StatusPill(text = head + tail, modifier = modifier)
+    // No "zoom in to see pins" any more: clusters render at every zoom, so the
+    // map is never blank and the hint would be telling the user to fix a
+    // problem that no longer exists.
+    StatusPill(
+        text = when (count) {
+            0 -> "No cameras in view$suffix"
+            1 -> "1 camera in view$suffix"
+            else -> "$shown cameras in view$suffix"
+        },
+        modifier = modifier,
+    )
 }
 
 /**
@@ -988,7 +1016,7 @@ private fun formatDistance(meters: Double): String = if (meters < 1000.0) {
 private fun OsmMap(
     locationGranted: Boolean,
     locateRequest: Int,
-    cameras: List<SurveillanceCamera>,
+    clusters: List<CameraCluster>,
     selected: SurveillanceCamera?,
     zoomControls: MapZoomControls,
     onLocation: (Location) -> Unit,
@@ -1030,10 +1058,6 @@ private fun OsmMap(
         }
     }
 
-    val cameraOverlay = remember {
-        CameraMarkersOverlay(density) { camera -> currentOnSelect(camera) }
-    }
-
     val locationOverlay = remember {
         LocationDotOverlay(GpsMyLocationProvider(context), mapView, density) {
             currentOnLocation(it)
@@ -1056,6 +1080,29 @@ private fun OsmMap(
                 ),
             )
         }
+    }
+
+    // Created after reportBounds so tapping a cluster can re-read the viewport
+    // once the zoom animation has landed.
+    val cameraOverlay = remember {
+        CameraMarkersOverlay(
+            density = density,
+            onSelect = { selection -> currentOnSelect(selection) },
+            onCluster = { cluster ->
+                mapView.post {
+                    // A cluster is a region: zoom into it rather than pretending
+                    // to describe one camera out of hundreds.
+                    val target = (mapView.zoomLevelDouble + Tuning.CLUSTER_TAP_ZOOM_STEP)
+                        .coerceAtMost(mapView.maxZoomLevel)
+                    mapView.controller.animateTo(
+                        GeoPoint(cluster.latitude, cluster.longitude),
+                        target,
+                        Tuning.RECENTER_ANIMATION_MS,
+                    )
+                    settleBounds(mapView, reportBounds)
+                }
+            },
+        )
     }
 
     // Hand the Compose zoom buttons something to call. Cleared on dispose so a
@@ -1101,8 +1148,8 @@ private fun OsmMap(
         onDispose { mapView.removeMapListener(listener) }
     }
 
-    LaunchedEffect(cameras) {
-        cameraOverlay.cameras = cameras
+    LaunchedEffect(clusters) {
+        cameraOverlay.clusters = clusters
         mapView.invalidate()
     }
 
