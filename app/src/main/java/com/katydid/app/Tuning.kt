@@ -224,6 +224,15 @@ object Tuning {
     val RADIO_PATTERN = longArrayOf(0L, 45L, 70L, 45L)
     val RADIO_AMPLITUDES = intArrayOf(0, 180, 0, 180)
 
+    /**
+     * One Locate-mode tick. Deliberately the gentlest thing in the file: it
+     * repeats for as long as the user is hunting, so it has to be a nudge
+     * rather than an alert. Everything expressive about it is the *interval*
+     * between ticks, not the tick itself — see [LOCATE_HAPTIC_SLOWEST_MS].
+     */
+    val LOCATE_TICK_PATTERN = longArrayOf(0L, 16L)
+    val LOCATE_TICK_AMPLITUDES = intArrayOf(0, 85)
+
     // ---- Stage 5: passive radio detection ----
     /**
      * Duty cycle. Scanning is a radio cost and a battery cost, so it runs in
@@ -310,4 +319,109 @@ object Tuning {
      * and is far longer, so this is a floor rather than a competing timeout.
      */
     const val DEVICE_LINGER_MS = 5_000L
+
+    // ---- Home-in Locate mode ----
+    //
+    // A strength meter, never a direction finder. See LocateDevice.kt for why
+    // a phone radio cannot supply a bearing and what this does instead.
+
+    /**
+     * How often the Locate view republishes its reading.
+     *
+     * Much faster than [UI_REFRESH_MS], and safely so: this publishes a single
+     * smoothed number for one device rather than re-ordering three lists, so
+     * there is no row underneath it that could move while being read.
+     */
+    const val LOCATE_REFRESH_MS = 200L
+
+    /**
+     * Time constant of the fast average — the meter itself.
+     *
+     * Roughly a second of memory: long enough that multipath jitter averages
+     * out, short enough that a step forward shows up while the foot is still
+     * down.
+     */
+    const val LOCATE_FAST_TAU_MS = 900.0
+
+    /** Time constant of the slow baseline the trend is measured against. */
+    const val LOCATE_SLOW_TAU_MS = 4_500.0
+
+    /**
+     * Cap on the gap one sample may be weighted by.
+     *
+     * Without this, two WiFi samples 30s apart would each snap both averages
+     * to the same value and the trend could only ever read "holding". Past the
+     * cap, consecutive samples are treated as consecutive observations.
+     */
+    const val LOCATE_ALPHA_CAP_MS = 1_200.0
+
+    /**
+     * How far the fast average must sit from the baseline before the trend is
+     * called warmer or colder. Inside this band the honest answer is "holding",
+     * and saying so beats a coin flip dressed up as a reading.
+     */
+    const val LOCATE_TREND_DB = 1.5
+
+    /** Readings needed before claiming any direction of travel at all. */
+    const val LOCATE_TREND_MIN_SAMPLES = 3
+
+    /**
+     * The usable RSSI span of the meter, in dBm. Clamped at both ends: below
+     * the floor and above the ceiling the radio stops discriminating usefully,
+     * so stretching the bar past them would be inventing resolution.
+     */
+    const val LOCATE_METER_FLOOR_DBM = -100
+    const val LOCATE_METER_CEILING_DBM = -45
+
+    /**
+     * Past this with no advertisement, the reading is called stale: the meter
+     * freezes where it was and the trend reverts to "settling". The bar is
+     * deliberately NOT dropped to the floor — that would read as "the device
+     * went far away", when what happened is we stopped hearing it.
+     */
+    const val LOCATE_STALE_MS = 6_000L
+
+    /**
+     * Re-arm interval for the Locate-mode Bluetooth scan.
+     *
+     * Locate runs one continuous scan rather than the windowed duty cycle,
+     * because the meter wants every advertisement and because restarting a
+     * scan repeatedly trips the platform's 5-starts-per-30s limit. This tick
+     * only does anything if the platform dropped the scan underneath us (a
+     * refusal calls onScanFailed, which clears it), so a refused start
+     * recovers instead of leaving a dead meter on screen.
+     */
+    const val LOCATE_REARM_MS = 6_000L
+
+    /**
+     * WiFi scan interval while locating.
+     *
+     * The platform's foreground limit is 4 scans per 2 minutes on API 29+, so
+     * 30s is the floor — asking faster is simply refused. The Locate view says
+     * this out loud rather than pretending the WiFi meter is live.
+     */
+    const val LOCATE_WIFI_SCAN_INTERVAL_MS = 30_000L
+
+    // ---- Locate haptics: pulse rate carries the signal, not pulse strength ----
+    /** Interval at the cold end of the meter. */
+    const val LOCATE_HAPTIC_SLOWEST_MS = 1_500L
+
+    /** Interval at the hot end. Fast enough to feel urgent, not a buzz. */
+    const val LOCATE_HAPTIC_FASTEST_MS = 220L
+
+    /**
+     * Below this fill the ticking stays at its slowest and a stale reading
+     * stops it entirely, so a device that has gone quiet does not keep
+     * tapping out a signal it no longer has.
+     */
+    const val LOCATE_HAPTIC_MIN_LEVEL = 0.06f
+
+    // ---- Locate meter colours: hot (close) to cold (far) ----
+    val LocateHot = Color(0xFFFF4B3A)
+    val LocateWarm = Color(0xFFFFA62B)
+    val LocateCold = Color(0xFF3E7FA6)
+
+    /** The unfilled part of the bar, and the frame around it. */
+    val LocateTrack = Color(0xFF1B232B)
+    val LocateTrackEdge = Color(0x33FFFFFF)
 }

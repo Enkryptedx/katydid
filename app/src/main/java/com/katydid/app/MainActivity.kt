@@ -7,6 +7,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -226,6 +227,11 @@ fun KatydidScreen() {
     var showNearby by remember { mutableStateOf(false) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
 
+    // The device the user is hunting for with the hot/cold meter, or null when
+    // the Locate view is closed. Session state in composition only - like
+    // everything else the radio side touches, it is never written anywhere.
+    var locateTarget by remember { mutableStateOf<LocateTarget?>(null) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
@@ -406,7 +412,15 @@ fun KatydidScreen() {
     val radio = rememberRadioScan(
         locationGranted = locationGranted,
         permissionTick = radioPermissionTick,
-        onSurveillanceDetected = { Haptics.pulseRadioDetection(vibrator) },
+        locateKey = locateTarget?.key,
+        // Silent while the Locate meter is open: that screen is already
+        // tapping out a pulse the user is actively navigating by, and a second
+        // pattern on top of it would be read as part of the meter. The
+        // detection itself is unaffected - the device is still flagged and
+        // still listed, it just does not buzz over the hunt in progress.
+        onSurveillanceDetected = {
+            if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
+        },
     )
 
     // Straight from the throttled flagged list, so the tab badge moves on the
@@ -433,6 +447,11 @@ fun KatydidScreen() {
         }
     }
 
+    // System back closes the Locate view before it closes the app, so the
+    // full-screen takeover is never a one-way door.
+    BackHandler(enabled = locateTarget != null) { locateTarget = null }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -621,9 +640,32 @@ fun KatydidScreen() {
                     disclaimerExpanded = disclaimerExpanded,
                     onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,
+                    onLocate = { device -> locateTarget = LocateTarget.of(device) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+    }
+
+        // The hot/cold meter takes the whole screen, over the banner and tabs
+        // too: hunting for one device is a single-task mode, and leaving the
+        // Map/Nearby switch live underneath it would invite a tap that
+        // abandons the hunt without closing it.
+        //
+        // The map and the Nearby panel stay composed beneath, so coming back
+        // lands on exactly the list the user left - and the radios never stop,
+        // because they are driven from this screen's scope rather than from
+        // whichever view happens to be on top.
+        locateTarget?.let { target ->
+            LocateDeviceScreen(
+                target = target,
+                reading = radio.locateReading,
+                vibrator = vibrator,
+                onClose = { locateTarget = null },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(6f),
+            )
         }
     }
 }

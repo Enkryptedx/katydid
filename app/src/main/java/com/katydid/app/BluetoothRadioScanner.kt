@@ -42,6 +42,17 @@ class BluetoothRadioScanner(private val context: Context) {
     val isEnabled: Boolean get() = manager?.adapter?.isEnabled == true
 
     /**
+     * Whether a scan is currently armed.
+     *
+     * Locate mode runs one continuous scan rather than the windowed duty
+     * cycle, so it needs to know whether the platform dropped that scan
+     * underneath it — [onScanFailed] clears the callback, and without this the
+     * Locate meter would sit dead forever waiting on advertisements that are
+     * no longer being delivered.
+     */
+    val isScanning: Boolean get() = callback != null
+
+    /**
      * Begins a scan window.
      *
      * @return false when the radio is unavailable, off, or the platform

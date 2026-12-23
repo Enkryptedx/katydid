@@ -82,6 +82,7 @@ fun NearbyDevicesPanel(
     disclaimerExpanded: Boolean,
     onDisclaimerToggle: (Boolean) -> Unit,
     onGrantRequest: () -> Unit,
+    onLocate: (DetectedDevice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Resets to Flagged every time the panel opens: deliberately not persisted,
@@ -141,6 +142,7 @@ fun NearbyDevicesPanel(
                     onToggle = {
                         expandedCards[device.key] = expandedCards[device.key] != true
                     },
+                    onLocate = { onLocate(device) },
                 )
             }
 
@@ -450,6 +452,11 @@ private fun EmptyNote(text: String) {
  *
  * [showRadio] tags the row with which radio heard it, which only matters on
  * the Flagged tab where the two are mixed together.
+ *
+ * The "Find this device" action lives in the expanded section rather than on
+ * the collapsed row: the row is a scanning surface the user reads down, and a
+ * button on every line would both crowd it and invite a mis-tap into a
+ * full-screen takeover while scrolling.
  */
 @Composable
 private fun DeviceCard(
@@ -457,6 +464,7 @@ private fun DeviceCard(
     showRadio: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onLocate: () -> Unit,
 ) {
     val flagged = device.match?.surveillance == true
     val accent = when {
@@ -550,6 +558,43 @@ private fun DeviceCard(
                     )
                 }
             }
+            Spacer(modifier = Modifier.size(9.dp))
+            FindThisButton(flagged = flagged, onClick = onLocate)
+        }
+    }
+}
+
+/**
+ * Opens the hot/cold Locate view for this device.
+ *
+ * Worded "Find this device" rather than "Locate" or "Track": locate and track
+ * both hint at a position fix, and this feature cannot give one. Find is what
+ * the user is actually doing — walking around until it gets warmer.
+ */
+@Composable
+private fun FindThisButton(flagged: Boolean, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (flagged) Color(0xFF53242A) else Color(0xFF23303A))
+            .clickable { onClick() },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Find this device",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.width(7.dp))
+            Text(
+                text = "hot / cold meter",
+                color = Color.White.copy(alpha = 0.5f),
+                fontSize = 11.sp,
+            )
         }
     }
 }
@@ -574,7 +619,12 @@ private fun DetailLine(label: String, value: String) {
     }
 }
 
-private fun unknownLabelFor(kind: RadioKind): String = when (kind) {
+/**
+ * Not private: the Locate view resolves the same label when it captures a
+ * target, so the screen the user lands on names the device exactly as the row
+ * they tapped did.
+ */
+fun unknownLabelFor(kind: RadioKind): String = when (kind) {
     RadioKind.BLUETOOTH -> "Unknown Bluetooth device"
     RadioKind.WIFI -> "WiFi network"
 }
