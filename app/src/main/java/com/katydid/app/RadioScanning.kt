@@ -1,6 +1,7 @@
 package com.katydid.app
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,18 @@ class RadioScanState {
     /** True only inside a scan window, so the UI can say "scanning…" honestly. */
     var scanning by mutableStateOf(false)
         internal set
+
+    /**
+     * The live smoothed reading for the device the user is trying to find, or
+     * null when Locate is closed or nothing has been heard yet.
+     *
+     * Published on its own fast tick ([Tuning.LOCATE_REFRESH_MS]) rather than
+     * with the lists: it is one number for one device, so refreshing it five
+     * times a second cannot shuffle a row under a reading finger the way
+     * re-publishing the lists at that rate would.
+     */
+    var locateReading by mutableStateOf<LocateReading?>(null)
+        internal set
 }
 
 /**
@@ -66,11 +79,21 @@ class RadioScanState {
  *
  * Scanning is windowed rather than continuous: a window, then a rest, then the
  * stale entries are dropped.
+ *
+ * ## Locate mode
+ *
+ * When [locateKey] is non-null the user is on the Locate screen hunting for
+ * one specific device, and the duty cycle changes: Bluetooth runs one
+ * *continuous* scan instead of 8s-on/7s-off, because a meter fed by a radio
+ * that is asleep half the time is a meter that lies for seven seconds at a
+ * stretch. Nothing else changes — still listen-only, still no new permission,
+ * still nothing written anywhere.
  */
 @Composable
 fun rememberRadioScan(
     locationGranted: Boolean,
     permissionTick: Int,
+    locateKey: String?,
     onSurveillanceDetected: () -> Unit,
 ): RadioScanState {
     val context = LocalContext.current
@@ -79,6 +102,15 @@ fun rememberRadioScan(
     val bluetooth = remember { BluetoothRadioScanner(context.applicationContext) }
     val wifi = remember { WifiRadioScanner(context.applicationContext) }
     val currentAlert by rememberUpdatedState(onSurveillanceDetected)
+
+    // Fed by every advertisement as it arrives, not by the throttled lists:
+    // the averages want every sample the radio can give them. Holds two
+    // doubles and a counter for one device, and is wiped on retarget.
+    val smoother = remember { ProximitySmoother() }
+
+    // Whether we are in Locate mode at all. Used as an effect key so the scan
+    // loops re-arm with the right duty cycle on entering and leaving.
+    val locating = locateKey != null
 
     // Whole-app foreground state. Seeded from the current state rather than
     // assumed, because ON_START has already fired by the time this composes.
@@ -128,10 +160,12 @@ fun rememberRadioScan(
             state.bluetooth = emptyList()
             state.wifi = emptyList()
             state.flagged = emptyList()
+            state.locateReading = null
+            smoother.retarget(null)
         }
     }
 
-    LaunchedEffect(running, state.bluetoothState) {
+    LaunchedEffect(running, state.bluetoothState, locating) {
         if (!running || state.bluetoothState != RadioAvailability.READY) {
             bluetooth.stop()
             state.scanning = false
@@ -145,11 +179,24 @@ fun rememberRadioScan(
         // throttled tick below. The haptic still fires immediately, because an
         // alert that waits is not an alert.
         val onDevice: (DetectedDevice) -> Unit = { device ->
+            smoother.offer(device, SystemClock.elapsedRealtime())
             // record() returns true only for a newly seen signature match.
             if (store.record(device)) currentAlert()
         }
 
         try {
+            if (locating) {
+                // One continuous scan. Re-armed only if the platform dropped it
+                // (a refusal calls onScanFailed, which clears the callback), so
+                // a healthy scan is never stopped and restarted - which both
+                // keeps every advertisement flowing to the meter and stays
+                // clear of the 5-starts-per-30-seconds limit that repeated
+                // restarts would trip.
+                while (true) {
+                    if (!bluetooth.isScanning) state.scanning = bluetooth.start(onDevice)
+                    delay(Tuning.LOCATE_REARM_MS)
+                }
+            }
             while (true) {
                 state.scanning = bluetooth.start(onDevice)
                 delay(Tuning.RADIO_SCAN_WINDOW_MS)
@@ -168,7 +215,7 @@ fun rememberRadioScan(
     // WiFi is paced separately from Bluetooth rather than sharing its window,
     // because the platform throttles startScan() hard (4 per 2 minutes on API
     // 29+) and asking faster simply gets refused.
-    LaunchedEffect(running, state.wifiState) {
+    LaunchedEffect(running, state.wifiState, locating) {
         if (!running || state.wifiState != RadioAvailability.READY) {
             wifi.stop()
             return@LaunchedEffect
@@ -176,7 +223,22 @@ fun rememberRadioScan(
 
         // Record only; the throttled tick publishes. See the Bluetooth note.
         val onDevice: (DetectedDevice) -> Unit = { device ->
+            smoother.offer(device, SystemClock.elapsedRealtime())
             if (store.record(device)) currentAlert()
+        }
+
+        // Locating asks at the platform's floor (4 scans per 2 minutes on API
+        // 29+). That is genuinely as fast as an app may go; there is no
+        // faster path and the Locate screen says so on a WiFi target rather
+        // than letting a meter that steps every half-minute look broken.
+        //
+        // Note the receiver registered by start() also fires for scans *other*
+        // apps and the system trigger, so in practice a WiFi reading often
+        // refreshes sooner than our own requests alone would manage.
+        val interval = if (locating) {
+            Tuning.LOCATE_WIFI_SCAN_INTERVAL_MS
+        } else {
+            Tuning.WIFI_SCAN_INTERVAL_MS
         }
 
         try {
@@ -185,10 +247,40 @@ fun rememberRadioScan(
             wifi.start(onDevice)
             while (true) {
                 wifi.requestScan()
-                delay(Tuning.WIFI_SCAN_INTERVAL_MS)
+                delay(interval)
             }
         } finally {
             wifi.stop()
+        }
+    }
+
+    /**
+     * The Locate publisher: one device, five times a second.
+     *
+     * Separate from the list tick on purpose. The lists are throttled to keep
+     * rows still under a reading finger; this publishes a single smoothed
+     * number with nothing underneath it to disturb, and a hot/cold meter is
+     * useless if it only answers every 1.5 seconds.
+     *
+     * Retargeting here rather than at the call site means the averages are
+     * wiped exactly when the screen changes device, so one device's history
+     * can never bleed into another's reading.
+     */
+    LaunchedEffect(running, locateKey) {
+        smoother.retarget(if (running) locateKey else null)
+        if (!running || locateKey == null) {
+            state.locateReading = null
+            return@LaunchedEffect
+        }
+        try {
+            while (true) {
+                state.locateReading = smoother.read(SystemClock.elapsedRealtime())
+                delay(Tuning.LOCATE_REFRESH_MS)
+            }
+        } finally {
+            // Leaving Locate drops the averages along with the reading.
+            state.locateReading = null
+            smoother.retarget(null)
         }
     }
 
@@ -217,6 +309,7 @@ fun rememberRadioScan(
             bluetooth.stop()
             wifi.stop()
             store.clear()
+            smoother.retarget(null)
         }
     }
 

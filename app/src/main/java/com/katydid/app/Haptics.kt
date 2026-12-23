@@ -7,11 +7,17 @@ import android.os.Vibrator
 import android.os.VibratorManager
 
 /**
- * Escalation-only haptics.
+ * Escalation-only haptics, plus the user-driven Locate tick.
  *
  * The VIBRATE permission is install-time/normal, so this costs the user no
- * runtime prompt. Nothing here loops or repeats: every effect is fired with a
- * repeat index of -1 and only when the alert level has risen.
+ * runtime prompt. No effect here repeats of its own accord: every one is fired
+ * with a repeat index of -1.
+ *
+ * The *alerts* additionally fire only when the alert level has risen. The one
+ * exception to "only on escalation" is [pulseLocateTick], which is not an
+ * alert at all: it is the hot/cold feedback the user explicitly asked for by
+ * opening the Locate view, repeated by that screen's own loop for exactly as
+ * long as the screen is open. Nothing in this object keeps it going.
  */
 object Haptics {
 
@@ -63,6 +69,21 @@ object Haptics {
         val device = vibrator ?: return
         if (!device.hasVibrator()) return
         fire(device, Tuning.RADIO_PATTERN, Tuning.RADIO_AMPLITUDES)
+    }
+
+    /**
+     * One gentle tick of the Locate meter.
+     *
+     * Deliberately the weakest effect in the app: the Locate screen repeats it
+     * continuously while the user hunts, and the information is carried by how
+     * *often* it fires, not by how hard. A strong pattern here would be
+     * unbearable within ten seconds and would also drown out the alert buzz it
+     * must stay tellable apart from.
+     */
+    fun pulseLocateTick(vibrator: Vibrator?) {
+        val device = vibrator ?: return
+        if (!device.hasVibrator()) return
+        fire(device, Tuning.LOCATE_TICK_PATTERN, Tuning.LOCATE_TICK_AMPLITUDES)
     }
 
     private fun fire(device: Vibrator, pattern: LongArray, amplitudes: IntArray) {
