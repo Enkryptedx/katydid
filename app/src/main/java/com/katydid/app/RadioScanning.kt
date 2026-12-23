@@ -88,6 +88,19 @@ class RadioScanState {
  * that is asleep half the time is a meter that lies for seven seconds at a
  * stretch. Nothing else changes — still listen-only, still no new permission,
  * still nothing written anywhere.
+ *
+ * ## Stage A: the sighting tap
+ *
+ * [onSighting] is handed every sighting as it arrives, and is the *only* route
+ * by which anything in this app reaches persistent storage. It is wired to
+ * [FollowMeEngine], which drops everything except stable-ID trackers, and only
+ * then when the user has opted in - so with the feature off, which is the
+ * default, this callback is a type check that returns immediately.
+ *
+ * The scanning above is unchanged by its presence: same windows, same radios,
+ * same permissions, same in-memory store. A sighting is still recorded into
+ * [RadioDeviceStore] and still forgotten after [Tuning.RADIO_FORGET_MS]; the
+ * tap observes the stream, it does not extend anything's retention.
  */
 @Composable
 fun rememberRadioScan(
@@ -95,6 +108,7 @@ fun rememberRadioScan(
     permissionTick: Int,
     locateKey: String?,
     onSurveillanceDetected: () -> Unit,
+    onSighting: (DetectedDevice) -> Unit,
 ): RadioScanState {
     val context = LocalContext.current
     val state = remember { RadioScanState() }
@@ -102,6 +116,7 @@ fun rememberRadioScan(
     val bluetooth = remember { BluetoothRadioScanner(context.applicationContext) }
     val wifi = remember { WifiRadioScanner(context.applicationContext) }
     val currentAlert by rememberUpdatedState(onSurveillanceDetected)
+    val currentSighting by rememberUpdatedState(onSighting)
 
     // Fed by every advertisement as it arrives, not by the throttled lists:
     // the averages want every sample the radio can give them. Holds two
@@ -180,6 +195,7 @@ fun rememberRadioScan(
         // alert that waits is not an alert.
         val onDevice: (DetectedDevice) -> Unit = { device ->
             smoother.offer(device, SystemClock.elapsedRealtime())
+            currentSighting(device)
             // record() returns true only for a newly seen signature match.
             if (store.record(device)) currentAlert()
         }
@@ -222,8 +238,16 @@ fun rememberRadioScan(
         }
 
         // Record only; the throttled tick publishes. See the Bluetooth note.
+        //
+        // The sighting tap is offered WiFi results too, even though no WiFi
+        // signature currently carries a TrackerType and the engine will
+        // therefore drop every one of them. Filtering here instead would put a
+        // second, silent policy about what counts as a followable tracker in
+        // the scan loop, where nobody auditing the feature would think to look
+        // for it. One rule, declared in the signature library.
         val onDevice: (DetectedDevice) -> Unit = { device ->
             smoother.offer(device, SystemClock.elapsedRealtime())
+            currentSighting(device)
             if (store.record(device)) currentAlert()
         }
 

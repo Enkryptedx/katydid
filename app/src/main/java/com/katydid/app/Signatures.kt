@@ -101,16 +101,37 @@ object Signatures {
     private val SERVICE_UUIDS: Map<String, SignatureMatch> = mapOf(
         // Tile's two assigned UUIDs. FEED is the long-standing one; FEEC
         // appears on newer firmware.
-        "feed" to SignatureMatch("Tracker", "Tile service UUID 0xFEED", true),
-        "feec" to SignatureMatch("Tracker", "Tile service UUID 0xFEEC", true),
+        "feed" to SignatureMatch(
+            "Tracker", "Tile service UUID 0xFEED", true,
+            trackerType = TrackerType.TILE,
+        ),
+        "feec" to SignatureMatch(
+            "Tracker", "Tile service UUID 0xFEEC", true,
+            trackerType = TrackerType.TILE,
+        ),
         // Samsung's SmartTag family advertises under these two.
-        "fd5a" to SignatureMatch("Tracker", "Samsung SmartTag service UUID 0xFD5A", true),
-        "fd59" to SignatureMatch("Tracker", "Samsung service UUID 0xFD59", true, bestEffort = true),
+        "fd5a" to SignatureMatch(
+            "Tracker", "Samsung SmartTag service UUID 0xFD5A", true,
+            trackerType = TrackerType.SMARTTAG,
+        ),
+        "fd59" to SignatureMatch(
+            "Tracker", "Samsung service UUID 0xFD59", true, bestEffort = true,
+            trackerType = TrackerType.SMARTTAG,
+        ),
         // Chipolo's assigned UUID. Chipolo's Find My models advertise as Apple
         // Find My instead, and are caught by the manufacturer-data rule.
-        "fe33" to SignatureMatch("Tracker", "Chipolo service UUID 0xFE33", true, bestEffort = true),
+        "fe33" to SignatureMatch(
+            "Tracker", "Chipolo service UUID 0xFE33", true, bestEffort = true,
+            trackerType = TrackerType.CHIPOLO,
+        ),
         // Google's Find My Device network beacon. Same best-effort caveat as
         // Apple's: rotating identifiers, encrypted payload.
+        //
+        // Deliberately NO trackerType: this one is flagged on the Nearby screen
+        // but never followed. Eddystone is an open standard shared with retail
+        // beacons and conference badges, and the Find My Device identifier
+        // rotates, so counting sighting windows against it would produce noise
+        // shaped like evidence. See TrackerType's note.
         "feaa" to SignatureMatch(
             label = "Tracker",
             evidence = "Eddystone / Find My Device beacon (0xFEAA)",
@@ -164,6 +185,14 @@ object Signatures {
             bestEffort = true,
         ),
         // Trackers that put their product name in the advertisement.
+        //
+        // None of these four carry a trackerType, even though they name the
+        // same four families the follow log accepts. An advertised name is
+        // self-reported: anything can call itself "AirTag", and a device that
+        // does is the *least* likely to be a real one. The follow log is fed
+        // only by the protocol-level rules below - manufacturer data and
+        // assigned service UUIDs - so a row saying "may be following you" never
+        // rests on a string a stranger's device chose for itself.
         Regex("airtag", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Tracker (AirTag)",
             evidence = "advertised name contains \"AirTag\"",
@@ -241,6 +270,7 @@ object Signatures {
                 label = "Tracker (Tile)",
                 evidence = "Tile company ID 0x0157 in manufacturer data",
                 surveillance = true,
+                trackerType = TrackerType.TILE,
             )
         }
 
@@ -284,6 +314,13 @@ object Signatures {
                 // cannot prove intent - a separated tag is as likely to be
                 // somebody's lost keys as anything aimed at you.
                 bestEffort = true,
+                // Followable *because* it is separated. The 15-minute rotation
+                // in APPLE_TYPE_OFFLINE_FINDING's note applies to a tag that is
+                // with its owner; once separated it holds one key for roughly a
+                // day, which is what makes it findable and what makes a window
+                // count against it mean anything. The short-form branch above
+                // gets no trackerType, so only the separated state is followed.
+                trackerType = TrackerType.APPLE_FIND_MY,
             )
 
             APPLE_OF_CATEGORY_AIRPODS -> SignatureMatch(

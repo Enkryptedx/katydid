@@ -320,7 +320,8 @@ private fun HowThisWorksRow(
                     LimitLine("Signature matches are a guess, not proof. A label says what a device looks like, not what it is doing.")
                     LimitLine("Closeness is approximate. It comes from signal strength, which walls, bodies and transmit power all distort.")
                     LimitLine("Scanning runs while Katydid is open, on either tab, and stops when the app leaves the foreground. Nothing scans in the background.")
-                    LimitLine("Nothing is saved. Addresses and names stay in memory while the app is open, and are dropped when it goes to the background.")
+                    LimitLine("Nothing on this screen is saved. Addresses and names stay in memory while the app is open, and are dropped when it goes to the background.")
+                    LimitLine("The one exception, and only if you switch it on: “Following me” keeps an encrypted record of tracker sightings so it can spot one turning up repeatedly. It is off unless you turn it on, and you can wipe it at any time.")
                 }
             }
         }

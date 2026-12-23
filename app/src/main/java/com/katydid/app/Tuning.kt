@@ -424,4 +424,80 @@ object Tuning {
     /** The unfilled part of the bar, and the frame around it. */
     val LocateTrack = Color(0xFF1B232B)
     val LocateTrackEdge = Color(0x33FFFFFF)
+
+    // ---- Stage A: "Following me" ----
+    //
+    // THE ONE PLACE the follow-detection thresholds live. Changing how
+    // suspicious Katydid is about a repeat sighting means changing a number
+    // here and nothing else; FollowMeEngine reads all four and hard-codes
+    // none of them.
+
+    /**
+     * Width of one sighting window.
+     *
+     * Sightings are bucketed into windows of this length rather than counted
+     * individually, because a tracker three feet away in a bag advertises
+     * several times a second. Un-bucketed, "seen 400 times" would mean "seen
+     * once, for seven minutes" - and 400 would look like evidence. One window
+     * is one *occasion*, which is the thing actually worth counting, and it is
+     * also what bounds the write rate: at most one record per tracker per
+     * window, however loudly the tracker shouts.
+     */
+    const val FOLLOW_WINDOW_MS = 5L * 60L * 1000L
+
+    /**
+     * Distinct windows a tracker must appear in before it may be flagged.
+     *
+     * Three, not two: two windows is the signature of walking past the same
+     * parked car twice, or of one tracker heard either side of a single rest
+     * in the duty cycle.
+     */
+    const val FOLLOW_MIN_WINDOWS = 3
+
+    /**
+     * Minimum first-to-last span before a flag is allowed, independent of the
+     * window count.
+     *
+     * [FOLLOW_MIN_WINDOWS] alone can be satisfied in about eleven minutes,
+     * which a single long wait at one bus stop would produce from any tracker
+     * sitting in a nearby handbag. Requiring real elapsed time as well is what
+     * separates "was near me for a while" from "was near me, then still near me
+     * much later" - and the second is the only one that looks like following.
+     */
+    const val FOLLOW_MIN_SPAN_MS = 30L * 60L * 1000L
+
+    /**
+     * How long a sighting stays in the log before it is pruned on the next
+     * write.
+     *
+     * A ceiling on retention, not a target: the user can wipe the log at any
+     * time, and turning the feature off wipes it immediately. Anything older
+     * than this is of no use to a "is it following me *today*" question and is
+     * only a liability sitting on the disk.
+     */
+    const val FOLLOW_RETENTION_MS = 24L * 60L * 60L * 1000L
+
+    /**
+     * Hard cap on records held in the log, enforced oldest-first.
+     *
+     * At one record per tracker per 5-minute window, a dense city day cannot
+     * realistically reach this - which is the point. It exists so a pathological
+     * environment cannot grow the file without bound.
+     */
+    const val FOLLOW_MAX_RECORDS = 5_000
+
+    /**
+     * Debounce between flushes of newly buffered sightings to the encrypted
+     * file.
+     *
+     * Writes are batched because each record is separately sealed and appended;
+     * flushing per sighting would mean a Keystore operation and a file append
+     * inside a Bluetooth callback. Buffered sightings are also flushed when the
+     * app leaves the foreground, so this delay cannot cost the user data.
+     */
+    const val FOLLOW_FLUSH_MS = 10_000L
+
+    /** Row accents for the watched list: flagged, and merely watched. */
+    val FollowFlagged = Color(0xFFC62828)
+    val FollowWatching = Color(0xFF5B6166)
 }

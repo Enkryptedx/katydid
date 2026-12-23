@@ -173,6 +173,16 @@ private class MapZoomControls {
     internal var zoomOut: (() -> Unit)? = null
 }
 
+/**
+ * The three top-level areas.
+ *
+ * Was a `showNearby` boolean until Stage A needed a third. An enum rather than
+ * a second flag because two booleans describing one selection can represent
+ * states that do not exist, and somebody eventually writes the code that gets
+ * there.
+ */
+private enum class MainView { MAP, NEARBY, FOLLOWING }
+
 @Composable
 fun KatydidScreen() {
     val context = LocalContext.current
@@ -222,9 +232,9 @@ fun KatydidScreen() {
     var enabledKinds by remember { mutableStateOf(CameraKind.entries.toSet()) }
     var filtersOpen by remember { mutableStateOf(false) }
 
-    // Stage 5: which of the two views is showing, and a counter bumped on each
+    // Which of the three areas is showing, and a counter bumped on each
     // radio-permission result so availability is re-read after a grant.
-    var showNearby by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf(MainView.MAP) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
 
     // The device the user is hunting for with the hot/cold meter, or null when
@@ -406,7 +416,17 @@ fun KatydidScreen() {
         }
     }
 
-    // Radios run for as long as the app is in the foreground, on either tab, so
+    // Stage A: the opt-in, encrypted "Following me" log.
+    //
+    // Constructed unconditionally, but inert until the user opts in: with the
+    // feature off - the default, and the state of every fresh install - there
+    // is no file, no key, and onSighting returns on a null type check. The
+    // engine is handed the current fix so a sighting it does record can say
+    // where the phone was; it never asks for a fix of its own and adds no
+    // permission.
+    val followMe = rememberFollowMe(userLocation)
+
+    // Radios run for as long as the app is in the foreground, on any tab, so
     // a new detection can buzz while the user is looking at the map. They stop
     // when the app leaves the foreground.
     val radio = rememberRadioScan(
@@ -421,6 +441,10 @@ fun KatydidScreen() {
         onSurveillanceDetected = {
             if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
         },
+        // The one and only path from a radio to the disk, and it is gated twice
+        // over: by the user's opt-in, and by the signature carrying a
+        // TrackerType at all.
+        onSighting = followMe::onSighting,
     )
 
     // Straight from the throttled flagged list, so the tab badge moves on the
@@ -470,9 +494,10 @@ fun KatydidScreen() {
         ) {
             ProximityBanner(banner)
             ViewToggle(
-                showNearby = showNearby,
+                view = view,
                 flaggedNearby = flaggedNearby,
-                onSelect = { showNearby = it },
+                flaggedFollowing = followMe.state.flaggedCount,
+                onSelect = { view = it },
             )
         }
         Box(
@@ -499,7 +524,7 @@ fun KatydidScreen() {
                 modifier = Modifier.fillMaxSize(),
             )
 
-            if (!showNearby) {
+            if (view == MainView.MAP) {
             // Stacked so a wide "Location unavailable" pill and the in-view
             // count can never land on top of each other.
             Column(
@@ -629,7 +654,7 @@ fun KatydidScreen() {
             }
             }
 
-            if (showNearby) {
+            if (view == MainView.NEARBY) {
                 NearbyDevicesPanel(
                     flagged = radio.flagged,
                     bluetooth = radio.bluetooth,
@@ -641,6 +666,17 @@ fun KatydidScreen() {
                     onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,
                     onLocate = { device -> locateTarget = LocateTarget.of(device) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (view == MainView.FOLLOWING) {
+                FollowMePanel(
+                    state = followMe.state,
+                    onEnable = { followMe.enable() },
+                    onDisable = { followMe.disable() },
+                    onClearHistory = { followMe.clearHistory() },
+                    onForget = { trackerId -> followMe.forget(trackerId) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -671,17 +707,23 @@ fun KatydidScreen() {
 }
 
 /**
- * Map / Nearby switch.
+ * Map / Nearby / Following switch.
  *
- * A plain two-segment control rather than a Material `TabRow`: it needs to sit
+ * A plain segmented control rather than a Material `TabRow`: it needs to sit
  * in one slim strip under the banner without pulling in a tab indicator
- * animation, and the flagged-device badge is easier to place by hand.
+ * animation, and the two count badges are easier to place by hand.
+ *
+ * Three segments now rather than two, which is why the labels got terser and
+ * the type a point smaller: "Nearby - 3 flagged" does not fit a third of a
+ * phone's width, and a tab that ellipsises its own count is worse than one
+ * that shows a bare number.
  */
 @Composable
 private fun ViewToggle(
-    showNearby: Boolean,
+    view: MainView,
     flaggedNearby: Int,
-    onSelect: (Boolean) -> Unit,
+    flaggedFollowing: Int,
+    onSelect: (MainView) -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -703,15 +745,22 @@ private fun ViewToggle(
     ) {
         ToggleSegment(
             label = "Map",
-            selected = !showNearby,
-            onClick = { onSelect(false) },
+            selected = view == MainView.MAP,
+            onClick = { onSelect(MainView.MAP) },
             modifier = Modifier.weight(1f),
         )
         ToggleSegment(
-            label = if (flaggedNearby > 0) "Nearby · $flaggedNearby flagged" else "Nearby",
-            selected = showNearby,
+            label = if (flaggedNearby > 0) "Nearby · $flaggedNearby" else "Nearby",
+            selected = view == MainView.NEARBY,
             highlight = flaggedNearby > 0,
-            onClick = { onSelect(true) },
+            onClick = { onSelect(MainView.NEARBY) },
+            modifier = Modifier.weight(1f),
+        )
+        ToggleSegment(
+            label = if (flaggedFollowing > 0) "Following · $flaggedFollowing" else "Following",
+            selected = view == MainView.FOLLOWING,
+            highlight = flaggedFollowing > 0,
+            onClick = { onSelect(MainView.FOLLOWING) },
             modifier = Modifier.weight(1f),
         )
     }
@@ -741,7 +790,7 @@ private fun ToggleSegment(
                 selected -> Color.White
                 else -> Color.White.copy(alpha = 0.55f)
             },
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

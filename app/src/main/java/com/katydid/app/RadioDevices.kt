@@ -86,6 +86,19 @@ data class SignatureMatch(
     val surveillance: Boolean,
     /** Best-effort matches (rotating IDs, generic names) say so in the UI. */
     val bestEffort: Boolean = false,
+    /**
+     * Set only when this signature identifies a tracker family whose identifier
+     * is stable enough to follow across time — which is what makes the sighting
+     * eligible for the "Following me" log. Null for everything else, including
+     * trackers whose ID rotates too fast to compare and every name- or
+     * OUI-based guess. See [TrackerType] for why the list is short.
+     *
+     * Declared here, in the signature library, rather than inferred later from
+     * [label] text: the library is where the evidence is known, and a follow
+     * decision must never rest on a string match against a human-readable name
+     * that was written to be read, not parsed.
+     */
+    val trackerType: TrackerType? = null,
 )
 
 /**
