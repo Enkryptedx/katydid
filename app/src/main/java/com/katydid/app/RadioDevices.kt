@@ -136,8 +136,22 @@ class RadioDeviceStore {
 
     private val devices = LinkedHashMap<String, DetectedDevice>()
 
-    /** Keys already buzzed for, so one device cannot buzz twice. */
-    private val alerted = HashSet<String>()
+    /**
+     * Keys already buzzed for, so one device can never buzz twice.
+     *
+     * Insertion-ordered so the eldest entry can be dropped once the set hits
+     * [Tuning.ALERTED_MAX]. In memory only, cleared by [clear] when the app
+     * leaves the foreground, exactly like the device table itself.
+     */
+    private val alerted = LinkedHashSet<String>()
+
+    /**
+     * When the last buzz was allowed through, on the monotonic clock.
+     *
+     * Zero means "never", which is deliberately distinct from "a long time
+     * ago": the first genuinely new detection should always buzz.
+     */
+    private var lastAlertElapsed = 0L
 
     /** Monotonic, so first-seen order is explicit rather than incidental. */
     private var nextOrder = 0L
@@ -150,8 +164,9 @@ class RadioDeviceStore {
      * are replaced. That is what makes the list stable: re-hearing a device
      * updates what its card says, never where its card sits.
      *
-     * @return true when this is a newly seen surveillance match, which is the
-     *   only thing that earns a haptic buzz.
+     * @return true when this is a newly seen surveillance match **and** the
+     *   cooldown has elapsed, which is the only thing that earns a haptic
+     *   buzz.
      */
     fun record(device: DetectedDevice): Boolean {
         val existing = devices[device.key]
@@ -162,7 +177,38 @@ class RadioDeviceStore {
         }
         val worthAlerting = device.match?.surveillance == true
         if (!worthAlerting) return false
-        return alerted.add(device.key)
+        if (!markAlerted(device.key)) return false
+
+        // Global floor between buzzes. BLE addresses rotate, so in a crowd a
+        // churn of "new" devices is really a handful of real ones wearing new
+        // names every few minutes - without this, each rotation is a fresh
+        // buzz and the phone machine-guns. A device suppressed here stays
+        // marked as alerted and will not come back for a second go: the rule
+        // is at most once per device, and at most one per cooldown window.
+        val now = SystemClock.elapsedRealtime()
+        if (lastAlertElapsed != 0L && now - lastAlertElapsed < Tuning.ALERT_COOLDOWN_MS) {
+            return false
+        }
+        lastAlertElapsed = now
+        return true
+    }
+
+    /**
+     * Remembers a key as having buzzed. False when it already had.
+     *
+     * Bounded: past [Tuning.ALERTED_MAX] the eldest key is forgotten, so a
+     * long session in a dense area cannot grow this without limit.
+     */
+    private fun markAlerted(key: String): Boolean {
+        if (!alerted.add(key)) return false
+        if (alerted.size > Tuning.ALERTED_MAX) {
+            val eldest = alerted.iterator()
+            if (eldest.hasNext()) {
+                eldest.next()
+                eldest.remove()
+            }
+        }
+        return true
     }
 
     /**
@@ -178,10 +224,13 @@ class RadioDeviceStore {
         val gone = devices.entries.filter { it.value.lastSeenElapsed < cutoff }.map { it.key }
         for (key in gone) {
             devices.remove(key)
-            // Forgotten entirely: if it comes back it is a new detection and
-            // may buzz again.
-            alerted.remove(key)
         }
+        // Deliberately NOT removing these from [alerted]. A device dropping
+        // out of range and coming back is the single most common thing a
+        // radio does - a tag in a bag three metres away fades and returns all
+        // day. Forgetting it here meant every reappearance counted as a new
+        // detection and buzzed again, which is most of why the alerts felt
+        // constant. Once a device has buzzed, it has buzzed for this session.
     }
 
     /**
@@ -210,8 +259,10 @@ class RadioDeviceStore {
     fun clear() {
         devices.clear()
         alerted.clear()
-        // Order restarts with the table: nothing survives backgrounding.
+        // Order and the cooldown restart with the table: nothing survives
+        // backgrounding, which is the zero-retention promise.
         nextOrder = 0L
+        lastAlertElapsed = 0L
     }
 
     private companion object {

@@ -179,10 +179,11 @@ fun KatydidScreen() {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
 
-    // The one persisted value in the whole app: whether the "How this works"
-    // row is expanded. UI state, not scan or location data.
-    val uiPrefs = remember { UiPreferences(context) }
-    var disclaimerExpanded by remember { mutableStateOf(uiPrefs.disclaimerExpanded) }
+    // Whether the "How this works" row is expanded. Session state only: it
+    // starts collapsed on every launch and is not written anywhere, so the app
+    // now persists no preference of its own at all. The row is one tap from
+    // the top of the Nearby screen for anyone who wants it.
+    var disclaimerExpanded by remember { mutableStateOf(false) }
 
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
     var providerEnabled by remember { mutableStateOf(hasLocationProvider(context)) }
@@ -618,10 +619,7 @@ fun KatydidScreen() {
                     wifiState = radio.wifiState,
                     scanning = radio.scanning,
                     disclaimerExpanded = disclaimerExpanded,
-                    onDisclaimerToggle = { expanded ->
-                        disclaimerExpanded = expanded
-                        uiPrefs.disclaimerExpanded = expanded
-                    },
+                    onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,
                     modifier = Modifier.fillMaxSize(),
                 )

@@ -42,9 +42,8 @@ object Signatures {
     /**
      * First byte of Apple's manufacturer payload is a message type.
      *
-     * `0x12` is offline finding - the Find My network beacon that AirTags and
-     * other Find My items emit while separated from their owner. `0x07` is the
-     * nearby/pairing advertisement an unpaired or just-opened item emits.
+     * `0x12` is offline finding (Find My). `0x07` is the nearby/handoff
+     * advertisement, which ordinary Apple devices emit constantly.
      *
      * The rest of the payload is a rotating, encrypted key, which is exactly
      * why this is best-effort: the same physical tag broadcasts a different
@@ -53,6 +52,45 @@ object Signatures {
      */
     const val APPLE_TYPE_OFFLINE_FINDING = 0x12
     const val APPLE_TYPE_NEARBY = 0x07
+
+    /**
+     * Second byte of an offline-finding payload is its length, and that length
+     * is what separates "lost" from "with its owner".
+     *
+     * `0x19` (25) is the full payload: a status byte, 22 bytes of rotating
+     * P-224 public key, the key's leading bits and a hint. A device only sends
+     * this when it is **separated** from its owner and asking passing iPhones
+     * to report where it is. That is the state an AirTag enters when it is
+     * away from the person it belongs to - which is the state worth warning
+     * about.
+     *
+     * The short form (`0x02`) is the owner-connected "nearby" beacon that
+     * every ordinary iPhone, iPad and Mac broadcasts all day long. Matching it
+     * is why a hotel lobby used to read "13 flagged".
+     *
+     * Sources: the advertisement template in OpenHaystack's firmware
+     * (`0x4c 0x00 0x12 0x19 <state> <key...>`, seemoo-lab/openhaystack), and
+     * AirGuard - the same lab's Android tracker detector - whose
+     * `getConnectionState` reads length `0x19` as `OVERMATURE_OFFLINE` and
+     * anything else as `CONNECTED`.
+     */
+    const val APPLE_OF_SEPARATED_LENGTH = 0x19
+
+    /**
+     * Bits 3-4 of the offline-finding status byte say what kind of thing is
+     * advertising, which is how an AirTag is told apart from an iPhone or a
+     * pair of AirPods that are also separated from their owner.
+     *
+     * Taken from AirGuard's scan filters, which match manufacturer data
+     * `0x12, 0x19, <status>` under mask `0xFF, 0x00, 0x18`:
+     * `0x10` for an AirTag and for a third-party Find My accessory, `0x18`
+     * for AirPods, `0x00` for a plain Apple device. The same byte carries the
+     * battery level in bits 6-7, which is why only bits 3-4 are compared.
+     */
+    const val APPLE_OF_CATEGORY_MASK = 0x18
+    const val APPLE_OF_CATEGORY_APPLE_DEVICE = 0x00
+    const val APPLE_OF_CATEGORY_TRACKER = 0x10
+    const val APPLE_OF_CATEGORY_AIRPODS = 0x18
 
     /**
      * 16-bit service UUIDs, lowercase hex, as they appear in the advertisement.
@@ -183,21 +221,17 @@ object Signatures {
         val data = record.manufacturerSpecificData ?: return null
 
         val apple = data.get(COMPANY_APPLE)
-        if (apple != null && apple.isNotEmpty()) {
+        if (apple != null && apple.size >= 2) {
             when (apple[0].toInt() and 0xFF) {
-                APPLE_TYPE_OFFLINE_FINDING -> return SignatureMatch(
-                    label = "Tracker (Apple Find My)",
-                    evidence = "Apple offline-finding beacon (0x004C type 0x12)",
-                    surveillance = true,
-                    // Rotating identifiers: see APPLE_TYPE_OFFLINE_FINDING.
-                    bestEffort = true,
-                )
+                APPLE_TYPE_OFFLINE_FINDING -> return matchAppleOfflineFinding(apple)
 
+                // Handoff / continuity / pairing chatter. Every Apple device
+                // in the room emits this; it says nothing about tracking, so
+                // it is named but never flagged.
                 APPLE_TYPE_NEARBY -> return SignatureMatch(
-                    label = "Possible tracker (Apple Find My, unpaired)",
-                    evidence = "Apple nearby/pairing beacon (0x004C type 0x07)",
-                    surveillance = true,
-                    bestEffort = true,
+                    label = "Apple device (nearby beacon)",
+                    evidence = "Apple nearby/handoff beacon (0x004C type 0x07)",
+                    surveillance = false,
                 )
             }
         }
@@ -211,6 +245,71 @@ object Signatures {
         }
 
         return null
+    }
+
+    /**
+     * Decide what an Apple offline-finding (Find My) beacon actually is.
+     *
+     * Only one case earns a flag: a **separated** beacon whose status byte
+     * says it is a tag rather than a phone or a pair of earbuds. Everything
+     * else here is an ordinary Apple device taking part in the Find My
+     * network, which is almost every Apple device ever sold, and is named
+     * without being flagged.
+     *
+     * This is the fix for over-counting. Matching every `type 0x12` beacon
+     * meant a room full of iPhones read as a room full of trackers.
+     */
+    private fun matchAppleOfflineFinding(apple: ByteArray): SignatureMatch {
+        val length = apple[1].toInt() and 0xFF
+        if (length != APPLE_OF_SEPARATED_LENGTH) {
+            // Short form: the owner is with it. Not a tracking concern.
+            return SignatureMatch(
+                label = "Apple device (Find My network)",
+                evidence = "Apple Find My beacon, owner-connected form " +
+                    "(type 0x12, length 0x${length.toString(16).uppercase()})",
+                surveillance = false,
+            )
+        }
+
+        // Separated form. Now: separated *what*?
+        val status = if (apple.size >= 3) apple[2].toInt() and 0xFF else 0
+        return when (status and APPLE_OF_CATEGORY_MASK) {
+            APPLE_OF_CATEGORY_TRACKER -> SignatureMatch(
+                label = "Tracker (Apple Find My, separated)",
+                evidence = "Apple Find My tag broadcasting the separated " +
+                    "\"findable\" payload (type 0x12, length 0x19, status " +
+                    "0x${status.toString(16).uppercase()})",
+                surveillance = true,
+                // Rotating identifiers: see APPLE_TYPE_OFFLINE_FINDING. Still
+                // cannot prove intent - a separated tag is as likely to be
+                // somebody's lost keys as anything aimed at you.
+                bestEffort = true,
+            )
+
+            APPLE_OF_CATEGORY_AIRPODS -> SignatureMatch(
+                label = "Apple earbuds (Find My)",
+                evidence = "Apple Find My beacon, AirPods category " +
+                    "(type 0x12, length 0x19, status " +
+                    "0x${status.toString(16).uppercase()})",
+                surveillance = false,
+            )
+
+            APPLE_OF_CATEGORY_APPLE_DEVICE -> SignatureMatch(
+                label = "Apple device (Find My, offline)",
+                evidence = "Apple Find My beacon, plain-device category " +
+                    "(type 0x12, length 0x19, status " +
+                    "0x${status.toString(16).uppercase()})",
+                surveillance = false,
+            )
+
+            else -> SignatureMatch(
+                label = "Apple Find My beacon",
+                evidence = "Apple Find My beacon, unrecognised category " +
+                    "(type 0x12, length 0x19, status " +
+                    "0x${status.toString(16).uppercase()})",
+                surveillance = false,
+            )
+        }
     }
 
     /**

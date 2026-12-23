@@ -79,7 +79,7 @@ you are holding.
 
 | Build | File |
 | --- | --- |
-| **Current (0.7.2 — disclaimer collapsed by default)** | **`dist/katydid-debug.apk`** |
+| **Current (0.7.3 — calmer radio alerts)** | **`dist/katydid-debug.apk`** |
 | Stage 1 — green banner only | `dist/katydid-stage1-debug.apk` |
 | Stage 2 — map + foreground location | `dist/katydid-stage2-debug.apk` |
 | Stage 3 — camera proximity alerts | `dist/katydid-stage3-debug.apk` |
