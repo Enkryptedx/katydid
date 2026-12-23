@@ -87,15 +87,39 @@ object Tuning {
     /** How far tapping a cluster zooms in. */
     const val CLUSTER_TAP_ZOOM_STEP = 2.0
 
-    // ---- Cluster circle: deliberately unlike a single pin ----
-    val ClusterFill = Color(0xE6143041)
+    // ---- Cluster bubble: deliberately unlike a single pin ----
+    /**
+     * Slightly translucent, so states, coastlines and water read through the
+     * bubbles instead of being hidden by them. Kept dark and opaque enough
+     * that the white bold label on top stays high-contrast.
+     */
+    val ClusterFill = Color(0xCC143041)
     val ClusterStroke = Color(0xFFFFFFFF)
     val ClusterText = Color(0xFFFFFFFF)
 
-    /** Radius grows with the log of the count, so 10 and 10,000 both fit. */
-    const val CLUSTER_RADIUS_BASE_DP = 13.0f
-    const val CLUSTER_RADIUS_STEP_DP = 4.6f
-    const val CLUSTER_STROKE_DP = 1.6f
+    /**
+     * The bubble is sized from its **label**, not from a fixed radius.
+     *
+     * It used to be `13dp + 4.6dp * log10(count)`, which gave a one-digit
+     * cluster a 35dp-wide circle to hold a 6dp glyph. At low zoom those fixed
+     * circles overlapped into a solid mass that hid the base map entirely.
+     *
+     * Now the label is measured with the real text paint and these paddings
+     * are added around it, so a "9" is a small circle and an "8,459" is only
+     * as wide as its digits need. [CLUSTER_GROWTH_DP] keeps a gentle nod to
+     * magnitude without letting a big number swallow the screen.
+     */
+    const val CLUSTER_PADDING_X_DP = 5.5f
+    const val CLUSTER_PADDING_Y_DP = 3.5f
+
+    /** Extra padding per power of ten. Deliberately small: subtle, not scaling. */
+    const val CLUSTER_GROWTH_DP = 0.9f
+
+    /** Floor, so a single digit still reads as a tappable bubble. */
+    const val CLUSTER_MIN_RADIUS_DP = 9.0f
+
+    /** Thinner than before, to match the smaller bubbles. */
+    const val CLUSTER_STROKE_DP = 1.2f
     const val CLUSTER_TEXT_DP = 11.0f
 
     /** The little numeric badge on a stacked pin. */

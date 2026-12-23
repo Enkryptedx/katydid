@@ -9,7 +9,9 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.Projection
 import org.osmdroid.views.overlay.Overlay
+import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.max
 
 /**
  * A tapped camera, plus how many cameras were stacked under the same pin.
@@ -44,8 +46,12 @@ data class CameraSelection(
  * - one camera -> a normal per-type pin;
  * - several cameras on effectively one spot ([CameraCluster.tight]) -> the
  *   same per-type pin with an "N here" badge;
- * - several cameras spread over an area -> a neutral cluster circle with the
+ * - several cameras spread over an area -> a neutral cluster bubble with the
  *   count, deliberately unlike a pin, which zooms in when tapped.
+ *
+ * The bubble is sized from the label it has to hold rather than from a fixed
+ * radius, so the layer stays mostly gaps and the base map reads through it.
+ * See [clusterHalfWidth].
  */
 class CameraMarkersOverlay(
     private val density: Float,
@@ -67,8 +73,10 @@ class CameraMarkersOverlay(
     private val selectedRadius = Tuning.MARKER_SELECTED_RING_DP * density
     private val tapSlop = Tuning.MARKER_TAP_SLOP_DP * density
     private val badgeRadius = Tuning.MARKER_BADGE_RADIUS_DP * density
-    private val clusterBaseRadius = Tuning.CLUSTER_RADIUS_BASE_DP * density
-    private val clusterStepRadius = Tuning.CLUSTER_RADIUS_STEP_DP * density
+    private val clusterPaddingX = Tuning.CLUSTER_PADDING_X_DP * density
+    private val clusterPaddingY = Tuning.CLUSTER_PADDING_Y_DP * density
+    private val clusterGrowth = Tuning.CLUSTER_GROWTH_DP * density
+    private val clusterMinRadius = Tuning.CLUSTER_MIN_RADIUS_DP * density
 
     private val scratchPoint = Point()
     private val scratchGeo = GeoPoint(0.0, 0.0)
@@ -127,6 +135,12 @@ class CameraMarkersOverlay(
         isFakeBoldText = true
     }
 
+    /**
+     * Line height of the label, measured once from the real paint rather than
+     * guessed from the text size - it is what the bubble height is built from.
+     */
+    private val clusterTextHeight = clusterTextPaint.descent() - clusterTextPaint.ascent()
+
     private fun fillPaint(argb: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = argb
         style = Paint.Style.FILL
@@ -146,7 +160,7 @@ class CameraMarkersOverlay(
             val x = scratchPoint.x.toFloat()
             val y = scratchPoint.y.toFloat()
 
-            val extent = if (cluster.isPin) selectedRadius else clusterRadius(cluster.count)
+            val extent = if (cluster.isPin) selectedRadius else clusterHalfWidth(cluster)
             // Cheap cull: skip anything off-screen rather than asking the
             // canvas to clip every marker.
             if (x < -extent || y < -extent || x > width + extent || y > height + extent) {
@@ -182,21 +196,62 @@ class CameraMarkersOverlay(
         canvas.drawText(label, cx, baseline, badgeTextPaint)
     }
 
-    /** The neutral "many cameras in this area" circle. */
+    /** The neutral "many cameras in this area" bubble. */
     private fun drawCluster(canvas: Canvas, x: Float, y: Float, cluster: CameraCluster) {
-        val radius = clusterRadius(cluster.count)
-        canvas.drawCircle(x, y, radius, clusterFillPaint)
-        canvas.drawCircle(x, y, radius, clusterStrokePaint)
+        val halfWidth = clusterHalfWidth(cluster)
+        val halfHeight = clusterHalfHeight(cluster.count)
+        // Corner radius is half the height, so a one- or two-digit count draws
+        // as a true circle and only a long number stretches sideways - which
+        // is the whole point: "8,459" gets the width its digits need and not a
+        // circle big enough to circumscribe them.
+        canvas.drawRoundRect(
+            x - halfWidth,
+            y - halfHeight,
+            x + halfWidth,
+            y + halfHeight,
+            halfHeight,
+            halfHeight,
+            clusterFillPaint,
+        )
+        canvas.drawRoundRect(
+            x - halfWidth,
+            y - halfHeight,
+            x + halfWidth,
+            y + halfHeight,
+            halfHeight,
+            halfHeight,
+            clusterStrokePaint,
+        )
+        // Centre the glyphs on the bubble rather than on the text baseline.
         val baseline = y - (clusterTextPaint.descent() + clusterTextPaint.ascent()) / 2f
         canvas.drawText(cluster.label, x, baseline, clusterTextPaint)
     }
 
     /**
-     * Logarithmic, so a cluster of 12 and a cluster of 120,000 are both
-     * readable and neither swallows the screen.
+     * A small, uniform nod to magnitude: a touch more padding per power of
+     * ten, so a five-digit bubble reads as bigger than a one-digit one without
+     * either of them swallowing the map.
      */
-    private fun clusterRadius(count: Int): Float =
-        clusterBaseRadius + clusterStepRadius * log10(count.toFloat().coerceAtLeast(1f))
+    private fun clusterPad(count: Int): Float =
+        clusterGrowth * log10(count.toFloat().coerceAtLeast(1f))
+
+    private fun clusterHalfHeight(count: Int): Float =
+        (clusterTextHeight / 2f + clusterPaddingY + clusterPad(count))
+            .coerceAtLeast(clusterMinRadius)
+
+    /**
+     * Half the width the label actually needs, plus padding - never less than
+     * the half-height, so a short label stays a circle instead of going
+     * lozenge-shaped.
+     *
+     * [Paint.measureText] is a native measure returning a float; it allocates
+     * nothing, so the no-allocation rule in the class comment still holds.
+     */
+    private fun clusterHalfWidth(cluster: CameraCluster): Float = max(
+        clusterTextPaint.measureText(cluster.label) / 2f +
+            clusterPaddingX + clusterPad(cluster.count),
+        clusterHalfHeight(cluster.count),
+    )
 
     private fun samePoint(a: SurveillanceCamera, b: SurveillanceCamera): Boolean =
         a.latitude == b.latitude && a.longitude == b.longitude
@@ -206,8 +261,9 @@ class CameraMarkersOverlay(
      * tap target cannot drift from what the user can see.
      *
      * A pin reports a selection for the popup; a cluster asks to be zoomed
-     * into. Each marker's own radius is its target, so a big cluster is easier
-     * to hit than a lone pin, which is what the eye expects.
+     * into. Each marker's own drawn shape is its target, so what the eye sees
+     * is what the finger gets - a pin keeps its generous slop, a bubble is hit
+     * across the capsule it occupies.
      */
     override fun onSingleTapConfirmed(e: MotionEvent?, mapView: MapView?): Boolean {
         val event = e ?: return false
@@ -227,8 +283,13 @@ class CameraMarkersOverlay(
             val dx = hitPoint.x - event.x
             val dy = hitPoint.y - event.y
             val distance = dx * dx + dy * dy
-            val reach = if (cluster.isPin) tapSlop else clusterRadius(cluster.count)
-            if (distance <= reach * reach && distance < bestDistance) {
+            val inside = if (cluster.isPin) {
+                distance <= tapSlop * tapSlop
+            } else {
+                abs(dx) <= clusterHalfWidth(cluster) &&
+                    abs(dy) <= clusterHalfHeight(cluster.count)
+            }
+            if (inside && distance < bestDistance) {
                 bestDistance = distance
                 best = cluster
             }
