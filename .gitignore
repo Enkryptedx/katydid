@@ -21,3 +21,6 @@ __pycache__/
 
 # Natural Earth source cache for the base-map renderer (scratch, not source)
 tools/build-base-tiles/.cache/
+
+# Kotlin 2.x project-level build scratch
+.kotlin/
