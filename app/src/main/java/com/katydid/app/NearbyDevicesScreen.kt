@@ -249,10 +249,11 @@ private fun Chip(
 /**
  * The honest part, as a collapsible row.
  *
- * Expanded on first launch so a new user reads the limits once - every one of
- * them changes what an empty list means - and collapsible thereafter, with the
- * choice remembered across launches. That memory is the single persisted
- * boolean in [UiPreferences]; nothing about any scan is written anywhere.
+ * Starts collapsed on every launch, so the screen opens on the devices rather
+ * than on a wall of text, and expands on a tap for anyone who wants the limits
+ * - and every one of them changes what an empty list means. The expanded flag
+ * lives in composition for the session and is never written anywhere; the app
+ * persists no preference of its own.
  */
 @Composable
 private fun HowThisWorksRow(

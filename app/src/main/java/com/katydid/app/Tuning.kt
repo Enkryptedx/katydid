@@ -248,6 +248,26 @@ object Tuning {
     const val RADIO_FORGET_MS = 60_000L
 
     /**
+     * Floor between two alert buzzes, whatever triggered them.
+     *
+     * The per-device de-dupe alone is not enough, because BLE addresses
+     * rotate: in a crowd a single tag reappears under a fresh address every
+     * few minutes and reads as "genuinely new" each time. Without this floor a
+     * busy hotel lobby machine-guns the phone. One buzz a minute at worst.
+     */
+    const val ALERT_COOLDOWN_MS = 60_000L
+
+    /**
+     * Cap on remembered "already buzzed" addresses.
+     *
+     * The set is in-memory only and dropped with the rest of the scan state,
+     * but a long session in a dense area would otherwise grow it without
+     * bound. Past this the eldest entry is dropped, which at worst lets a very
+     * old address buzz once more.
+     */
+    const val ALERTED_MAX = 4_096
+
+    /**
      * RSSI cut-offs for Near / Medium / Far, in dBm.
      *
      * Deliberately three coarse buckets. RSSI is not a distance: it swings

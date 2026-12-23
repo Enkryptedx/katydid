@@ -27,8 +27,11 @@ import java.io.File
  * exactly the data that lets the app stop asking the internet where the user
  * is.
  *
- * No scan data of any kind is written here. See [UiPreferences] for the
- * zero-retention promise on radio scans, which this class does not touch.
+ * No scan data of any kind is written here. Radio scan data is never
+ * persisted at all - it lives only in the in-memory [RadioDeviceStore], which
+ * this class does not touch. As of 0.7.3 the app writes no SharedPreferences
+ * of its own either, so these tiles and their index are the only app data on
+ * disk.
  */
 data class SavedArea(
     val id: Long,
