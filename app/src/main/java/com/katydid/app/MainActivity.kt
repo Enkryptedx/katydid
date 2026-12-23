@@ -37,6 +37,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -75,7 +76,6 @@ import org.osmdroid.events.DelayedMapListener
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -89,7 +89,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Katydid V1 — Stage 5 (polish).
+ * Katydid V1 — offline map tiles.
  *
  * Proximity banner on top, full-screen OpenStreetMap below with the user's
  * position as a blue dot, nearby surveillance cameras as tappable coloured
@@ -101,9 +101,14 @@ import kotlin.math.roundToInt
  * downloaded from one fixed URL that is byte-identical for every user, cached
  * in app-private storage, and matched entirely on-device. The filters, the
  * popup distance and the in-view count are all computed locally against that
- * cached file. The only other network traffic is the background map tiles,
- * which osmdroid fetches by tile coordinate (offline tiles are a separate,
- * later stage).
+ * cached file.
+ *
+ * **The map no longer fetches tiles either.** Background imagery is served from
+ * a coarse base bundled in the APK plus whatever areas the user explicitly
+ * saved; the tile provider is built with no downloader module, so panning and
+ * zooming cannot reach the network. See [MapTiles] and [OfflineTiles]. The one
+ * tile download path is [SaveAreaDownloader], reachable only from the "Save
+ * this area" button.
  *
  * Foreground location only — no ACCESS_BACKGROUND_LOCATION.
  */
@@ -189,6 +194,14 @@ fun KatydidScreen() {
     var locateRequest by remember { mutableIntStateOf(0) }
 
     val dataset = remember { CameraDatasetRepository(context.applicationContext) }
+
+    // Offline map imagery. The store is app-private; the state holds the
+    // saved-areas list and the one download path, which only a tap can start.
+    val tileStore = remember { OfflineTileStore(context.applicationContext) }
+    val offline = rememberOfflineMapState(tileStore, scope)
+    val saveProgress by offline.progress.collectAsState()
+    var offlineOpen by remember { mutableStateOf(false) }
+    var saveRadius by remember { mutableStateOf(SaveRadius.DEFAULT) }
 
     // Local match results, recomputed off the main thread.
     var nearestMeters by remember { mutableStateOf<Double?>(null) }
@@ -399,6 +412,26 @@ fun KatydidScreen() {
     // same tick as the rows it counts instead of bouncing on its own.
     val flaggedNearby = radio.flagged.size
 
+    // The middle of the current viewport - which is what "this area" means.
+    // Deliberately the map centre and not the user's fix: saving an area is
+    // about where they are looking, and must not depend on a location grant.
+    val centerLatitude = bounds?.let { (it.south + it.north) / 2.0 }
+    val centerLongitude = bounds?.let { (it.west + it.east) / 2.0 }
+
+    // Zoomed in to street level somewhere with nothing saved. The map is
+    // showing an upscale of the bundled base; offer the download rather than
+    // quietly fetching, which is the entire point of this stage.
+    val needsSave = remember(bounds, offline.revision) {
+        val box = bounds
+        when {
+            box == null || box.zoom < MapTiles.STREET_ZOOM -> false
+            else -> !offline.hasStreetDetail(
+                (box.south + box.north) / 2.0,
+                (box.west + box.east) / 2.0,
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -438,6 +471,8 @@ fun KatydidScreen() {
                 clusters = clusters,
                 selected = selectedCamera?.camera,
                 zoomControls = zoomControls,
+                tileStore = tileStore,
+                savedRevision = offline.revision,
                 onLocation = { userLocation = it },
                 onSelect = { selectedCamera = it },
                 onBounds = { bounds = it },
@@ -475,7 +510,18 @@ fun KatydidScreen() {
             ) {
                 FilterButton(
                     active = enabledKinds.size < CameraKind.entries.size,
-                    onClick = { filtersOpen = !filtersOpen },
+                    onClick = {
+                        filtersOpen = !filtersOpen
+                        if (filtersOpen) offlineOpen = false
+                    },
+                )
+                OfflineButton(
+                    busy = offline.saving,
+                    onClick = {
+                        offlineOpen = !offlineOpen
+                        if (offlineOpen) filtersOpen = false
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
                 )
                 if (filtersOpen) {
                     CameraFilterPanel(
@@ -490,6 +536,25 @@ fun KatydidScreen() {
                             // A hidden camera must not keep an open popup.
                             if (selectedCamera?.camera?.kind !in next) selectedCamera = null
                         },
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                if (offlineOpen) {
+                    OfflineMapPanel(
+                        state = offline,
+                        progress = saveProgress,
+                        centerLatitude = centerLatitude ?: 0.0,
+                        centerLongitude = centerLongitude ?: 0.0,
+                        selected = saveRadius,
+                        onSelect = { saveRadius = it },
+                        onSave = {
+                            val lat = centerLatitude
+                            val lon = centerLongitude
+                            if (lat != null && lon != null) offline.save(lat, lon, saveRadius)
+                        },
+                        onCancel = { offline.cancel() },
+                        onDelete = { offline.delete(it) },
+                        onClose = { offlineOpen = false },
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
@@ -520,6 +585,16 @@ fun KatydidScreen() {
                     .align(Alignment.CenterEnd)
                     .padding(end = 16.dp),
             )
+
+            // Replaces the silent network fetch an online map would do here.
+            if (needsSave && selectedCamera == null && !offlineOpen && !offline.saving) {
+                SaveThisAreaPrompt(
+                    onClick = { offlineOpen = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 84.dp),
+                )
+            }
 
             selectedCamera?.let { selection ->
                 CameraInfoPopup(
@@ -674,11 +749,17 @@ private fun ProximityBanner(state: BannerState) {
     }
 }
 
-/** Required OpenStreetMap attribution — must stay visible over the map. */
+/**
+ * Required attribution — must stay visible over the map.
+ *
+ * Two sources now, because the map is two layers: the bundled coarse base is
+ * rendered from public-domain Natural Earth data, and saved areas are street
+ * tiles from OpenStreetMap, whose licence requires the credit.
+ */
 @Composable
 private fun MapAttribution(modifier: Modifier = Modifier) {
     Text(
-        text = "Map data © OpenStreetMap contributors",
+        text = "Map data © OpenStreetMap contributors · Base: Natural Earth",
         color = Color.Black,
         fontSize = 11.sp,
         modifier = modifier
@@ -880,6 +961,44 @@ private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifie
     }
 }
 
+/**
+ * Opens the offline-map sheet.
+ *
+ * Drawn as an arrow coming down into a tray - the same "save it locally" idea
+ * the sheet explains in words. Canvas rather than an icon dependency, like the
+ * locate and filter glyphs.
+ */
+@Composable
+private fun OfflineButton(busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val glyph = if (busy) Tuning.AmberBanner else Color(0xFF1B6FB8)
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = Color.White,
+        contentColor = glyph,
+        modifier = modifier.semantics {
+            contentDescription = if (busy) "Saving map area" else "Offline map"
+        },
+    ) {
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val stroke = 2.dp.toPx()
+            val midX = size.width / 2f
+            val top = size.height * 0.16f
+            val shaft = size.height * 0.52f
+            val head = size.width * 0.20f
+            val tray = size.height * 0.80f
+            drawLine(glyph, Offset(midX, top), Offset(midX, shaft), stroke)
+            drawLine(glyph, Offset(midX - head, shaft - head), Offset(midX, shaft), stroke)
+            drawLine(glyph, Offset(midX + head, shaft - head), Offset(midX, shaft), stroke)
+            drawLine(
+                glyph,
+                Offset(size.width * 0.16f, tray),
+                Offset(size.width * 0.84f, tray),
+                stroke,
+            )
+        }
+    }
+}
+
 /** Checkboxes for the four camera kinds, each tinted like its map dot. */
 @Composable
 private fun CameraFilterPanel(
@@ -1040,6 +1159,8 @@ private fun OsmMap(
     clusters: List<CameraCluster>,
     selected: SurveillanceCamera?,
     zoomControls: MapZoomControls,
+    tileStore: OfflineTileStore,
+    savedRevision: Int,
     onLocation: (Location) -> Unit,
     onSelect: (CameraSelection?) -> Unit,
     onBounds: (MapBounds) -> Unit,
@@ -1053,8 +1174,15 @@ private fun OsmMap(
     val currentOnBounds by rememberUpdatedState(onBounds)
 
     val mapView = remember {
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
+        // The provider is the whole privacy story: it is assembled from the
+        // bundled base, the user's saved areas and an upscaler, with NO
+        // downloader module. Panning and zooming therefore cannot reach the
+        // network - see OfflineTileProvider.kt. Deliberately no setTileSource
+        // call: that would swap this provider's source back to an online one.
+        MapView(context, OfflineTiles.createProvider(context, tileStore)).apply {
+            // Belt and braces. The provider has no downloader to switch off,
+            // but if one is ever added by accident this still refuses it.
+            setUseDataConnection(false)
             setMultiTouchControls(true)
 
             // Zoomed out, osmdroid will otherwise tile the world into stacked
@@ -1067,6 +1195,9 @@ private fun OsmMap(
             val tileSystem = MapView.getTileSystem()
             setScrollableAreaLimitLatitude(tileSystem.maxLatitude, tileSystem.minLatitude, 0)
             setMinZoomLevel(Tuning.MIN_ZOOM)
+            // Past the deepest saved zoom the view is an upscale; letting it
+            // run to osmdroid's 22 would just be more blur.
+            setMaxZoomLevel(MapTiles.MAP_MAX_ZOOM)
 
             // osmdroid's built-in zoom buttons draw at the bottom of the map,
             // straight over the OpenStreetMap credit - which is required and
@@ -1172,6 +1303,17 @@ private fun OsmMap(
     LaunchedEffect(clusters) {
         cameraOverlay.clusters = clusters
         mapView.invalidate()
+    }
+
+    // A finished save (or a delete) changes what the saved-areas module can
+    // answer with. osmdroid caches the tiles it already resolved, including
+    // the upscaled approximations, so the cache has to be dropped or the area
+    // the user just downloaded would keep drawing blurry until a restart.
+    LaunchedEffect(savedRevision) {
+        if (savedRevision > 0) {
+            mapView.tileProvider.clearTileCache()
+            mapView.invalidate()
+        }
     }
 
     LaunchedEffect(selected) {

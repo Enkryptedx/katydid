@@ -79,14 +79,45 @@ you are holding.
 
 | Build | File |
 | --- | --- |
-| **Current (0.4.2 — marker/filter polish)** | **`dist/katydid-debug.apk`** |
+| **Current (0.7.0 — offline map tiles)** | **`dist/katydid-debug.apk`** |
 | Stage 1 — green banner only | `dist/katydid-stage1-debug.apk` |
 | Stage 2 — map + foreground location | `dist/katydid-stage2-debug.apk` |
 | Stage 3 — camera proximity alerts | `dist/katydid-stage3-debug.apk` |
 | Stage 4 — on-device matching | `dist/katydid-stage4-debug.apk` |
 
+## Offline map imagery
+
+**The map never fetches a tile while you use it.** Live tile fetching was the
+last way the app could leak your location: a stream of tile requests is a
+stream of coordinates, at street resolution, without the app ever "sending a
+location". So background imagery comes from two layers, neither of which
+touches the network while you pan or zoom:
+
+1. **A coarse base bundled in the APK** — the whole world at overview zoom and
+   the continental US to z8, rendered at build time from public-domain
+   [Natural Earth](https://www.naturalearthdata.com/) data by
+   [`tools/build-base-tiles/`](tools/build-base-tiles/). About 15 MB, always
+   present, identical in every install.
+2. **Areas you explicitly saved** — street-level tiles downloaded only when you
+   tap **Save this area for offline use**, stored in app-private storage.
+
+The map's tile provider is assembled with **no downloader module at all**
+([`OfflineTileProvider.kt`](app/src/main/java/com/katydid/app/OfflineTileProvider.kt)),
+so there is no code path from a map gesture to a socket. The only tile download
+path is
+[`SaveAreaDownloader.kt`](app/src/main/java/com/katydid/app/SaveAreaDownloader.kt),
+reachable from that one button.
+
+Zoom into somewhere you have not saved and the map upscales the coarse base and
+offers to save the area — it never quietly fetches instead.
+
+The tile source is one swappable constant, `MapTiles.TILE_URL_TEMPLATE`. See
+the notes in [`MapTiles.kt`](app/src/main/java/com/katydid/app/MapTiles.kt) for
+which sources were measured and why the current one was picked.
+
 ## Attribution
 
 Map data © OpenStreetMap contributors — displayed in-app over the map, as the
 [OSM attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines)
-require.
+require. The bundled coarse base is rendered from Natural Earth, which is
+public domain; it is credited in the same on-map strip.
