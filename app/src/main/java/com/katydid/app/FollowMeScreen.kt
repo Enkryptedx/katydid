@@ -68,6 +68,7 @@ fun FollowMePanel(
     onForget: (String) -> Unit,
     onSend: () -> Unit,
     onDismissNudge: () -> Unit,
+    onInjectTestSighting: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Which sub-screen is showing. Session state: a user who backs out of the
@@ -119,6 +120,7 @@ fun FollowMePanel(
                 onForget = onForget,
                 onSend = onSend,
                 onDismissNudge = onDismissNudge,
+                onInjectTestSighting = onInjectTestSighting,
             )
 
             showingLockSetup -> FollowMeLockSetup(
@@ -344,6 +346,7 @@ private fun FollowMeWatchList(
     onForget: (String) -> Unit,
     onSend: () -> Unit,
     onDismissNudge: () -> Unit,
+    onInjectTestSighting: () -> Unit,
 ) {
     var confirmingClear by remember { mutableStateOf(false) }
     var confirmingOff by remember { mutableStateOf(false) }
@@ -419,6 +422,30 @@ private fun FollowMeWatchList(
                 state = state,
                 onSend = onSend,
             )
+
+            // Debug builds only, and the whole block compiles out of a release
+            // one because BuildConfig.DEBUG is a compile-time constant. The
+            // engine re-checks it too - see FollowMeEngine.injectDebugSighting.
+            if (BuildConfig.DEBUG) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SmallAction(
+                    label = "DEBUG: add test tracker",
+                    tone = Tuning.AmberBanner,
+                    enabled = !state.busy,
+                    onClick = onInjectTestSighting,
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = "Debug builds only. Writes one synthetic Apple Find My tag " +
+                        "with ${Tuning.FOLLOW_MIN_WINDOWS}+ occasions over more than " +
+                        "${minutesOf(Tuning.FOLLOW_MIN_SPAN_MS)} minutes, so it crosses " +
+                        "the real threshold and “Send somewhere safe” switches on. " +
+                        "Clear history removes it.",
+                    color = Tuning.AmberBanner.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
             Box(
@@ -697,20 +724,26 @@ private fun FollowMeSendBlock(
     state: FollowMeState,
     onSend: () -> Unit,
 ) {
-    val ready = state.canSend
+    // Both halves matter: nothing to report on, or a report already being
+    // drawn. Either way the tap would do nothing, so the button says so.
+    val ready = state.canSend && !state.sharing
 
     PrimaryButton(
         label = when {
             state.sharing -> "Preparing the report…"
             else -> "Send somewhere safe"
         },
-        onClick = { if (ready && !state.sharing) onSend() },
-        tone = if (ready) Tuning.FollowSend else Color.White.copy(alpha = 0.2f),
+        // Guarded here as well as by `enabled`, so the "never open an empty
+        // share sheet" rule does not rest on the button's appearance alone.
+        // FollowMeEngine.shareReport refuses on an empty flagged set too.
+        onClick = { if (ready) onSend() },
+        tone = if (ready) Tuning.FollowSend else Tuning.FollowSend.copy(alpha = 0.5f),
+        enabled = ready,
     )
 
     Spacer(modifier = Modifier.height(7.dp))
     Text(
-        text = if (ready) {
+        text = if (state.canSend) {
             "Creates a clear, printable record of what has been flagged — what the " +
                 "tracker was, when it turned up, and where you were — and opens your " +
                 "phone's usual share sheet so you can send it with Messages, email, " +
@@ -845,22 +878,41 @@ fun FollowMeNote(text: String) {
     }
 }
 
-/** A full-width button, outlined in its tone rather than filled. */
+/**
+ * A full-width button, outlined in its tone rather than filled.
+ *
+ * [enabled] defaults to true so the seventeen existing call sites are
+ * unaffected. When false the button is genuinely inert rather than merely
+ * dimmed: `clickable(enabled = false)` takes it out of the gesture and
+ * accessibility trees entirely, so there is no ripple, no click, and nothing
+ * for a screen reader to offer. A button that looks pressable, animates when
+ * pressed and then does nothing is worse than one that is plainly off - which
+ * is exactly the confusion this parameter was added to fix.
+ */
 @Composable
-fun PrimaryButton(label: String, onClick: () -> Unit, tone: Color) {
+fun PrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    tone: Color,
+    enabled: Boolean = true,
+) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF181F26))
-            .border(1.5.dp, tone, RoundedCornerShape(10.dp))
-            .clickable { onClick() },
+            .background(if (enabled) Color(0xFF181F26) else Color(0xFF131820))
+            .border(
+                1.5.dp,
+                if (enabled) tone else tone.copy(alpha = 0.25f),
+                RoundedCornerShape(10.dp),
+            )
+            .clickable(enabled = enabled) { onClick() },
     ) {
         Text(
             text = label,
-            color = Color.White,
+            color = if (enabled) Color.White else Color.White.copy(alpha = 0.32f),
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,

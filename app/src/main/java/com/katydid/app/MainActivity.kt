@@ -688,6 +688,7 @@ fun KatydidScreen() {
                     // than to a fresh Katydid outside it.
                     onSend = { followMe.shareReport(context) },
                     onDismissNudge = { followMe.dismissNudge() },
+                    onInjectTestSighting = { followMe.injectDebugSighting() },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
