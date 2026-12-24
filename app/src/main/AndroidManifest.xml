@@ -93,6 +93,37 @@
             </intent-filter>
         </activity>
 
+        <!--
+            Stage C: handing the evidence report to the phone's own share sheet.
+
+            This is a component, NOT a permission. ACTION_SEND needs a
+            content:// URI to attach, and a FileProvider is how an app produces
+            one for its own private file without making the file world-readable.
+            No uses-permission was added for this stage, and none is needed:
+            writing to the app's own cache and starting a chooser are both
+            unprivileged.
+
+            exported=false with grantUriPermissions=true is the whole security
+            model here - no other app may query this provider, and the only
+            access anything ever gets is the single read-only grant that rides
+            on the intent to whichever app the user picks in the sheet. That
+            grant dies with the task.
+
+            The declared path is one subdirectory of cache. See
+            res/xml/katydid_share_paths.xml for why it is not broader: the
+            encrypted log lives in filesDir and is deliberately outside
+            anything this provider can address.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.evidence"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/katydid_share_paths" />
+        </provider>
+
     </application>
 
 </manifest>

@@ -682,6 +682,12 @@ fun KatydidScreen() {
                     onDisable = { followMe.disable() },
                     onClearHistory = { followMe.clearHistory() },
                     onForget = { trackerId -> followMe.forget(trackerId) },
+                    // The composition's context, not the application one: the
+                    // share chooser has to open in this Activity's task so
+                    // dismissing it comes back to the unlocked section rather
+                    // than to a fresh Katydid outside it.
+                    onSend = { followMe.shareReport(context) },
+                    onDismissNudge = { followMe.dismissNudge() },
                     modifier = Modifier.fillMaxSize(),
                 )
             }

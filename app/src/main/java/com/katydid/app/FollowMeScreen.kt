@@ -66,6 +66,8 @@ fun FollowMePanel(
     onDisable: () -> Unit,
     onClearHistory: () -> Unit,
     onForget: (String) -> Unit,
+    onSend: () -> Unit,
+    onDismissNudge: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Which sub-screen is showing. Session state: a user who backs out of the
@@ -115,6 +117,8 @@ fun FollowMePanel(
                 },
                 onClearHistory = onClearHistory,
                 onForget = onForget,
+                onSend = onSend,
+                onDismissNudge = onDismissNudge,
             )
 
             showingLockSetup -> FollowMeLockSetup(
@@ -338,6 +342,8 @@ private fun FollowMeWatchList(
     onDisable: () -> Unit,
     onClearHistory: () -> Unit,
     onForget: (String) -> Unit,
+    onSend: () -> Unit,
+    onDismissNudge: () -> Unit,
 ) {
     var confirmingClear by remember { mutableStateOf(false) }
     var confirmingOff by remember { mutableStateOf(false) }
@@ -397,6 +403,21 @@ private fun FollowMeWatchList(
                 tone = Tuning.LensCamera,
                 enabled = !state.busy,
                 onClick = onRelock,
+            )
+
+            if (state.nudgeVisible) {
+                Spacer(modifier = Modifier.height(12.dp))
+                FollowMeNudge(
+                    sharing = state.sharing,
+                    onSend = onSend,
+                    onDismiss = onDismissNudge,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            FollowMeSendBlock(
+                state = state,
+                onSend = onSend,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -651,6 +672,140 @@ private fun agoOf(atMs: Long): String {
 }
 
 private fun minutesOf(millis: Long): Long = TimeUnit.MILLISECONDS.toMinutes(millis)
+
+/**
+ * The "send somewhere safe" action.
+ *
+ * ## Why it is one tap
+ *
+ * Reaching this screen already cost the user their code or safe word, so a
+ * confirmation here would be asking the same question twice. The share sheet is
+ * the confirmation: tapping this draws the report and opens the phone's own
+ * chooser, and nothing goes anywhere until an app is picked in it.
+ *
+ * ## Why there is no account and no upload
+ *
+ * The point of the native sheet is that the user sends through something they
+ * already have and already trust - Messages, their own email, Signal, a notes
+ * app, a cloud drive. Katydid adds no destination of its own, so there is
+ * nothing to sign up for, nothing to configure, and no server of ours that ever
+ * holds a copy. It also means the app never learns where the copy went, which
+ * for this feature's users is the more important half.
+ */
+@Composable
+private fun FollowMeSendBlock(
+    state: FollowMeState,
+    onSend: () -> Unit,
+) {
+    val ready = state.canSend
+
+    PrimaryButton(
+        label = when {
+            state.sharing -> "Preparing the report…"
+            else -> "Send somewhere safe"
+        },
+        onClick = { if (ready && !state.sharing) onSend() },
+        tone = if (ready) Tuning.FollowSend else Color.White.copy(alpha = 0.2f),
+    )
+
+    Spacer(modifier = Modifier.height(7.dp))
+    Text(
+        text = if (ready) {
+            "Creates a clear, printable record of what has been flagged — what the " +
+                "tracker was, when it turned up, and where you were — and opens your " +
+                "phone's usual share sheet so you can send it with Messages, email, " +
+                "Signal, or anything else you already use."
+        } else {
+            "Nothing is flagged yet, so there is nothing to send. This turns on by " +
+                "itself as soon as a tracker meets the repeat threshold."
+        },
+        color = Color.White.copy(alpha = 0.5f),
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+    )
+
+    state.shareError?.let { error ->
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = error,
+            color = Tuning.AmberBanner,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+    }
+
+    state.lastSendAtMs?.let { at ->
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "You last sent a copy ${agoOf(at)}.",
+            color = Color.White.copy(alpha = 0.45f),
+            fontSize = 12.sp,
+        )
+    }
+}
+
+/**
+ * The reminder prompt, shown only when there is something new to send.
+ *
+ * ## The rules it follows
+ *
+ * It appears when a tracker has been flagged that the last sent copy did not
+ * cover, or when one that was already flagged has turned up again since - see
+ * [FollowMeEngine.hasNewEvidence]. It does not appear merely because evidence
+ * exists, and it never appears twice for the same evidence.
+ *
+ * "Not now" is the same size as "Send a copy" and sits beside it, for the same
+ * reason the consent screen's cancel does: a prompt whose dismissal is a small
+ * grey word in a corner is not offering a choice. Dismissing it is remembered
+ * for this evidence only, and only for this session - nothing about a
+ * dismissal is written down.
+ */
+@Composable
+private fun FollowMeNudge(
+    sharing: Boolean,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Tuning.FollowNudgeFill)
+            .border(1.dp, Tuning.FollowSend.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .padding(12.dp),
+    ) {
+        Text(
+            text = "You have new tracker evidence",
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = "Send a copy somewhere safe? Keeping a record off this phone means " +
+                "it still exists if the phone is lost, taken or wiped. It stays here " +
+                "as well — sending does not remove anything.",
+            color = Color.White.copy(alpha = 0.75f),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallAction(
+                label = if (sharing) "Preparing…" else "Send a copy",
+                tone = Tuning.FollowSend,
+                enabled = !sharing,
+                onClick = onSend,
+            )
+            SmallAction(
+                label = "Not now",
+                tone = Color.White.copy(alpha = 0.3f),
+                enabled = true,
+                onClick = onDismiss,
+            )
+        }
+    }
+}
 
 /**
  * The consent wording, verbatim as agreed.
