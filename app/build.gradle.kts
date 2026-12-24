@@ -12,8 +12,8 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.9.2"
+        versionCode = 22
+        versionName = "0.9.3"
     }
 
     buildTypes {
@@ -36,6 +36,12 @@ android {
 
     buildFeatures {
         compose = true
+        // Generates BuildConfig.DEBUG, which is what gates the debug-only test
+        // sighting out of a release build. AGP 8 defaults this to false, so
+        // without it `BuildConfig` simply does not exist and the gate would be
+        // a compile error rather than a silent hole - but it has to be asked
+        // for explicitly all the same.
+        buildConfig = true
     }
 }
 
