@@ -119,6 +119,17 @@ data class CameraViewport(
     val total: Int,
     /** The cluster cap was hit; the total is still exact. */
     val truncated: Boolean,
+    /**
+     * How many of each kind are in view, counted over the same bounds and the
+     * same filter as [total].
+     *
+     * Exists so the filter panel can say "cameras: 0 in view" rather than
+     * leaving the user to conclude the layer is broken when their area simply
+     * has none - which is exactly the wrong conclusion to invite in an app
+     * about surveillance. A kind switched off reports 0 here, because it is
+     * genuinely not in view.
+     */
+    val perKind: Map<CameraKind, Int>,
 )
 
 /** Great-circle distance in metres, via the platform's own implementation. */
@@ -200,13 +211,33 @@ class CameraIndex(
         cellLonDeg: Double,
         maxClusters: Int,
     ): CameraViewport {
-        if (allowed.isEmpty()) return CameraViewport(emptyList(), 0, false)
+        if (allowed.isEmpty()) {
+            return CameraViewport(emptyList(), 0, false, emptyMap())
+        }
         // osmdroid reports a box that straddles the antimeridian as west > east.
         val wraps = west > east
         val latCell = if (cellLatDeg > 0.0) cellLatDeg else 1e-7
         val lonCell = if (cellLonDeg > 0.0) cellLonDeg else 1e-7
 
-        val slotOfCell = HashMap<Long, Int>(256)
+        // One cell map per kind, so a cell is keyed by (kind, cell) rather
+        // than by cell alone.
+        //
+        // Keying by cell alone is what let a plate reader standing in a cell
+        // speak for a camera sharing it: the slot took the FIRST point to land
+        // in it as its representative, and since array order is latitude
+        // order, which kind won was decided by which happened to sit further
+        // south. With ALPR making up three quarters of the dataset, the coin
+        // was heavily weighted, and the camera simply vanished under an orange
+        // pin. Splitting the grid by kind means each kind always gets its own
+        // marker in its own colour, and a cluster's members are now guaranteed
+        // to be the same kind as the representative that colours it.
+        //
+        // An array of maps rather than a composite key: no per-point
+        // allocation, and no risk of packing a kind into the 64-bit cell key
+        // that already spends 32 bits on the row and 32 on the column.
+        val kindCount = CameraKind.entries.size
+        val slotOfCell = Array(kindCount) { HashMap<Long, Int>(128) }
+        val perKind = IntArray(kindCount)
         var capacity = 256
         var sumLat = DoubleArray(capacity)
         var sumLon = DoubleArray(capacity)
@@ -230,11 +261,13 @@ class CameraIndex(
                 longitude >= west && longitude <= east
             }
             if (!inside) continue
-            if (CameraKind.entries[kinds[index].toInt()] !in allowed) continue
+            val kindOrdinal = kinds[index].toInt()
+            if (CameraKind.entries[kindOrdinal] !in allowed) continue
             total++
+            perKind[kindOrdinal]++
 
             val key = cellKey(latitude, longitude, latCell, lonCell)
-            val existing = slotOfCell[key]
+            val existing = slotOfCell[kindOrdinal][key]
             if (existing != null) {
                 counts[existing]++
                 sumLat[existing] += latitude
@@ -270,7 +303,7 @@ class CameraIndex(
             maxLon[slots] = longitude
             counts[slots] = 1
             firstIndex[slots] = index
-            slotOfCell[key] = slots
+            slotOfCell[kindOrdinal][key] = slots
             slots++
         }
 
@@ -289,7 +322,12 @@ class CameraIndex(
                 tight = tight,
             )
         }
-        return CameraViewport(clusters, total, truncated)
+        return CameraViewport(
+            clusters = clusters,
+            total = total,
+            truncated = truncated,
+            perKind = CameraKind.entries.associateWith { perKind[it.ordinal] },
+        )
     }
 
     private fun cellKey(
