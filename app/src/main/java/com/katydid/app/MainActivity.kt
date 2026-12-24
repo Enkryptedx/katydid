@@ -225,6 +225,9 @@ fun KatydidScreen() {
     var bounds by remember { mutableStateOf<MapBounds?>(null) }
     var clusters by remember { mutableStateOf<List<CameraCluster>>(emptyList()) }
     var inViewCount by remember { mutableStateOf<Int?>(null) }
+    // Per-kind in-view counts, so the filter panel can say "0 in view" for a
+    // kind the user's area simply does not have.
+    var inViewPerKind by remember { mutableStateOf<Map<CameraKind, Int>>(emptyMap()) }
     var selectedCamera by remember { mutableStateOf<CameraSelection?>(null) }
     val zoomControls = remember { MapZoomControls() }
 
@@ -343,6 +346,7 @@ fun KatydidScreen() {
         if (box == null || current == null) {
             clusters = emptyList()
             inViewCount = null
+            inViewPerKind = emptyMap()
             return@LaunchedEffect
         }
 
@@ -374,6 +378,7 @@ fun KatydidScreen() {
         }
         clusters = viewport.clusters
         inViewCount = viewport.total
+        inViewPerKind = viewport.perKind
     }
 
     /** Locate-me: fresh fix, clean re-centre, and a dataset refresh if due. */
@@ -571,6 +576,7 @@ fun KatydidScreen() {
                 if (filtersOpen) {
                     CameraFilterPanel(
                         enabled = enabledKinds,
+                        inView = inViewPerKind,
                         onToggle = { kind ->
                             val next = if (kind in enabledKinds) {
                                 enabledKinds - kind
@@ -1104,6 +1110,7 @@ private fun OfflineButton(busy: Boolean, onClick: () -> Unit, modifier: Modifier
 @Composable
 private fun CameraFilterPanel(
     enabled: Set<CameraKind>,
+    inView: Map<CameraKind, Int>,
     onToggle: (CameraKind) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1149,6 +1156,26 @@ private fun CameraFilterPanel(
                     text = kind.label,
                     color = Color.White,
                     fontSize = 13.sp,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                // The honest answer to "why do I never see a blue one?".
+                // Without this the user cannot tell an empty area from a
+                // broken layer, and in an app about surveillance the wrong
+                // guess of the two is the damaging one.
+                val count = inView[kind]
+                Text(
+                    text = when {
+                        kind !in enabled -> "off"
+                        count == null -> "—"
+                        count == 0 -> "0 in view"
+                        else -> "$count in view"
+                    },
+                    color = if (kind in enabled && (count ?: 0) > 0) {
+                        tint.copy(alpha = 0.95f)
+                    } else {
+                        Color.White.copy(alpha = 0.4f)
+                    },
+                    fontSize = 11.sp,
                     modifier = Modifier.padding(end = 6.dp),
                 )
             }

@@ -35,13 +35,30 @@ object Tuning {
 
     // ---- Camera marker, drawn deliberately unlike the blue "you" marker ----
     val MarkerHalo = Color(0xFFFFFFFF)
-    val MarkerBody = Color(0xFF0F172A)
-    const val MARKER_HALO_DP = 7.0f
-    const val MARKER_BODY_DP = 5.0f
-    const val MARKER_LENS_DP = 2.2f
 
     /**
-     * One lens colour per kind, so the filter toggles are legible on the map
+     * The dark centre, which reads as the lens of a camera.
+     *
+     * This used to be the *body* colour, with the per-kind colour confined to
+     * a 2.2dp dot inside it - about a tenth of the marker's area, roughly a
+     * dozen pixels across on this phone. Every pin therefore looked like the
+     * same white-and-navy dot whatever it was, and telling a blue camera from
+     * an orange plate reader meant squinting at the very middle of a 14dp
+     * circle. The kind colour now paints the body and this is the small core,
+     * so the colour carries about half the marker's area instead.
+     */
+    val MarkerLensCore = Color(0xFF0F172A)
+
+    const val MARKER_HALO_DP = 7.0f
+
+    /** The per-kind colour. Grown slightly now that it is the readable part. */
+    const val MARKER_BODY_DP = 5.6f
+
+    /** The dark core inside it. */
+    const val MARKER_LENS_DP = 2.4f
+
+    /**
+     * One colour per kind, so the filter toggles are legible on the map
      * itself rather than only in the menu. All four stay clear of the blue
      * "you are here" dot.
      */

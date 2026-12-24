@@ -89,10 +89,12 @@ class CameraMarkersOverlay(
     private val hitGeo = GeoPoint(0.0, 0.0)
 
     private val haloPaint = fillPaint(Tuning.MarkerHalo.toArgb())
-    private val bodyPaint = fillPaint(Tuning.MarkerBody.toArgb())
+
+    /** The dark core drawn last, on top of the per-kind body. */
+    private val lensCorePaint = fillPaint(Tuning.MarkerLensCore.toArgb())
 
     /** One paint per kind, built once: no allocation inside the draw loop. */
-    private val lensPaints = mapOf(
+    private val kindPaints = mapOf(
         CameraKind.ALPR to fillPaint(Tuning.LensAlpr.toArgb()),
         CameraKind.CAMERA to fillPaint(Tuning.LensCamera.toArgb()),
         CameraKind.GUNSHOT to fillPaint(Tuning.LensGunshot.toArgb()),
@@ -169,9 +171,12 @@ class CameraMarkersOverlay(
 
             if (cluster.isPin) {
                 val camera = cluster.representative
+                // White halo, then the KIND COLOUR as the body, then a small
+                // dark core. The kind colour is the large readable ring; it
+                // used to be only the core, which made every pin look alike.
                 canvas.drawCircle(x, y, haloRadius, haloPaint)
-                canvas.drawCircle(x, y, bodyRadius, bodyPaint)
-                canvas.drawCircle(x, y, lensRadius, lensPaints.getValue(camera.kind))
+                canvas.drawCircle(x, y, bodyRadius, kindPaints.getValue(camera.kind))
+                canvas.drawCircle(x, y, lensRadius, lensCorePaint)
                 if (open != null && samePoint(open, camera)) {
                     canvas.drawCircle(x, y, selectedRadius, selectedPaint)
                 }
