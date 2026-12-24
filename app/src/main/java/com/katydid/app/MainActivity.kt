@@ -673,7 +673,12 @@ fun KatydidScreen() {
             if (view == MainView.FOLLOWING) {
                 FollowMePanel(
                     state = followMe.state,
-                    onEnable = { followMe.enable() },
+                    onSetUp = { secret, kind, withRecovery ->
+                        followMe.setUp(secret, kind, withRecovery)
+                    },
+                    onRecoveryAcknowledged = { followMe.acknowledgeRecovery() },
+                    onUnlock = { entry, viaRecovery -> followMe.unlock(entry, viaRecovery) },
+                    onRelock = { followMe.relock() },
                     onDisable = { followMe.disable() },
                     onClearHistory = { followMe.clearHistory() },
                     onForget = { trackerId -> followMe.forget(trackerId) },

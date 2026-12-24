@@ -500,4 +500,84 @@ object Tuning {
     /** Row accents for the watched list: flagged, and merely watched. */
     val FollowFlagged = Color(0xFFC62828)
     val FollowWatching = Color(0xFF5B6166)
+
+    // ---- Stage B: the lock on "Following me" ----
+    //
+    // THE ONE PLACE the lock's cost and patience live. FollowMeSecret reads
+    // all of these and hard-codes none of them.
+
+    /**
+     * PBKDF2-HMAC-SHA512 iterations for deriving the key-encryption key from
+     * the user's code or safe word.
+     *
+     * OWASP's floor for PBKDF2-HMAC-SHA512 is 210,000; this sits above it.
+     * The number is a cost paid on the *phone*, once per unlock attempt, and
+     * is deliberately high enough to feel like a fraction of a second of work
+     * rather than free — because the only place an attacker can guess is on
+     * this phone, through this app. See FollowMeSecret on why the envelope,
+     * not the iteration count, is what makes a 4-digit code survivable.
+     *
+     * Stored in the lock file alongside the salt, so raising it later does not
+     * strand an existing lock: an old envelope is still opened with the count
+     * it was written at.
+     */
+    const val FOLLOW_KDF_ITERATIONS = 310_000
+
+    /** Length of the numeric option. Four, because Charlie asked for four. */
+    const val FOLLOW_PIN_DIGITS = 4
+
+    /**
+     * Floor on a safe word.
+     *
+     * Not a strength meter and not a character-class rule: those train people
+     * to pick `Passw0rd!`. A length floor and the setup screen's advice —
+     * something the person you are worried about would not guess — is the
+     * honest extent of what this screen can usefully enforce.
+     */
+    const val FOLLOW_PHRASE_MIN_CHARS = 8
+
+    /**
+     * Failure count to delay, ascending, applied from the most recent failure.
+     *
+     * The steepness is the point: five fat-fingered attempts cost nothing a
+     * real user would notice, and the twentieth costs a day. Nothing here ever
+     * wipes the record — see FollowMeSecret on why a wrong-guess limit that
+     * destroys data is a weapon pointed at the user.
+     *
+     * At the top tier a 4-digit code's 10,000 candidates would take about 27
+     * years to exhaust. At the tamper-floor tier below, which is the fastest
+     * an attacker can force by deleting the counter, it is still well over a
+     * year.
+     */
+    val FOLLOW_LOCK_TIERS: List<Pair<Int, Long>> = listOf(
+        5 to 30L * 1000L,
+        10 to 5L * 60L * 1000L,
+        15 to 60L * 60L * 1000L,
+        20 to 24L * 60L * 60L * 1000L,
+    )
+
+    /**
+     * The failure count a missing attempt counter is treated as.
+     *
+     * Deleting the counter file is the only edit to it that does not fail GCM's
+     * tag, so a counter that has gone missing while the lock is still there is
+     * read as tampering and penalised at this tier rather than reset to zero.
+     * Set to the 1-hour tier rather than the 24-hour one on purpose: an
+     * attacker cannot get below it, and a user whose files were restored oddly
+     * loses an hour instead of a day.
+     */
+    const val FOLLOW_LOCK_TAMPER_FAILS = 15
+
+    /**
+     * Cap on sightings buffered in memory while the log is locked.
+     *
+     * A locked session still *hears* trackers — the radios are unchanged — but
+     * it cannot seal anything, because the key to do that is behind the user's
+     * secret. Rather than deafen the feature until someone unlocks, sightings
+     * wait in memory and land on disk at the next flush after an unlock. The
+     * buffer is ordinary zero-retention app memory, dies with the process, and
+     * is bounded here so a phone left open all day in a dense area cannot grow
+     * it without limit.
+     */
+    const val FOLLOW_LOCKED_BUFFER_MAX = 2_000
 }

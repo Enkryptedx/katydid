@@ -6,19 +6,38 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * The encrypted sighting log — the one and only thing Katydid writes down.
  *
  * ## What this file is, exactly
  *
- * `filesDir/followme.enc`, app-private, encrypted record-by-record by
- * [FollowMeCrypto]. It holds two kinds of record:
+ * `filesDir/followme.enc`, app-private, encrypted record-by-record under the
+ * data key that [FollowMeSecret] releases only when the user enters their code
+ * or safe word. It holds two kinds of record:
  *
  * - **consent**, written once when the user turns the feature on. Its presence
  *   *is* the setting - see below.
  * - **sighting**, one per tracker per [Tuning.FOLLOW_WINDOW_MS] window, holding
  *   the tracker's identifier and type, the time, and where the phone was.
+ *
+ * ## Locked and unlocked
+ *
+ * Stage B put a knowledge secret in front of this file, so the log now has a
+ * third state between "off" and "on": **on but locked**. [dataKey] is null
+ * until an unlock succeeds and is dropped when the app session ends, and every
+ * method that reads or rewrites records refuses while it is null. That refusal
+ * is not a UI nicety that could be patched out — without the key there is
+ * nothing to decrypt the records *with*, because the key exists only in this
+ * process's memory, only after the secret opened the envelope.
+ *
+ * This is what makes "view, clear and turn off all need the secret" true of the
+ * storage layer rather than of the screen. Clearing and disabling have to
+ * rewrite or delete records, and a locked log will not do either.
  *
  * ## Why the file is also the setting
  *
@@ -50,6 +69,37 @@ class FollowMeLog(context: Context) {
 
     private val appContext = context.applicationContext
     private val file: File get() = File(appContext.filesDir, FILENAME)
+    private val random = SecureRandom()
+
+    /**
+     * The record key, held only while this app session is unlocked.
+     *
+     * Volatile because the flush coroutine and the UI thread both touch it.
+     * Never written to disk in any form: what *is* on disk is the envelope in
+     * `followme.lock`, which needs both the phone's hardware key and the user's
+     * secret to open. See [FollowMeSecret].
+     */
+    @Volatile
+    private var dataKey: ByteArray? = null
+
+    /** True once an unlock has handed over the key. */
+    val unlocked: Boolean get() = dataKey != null
+
+    /** Takes the key from a successful unlock or a fresh setup. */
+    fun useKey(key: ByteArray) {
+        dataKey = key
+    }
+
+    /**
+     * Forgets the key without touching a byte on disk.
+     *
+     * Re-locks the log: the records stay, and nothing short of the secret
+     * re-opens them.
+     */
+    fun forgetKey() {
+        dataKey?.fill(0)
+        dataKey = null
+    }
 
     /** A single decoded record. */
     sealed interface Record {
@@ -64,18 +114,30 @@ class FollowMeLog(context: Context) {
         ) : Record
     }
 
-    /** True when the feature has been consented to and the log is readable. */
-    fun isEnabled(): Boolean = file.exists() && FollowMeCrypto.hasKey()
+    /**
+     * True when the feature has been consented to.
+     *
+     * All three parts must be present: the records, the envelope that gates
+     * them, and the hardware key that forms the envelope's outer layer. Any one
+     * missing means the feature is off, because any one missing makes the
+     * others useless. Deliberately answerable while locked — the screen has to
+     * know whether to show "off" or "locked" before anybody types anything.
+     */
+    fun isEnabled(): Boolean =
+        file.exists() && FollowMeSecret.hasLock(appContext) && FollowMeCrypto.hasKey()
 
     /**
-     * Turns the feature on: fresh key, fresh file, one consent record.
+     * Turns the feature on: fresh file, one consent record, under the key the
+     * caller's lock setup just minted.
      *
-     * Any previous key is dropped first, so enabling can never land on a
-     * leftover key from an earlier opt-in - which also means a stale ciphertext
-     * file recovered from a backup cannot be read by the new key.
+     * [FollowMeSecret.create] has already destroyed any previous lock, counter
+     * and hardware key by this point, so enabling can never land on leftovers
+     * from an earlier opt-in — which also means a stale ciphertext file
+     * recovered from a backup cannot be read by the new key, whatever secret
+     * its owner remembers.
      */
-    fun enable(atMs: Long) {
-        FollowMeCrypto.deleteKey()
+    fun enable(atMs: Long, key: ByteArray) {
+        useKey(key)
         file.delete()
         appendRecords(listOf(consentJson(atMs)), truncate = true)
     }
@@ -83,13 +145,24 @@ class FollowMeLog(context: Context) {
     /**
      * Turns the feature off and wipes everything.
      *
-     * File first, then key: if the process dies between the two, what is left
-     * behind is a key with nothing to decrypt rather than records with a live
-     * key. Both orders wipe; this one fails safe.
+     * Records first, then the envelope, then the hardware key: if the process
+     * dies part-way, what is left behind is material with nothing to decrypt
+     * rather than records with a live key. Every order wipes; this one fails
+     * safe at each step.
+     *
+     * Refuses while locked. Turning the feature off is destructive and is one
+     * of the three actions Stage B puts behind the secret, so the key has to be
+     * in hand even though none of these deletions technically needs it.
      */
-    fun disableAndWipe() {
+    fun disableAndWipe(): Boolean {
+        if (!unlocked) return false
         file.delete()
+        File(appContext.filesDir, "$FILENAME.tmp").delete()
+        FollowMeSecret.wipe(appContext)
         FollowMeCrypto.deleteKey()
+        FollowMeCrypto.deleteLegacyKey()
+        forgetKey()
+        return true
     }
 
     /**
@@ -105,7 +178,7 @@ class FollowMeLog(context: Context) {
      *   to read the file back.
      */
     fun append(sightings: List<Record.Sighting>, nowMs: Long): List<Record> {
-        if (!isEnabled()) return emptyList()
+        if (!isEnabled() || !unlocked) return emptyList()
         if (sightings.isEmpty()) return read()
 
         val existing = read()
@@ -129,16 +202,16 @@ class FollowMeLog(context: Context) {
         }
     }
 
-    /** Drops every sighting but keeps the feature on. */
+    /** Drops every sighting but keeps the feature on. Refuses while locked. */
     fun clearSightings(): List<Record> {
-        if (!isEnabled()) return emptyList()
+        if (!isEnabled() || !unlocked) return emptyList()
         val consent = read().filterIsInstance<Record.Consent>().firstOrNull()
         return rewrite(consent, emptyList())
     }
 
-    /** Drops one tracker's sightings, keeping everything else. */
+    /** Drops one tracker's sightings, keeping everything else. Locked: refuses. */
     fun deleteTracker(trackerId: String): List<Record> {
-        if (!isEnabled()) return emptyList()
+        if (!isEnabled() || !unlocked) return emptyList()
         val existing = read()
         val consent = existing.filterIsInstance<Record.Consent>().firstOrNull()
         val kept = existing.filterIsInstance<Record.Sighting>()
@@ -156,7 +229,7 @@ class FollowMeLog(context: Context) {
      */
     fun read(): List<Record> {
         val target = file
-        if (!target.exists()) return emptyList()
+        if (!target.exists() || !unlocked) return emptyList()
 
         return runCatching {
             DataInputStream(target.inputStream().buffered()).use { input ->
@@ -181,7 +254,7 @@ class FollowMeLog(context: Context) {
                     } catch (_: EOFException) {
                         break
                     }
-                    val plain = FollowMeCrypto.open(sealed) ?: continue
+                    val plain = open(sealed) ?: continue
                     decode(plain)?.let { records.add(it) }
                 }
                 records
@@ -222,12 +295,54 @@ class FollowMeLog(context: Context) {
         DataOutputStream(java.io.FileOutputStream(target, !fresh).buffered()).use { output ->
             if (fresh) output.write(MAGIC)
             for (json in payload) {
-                val sealed = FollowMeCrypto.seal(json.toString().toByteArray(Charsets.UTF_8))
+                val sealed = seal(json.toString().toByteArray(Charsets.UTF_8))
                 output.writeInt(sealed.size)
                 output.write(sealed)
             }
             output.flush()
         }
+    }
+
+    /**
+     * Seals one record as `IV || ciphertext || tag` under the data key.
+     *
+     * The IV is generated here rather than by Keystore, which is the one place
+     * Stage B had to take that responsibility back: the data key is an
+     * in-memory [SecretKeySpec], not a Keystore handle, so no provider is
+     * policing IV reuse on the app's behalf. A fresh 12 bytes from
+     * [SecureRandom] per record is the requirement, and nothing here ever reuses
+     * one — every call site goes through this method.
+     */
+    private fun seal(plaintext: ByteArray): ByteArray {
+        val key = dataKey ?: error("sealing a record while locked")
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        val iv = ByteArray(GCM_IV_BYTES).also { random.nextBytes(it) }
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return iv + cipher.doFinal(plaintext)
+    }
+
+    /**
+     * Opens one sealed record, or returns null.
+     *
+     * Null covers every failure the same way on purpose: a wrong key, a
+     * truncated record, a flipped bit and a deliberately tampered record are
+     * all simply unreadable, and the caller's correct response to each is
+     * identical — drop it and carry on with the records that did open. GCM is
+     * what makes tampering detectable rather than silently successful: a record
+     * edited on disk fails its tag and lands here.
+     */
+    private fun open(sealed: ByteArray): ByteArray? {
+        val key = dataKey ?: return null
+        if (sealed.size <= GCM_IV_BYTES) return null
+        return runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(GCM_TAG_BITS, sealed, 0, GCM_IV_BYTES),
+            )
+            cipher.doFinal(sealed, GCM_IV_BYTES, sealed.size - GCM_IV_BYTES)
+        }.getOrNull()
     }
 
     private fun consentJson(atMs: Long): JSONObject = JSONObject()
@@ -273,11 +388,21 @@ class FollowMeLog(context: Context) {
     private companion object {
         const val FILENAME = "followme.enc"
 
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val GCM_TAG_BITS = 128
+        const val GCM_IV_BYTES = 12
+
         /**
          * Plaintext file magic. Not a security measure - it is how [read] tells
          * "somebody else's file at this path" from "our file, empty".
+         *
+         * Bumped to 2 for Stage B, because the records are now sealed under the
+         * secret-gated data key rather than the Keystore key directly. A Stage A
+         * file therefore reads as a foreign file and yields an empty log, which
+         * is the correct answer: its key was destroyed when the new lock was
+         * set up, so those records are unreadable by anyone now.
          */
-        val MAGIC = "KTDFM1\n".toByteArray(Charsets.US_ASCII)
+        val MAGIC = "KTDFM2\n".toByteArray(Charsets.US_ASCII)
 
         /** Framing sanity bound. A sighting record is a couple of hundred bytes. */
         const val MAX_RECORD_BYTES = 64 * 1024
