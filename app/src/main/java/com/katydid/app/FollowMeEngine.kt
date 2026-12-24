@@ -110,7 +110,55 @@ class FollowMeState {
     var busy by mutableStateOf(false)
         internal set
 
+    /** True while the report is being drawn, so the send button can't double-fire. */
+    var sharing by mutableStateOf(false)
+        internal set
+
+    /** What went wrong with the last send attempt, if anything. */
+    var shareError by mutableStateOf<String?>(null)
+        internal set
+
+    /** When a copy was last sent, from the send marker in the log. Null: never. */
+    var lastSendAtMs by mutableStateOf<Long?>(null)
+        internal set
+
+    /**
+     * True when something is flagged that the last sent copy did not cover.
+     *
+     * Either a newly flagged tracker, or more occasions on one that was already
+     * flagged when the last copy went out. With no send on record, anything
+     * flagged counts as new.
+     */
+    var newEvidence by mutableStateOf(false)
+        internal set
+
+    /**
+     * A fingerprint of the current flagged set and its occasion counts.
+     *
+     * Compared against [dismissedSignature] so that dismissing the nudge hides
+     * it for *this* evidence rather than for good: the moment the counts move
+     * again, the fingerprint changes and the prompt is allowed back.
+     */
+    var evidenceSignature by mutableStateOf("")
+        internal set
+
+    /**
+     * The fingerprint the user last dismissed. Session state on purpose - a
+     * dismissal is "not right now", and it would be wrong to carry that across
+     * days in a file the user never agreed to have one written in.
+     */
+    var dismissedSignature by mutableStateOf<String?>(null)
+        internal set
+
     val flaggedCount: Int get() = trackers.count { it.flagged }
+
+    /** Whether the reminder prompt should be on screen right now. */
+    val nudgeVisible: Boolean
+        get() = newEvidence && evidenceSignature.isNotEmpty() &&
+            evidenceSignature != dismissedSignature
+
+    /** A report needs something to report on. */
+    val canSend: Boolean get() = unlocked && flaggedCount > 0
 }
 
 /**
@@ -172,6 +220,20 @@ class FollowMeEngine(
      * second sighting in the same window replaces rather than appends.
      */
     private val pending = LinkedHashMap<String, FollowMeLog.Record.Sighting>()
+
+    /**
+     * The decrypted record set from the last read, held in ordinary memory.
+     *
+     * This is what the evidence report is built from, which is why generating
+     * one re-reads no file and decrypts nothing a second time. It is the same
+     * data the watch list on screen is already showing, dies with the process
+     * like everything else in this app, and is dropped on re-lock.
+     */
+    @Volatile
+    private var lastSightings: List<FollowMeLog.Record.Sighting> = emptyList()
+
+    @Volatile
+    private var lastConsentAtMs: Long? = null
 
     /**
      * Tracker+window pairs already on disk or already buffered.
@@ -322,6 +384,10 @@ class FollowMeEngine(
                     log.useKey(result.dek)
                     state.waitUntilMs = 0L
                     state.failures = 0
+                    // Any report left in cache from a previous session goes
+                    // now: the share it was written for has long finished, and
+                    // this is the first moment it is safe to remove.
+                    withContext(Dispatchers.IO) { FollowMeReport.clearCache(appContext) }
                     load()
                     // Anything heard while locked is on disk from here.
                     flush()
@@ -365,6 +431,84 @@ class FollowMeEngine(
         state.trackers = emptyList()
         state.unlockError = null
         state.recoveryCode = null
+        state.shareError = null
+        state.newEvidence = false
+        state.evidenceSignature = ""
+        state.dismissedSignature = null
+        state.lastSendAtMs = null
+        lastSightings = emptyList()
+        lastConsentAtMs = null
+    }
+
+    /** Hides the reminder for the evidence as it stands right now. */
+    fun dismissNudge() {
+        state.dismissedSignature = state.evidenceSignature
+    }
+
+    /**
+     * Builds the evidence report and hands it to the phone's own share sheet.
+     *
+     * One tap by design: the section had to be unlocked with the secret to get
+     * here at all, so putting a second confirmation in front of the send would
+     * be asking the same question twice. The share sheet itself is the
+     * confirmation - nothing leaves until the user picks an app in it.
+     *
+     * @param context the Activity context, so the chooser opens in this task
+     *   rather than a new one. See [FollowMeReport.launch].
+     */
+    fun shareReport(context: Context) {
+        if (!log.unlocked || state.sharing) return
+        val flagged = state.trackers.filter { it.flagged }
+        if (flagged.isEmpty()) {
+            state.shareError = "There is nothing flagged to send yet."
+            return
+        }
+
+        state.sharing = true
+        state.shareError = null
+        scope.launch {
+            val byTracker = lastSightings.groupBy { it.trackerId }
+            val subjects = flagged.map { tracker ->
+                FollowMeReport.Subject(
+                    tracker = tracker,
+                    sightings = byTracker[tracker.id].orEmpty(),
+                )
+            }
+            val others = state.trackers.count { !it.flagged }
+            val now = System.currentTimeMillis()
+
+            val chooser = withContext(Dispatchers.IO) {
+                FollowMeReport.buildShareIntent(
+                    context = appContext,
+                    subjects = subjects,
+                    otherTrackersSeen = others,
+                    consentAtMs = lastConsentAtMs,
+                    nowMs = now,
+                )
+            }
+            if (chooser == null) {
+                state.shareError = "Could not create the report on this phone."
+                state.sharing = false
+                return@launch
+            }
+            if (!FollowMeReport.launch(context, chooser)) {
+                state.shareError = "No app on this phone offered to send a file."
+                state.sharing = false
+                return@launch
+            }
+
+            // Recorded once the sheet is up rather than on a delivery
+            // confirmation, because there is no delivery confirmation to wait
+            // for - the app the user picks never reports back. Marking it here
+            // means a cancelled share counts as sent and the nudge goes quiet;
+            // the alternative is nagging somebody who did send a copy, which is
+            // the worse of the two for this feature.
+            val records = withContext(Dispatchers.IO) {
+                log.recordSend(now, flagged.associate { it.id to it.windows })
+            }
+            adopt(records)
+            state.sharing = false
+        }
     }
 
     /**
@@ -399,12 +543,21 @@ class FollowMeEngine(
                 pending.clear()
                 recorded.clear()
             }
-            withContext(Dispatchers.IO) { log.disableAndWipe() }
+            withContext(Dispatchers.IO) {
+                log.disableAndWipe()
+                FollowMeReport.clearCache(appContext)
+            }
             state.enabled = false
             state.unlocked = false
             state.lockKind = null
             state.hasRecovery = false
             state.trackers = emptyList()
+            state.newEvidence = false
+            state.evidenceSignature = ""
+            state.dismissedSignature = null
+            state.lastSendAtMs = null
+            lastSightings = emptyList()
+            lastConsentAtMs = null
             state.busy = false
         }
     }
@@ -456,10 +609,45 @@ class FollowMeEngine(
             }
             pending.keys.forEach { recorded.add(it) }
         }
-        state.trackers = summarise(sightings)
+        lastSightings = sightings
+        lastConsentAtMs = records.filterIsInstance<FollowMeLog.Record.Consent>()
+            .firstOrNull()?.atMs
+
+        val trackers = summarise(sightings)
+        state.trackers = trackers
+
+        val send = records.filterIsInstance<FollowMeLog.Record.Send>().maxByOrNull { it.atMs }
+        state.lastSendAtMs = send?.atMs
+        state.evidenceSignature = signatureOf(trackers)
+        state.newEvidence = hasNewEvidence(trackers, send)
     }
 
     private companion object {
+
+        /**
+         * Whether anything flagged is not covered by the last sent copy.
+         *
+         * Compares occasion counts rather than timestamps, because the count is
+         * what the report actually states about each tracker. A tracker missing
+         * from the marker reads as zero occasions sent, which makes a newly
+         * flagged tracker and a newly-seen-again one the same comparison.
+         */
+        fun hasNewEvidence(
+            trackers: List<WatchedTracker>,
+            send: FollowMeLog.Record.Send?,
+        ): Boolean {
+            val flagged = trackers.filter { it.flagged }
+            if (flagged.isEmpty()) return false
+            val sent = send?.flagged ?: return true
+            return flagged.any { (sent[it.id] ?: 0) < it.windows }
+        }
+
+        /** Stable fingerprint of the flagged set, for the dismissal check. */
+        fun signatureOf(trackers: List<WatchedTracker>): String =
+            trackers.filter { it.flagged }
+                .sortedBy { it.id }
+                .joinToString(",") { "${it.id}:${it.windows}" }
+
         /**
          * Collapses raw sightings into one row per tracker and applies the
          * threshold.

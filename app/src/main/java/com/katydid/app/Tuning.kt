@@ -501,6 +501,22 @@ object Tuning {
     val FollowFlagged = Color(0xFFC62828)
     val FollowWatching = Color(0xFF5B6166)
 
+    // ---- Stage C: sending a copy somewhere safe ----
+
+    /**
+     * The send button and the reminder prompt.
+     *
+     * Deliberately not [FollowFlagged] red and not [RedBanner]: every other red
+     * surface in this section is a destructive action or an alarm, and sending
+     * a copy of your own record to your own lawyer is neither. A calm blue-green
+     * reads as the safe, constructive thing on a screen whose other buttons
+     * delete things.
+     */
+    val FollowSend = Color(0xFF2E9C8E)
+
+    /** The nudge card's background, a shade up from the panel behind it. */
+    val FollowNudgeFill = Color(0xFF14262A)
+
     // ---- Stage B: the lock on "Following me" ----
     //
     // THE ONE PLACE the lock's cost and patience live. FollowMeSecret reads

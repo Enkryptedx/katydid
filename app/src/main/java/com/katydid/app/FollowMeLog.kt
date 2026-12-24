@@ -18,12 +18,15 @@ import javax.crypto.spec.SecretKeySpec
  *
  * `filesDir/followme.enc`, app-private, encrypted record-by-record under the
  * data key that [FollowMeSecret] releases only when the user enters their code
- * or safe word. It holds two kinds of record:
+ * or safe word. It holds three kinds of record:
  *
  * - **consent**, written once when the user turns the feature on. Its presence
  *   *is* the setting - see below.
  * - **sighting**, one per tracker per [Tuning.FOLLOW_WINDOW_MS] window, holding
  *   the tracker's identifier and type, the time, and where the phone was.
+ * - **send**, at most one, recording what the last exported report covered so
+ *   the screen can tell "there is new evidence since you sent a copy" from
+ *   "you have already sent this". See [Record.Send].
  *
  * ## Locked and unlocked
  *
@@ -112,6 +115,34 @@ class FollowMeLog(context: Context) {
             val latitude: Double?,
             val longitude: Double?,
         ) : Record
+
+        /**
+         * What the last exported report covered.
+         *
+         * ## Why this lives inside the encrypted log
+         *
+         * The reminder nudge has to answer "is there anything here the user has
+         * not already sent a copy of?", and that question needs a memory of
+         * the last send. The obvious place for it would be a preference - and
+         * that would be the one genuinely dangerous place to put it, because a
+         * plaintext `last_sent_at` sitting in `shared_prefs` tells anybody who
+         * picks up the phone that the owner exported evidence, and roughly
+         * when. For this feature's users that is precisely the fact that must
+         * not leak.
+         *
+         * So it goes in here: same file, same key, same secret in front of it,
+         * same automatic wipe when the feature is turned off. No new file is
+         * created and nothing about it is readable without the user's code.
+         *
+         * [flagged] maps tracker id to the occasion count at the moment of the
+         * send, which is what makes both halves of "new evidence" answerable -
+         * a tracker absent from the map is newly flagged, and one whose count
+         * has risen has been seen again since.
+         */
+        data class Send(
+            val atMs: Long,
+            val flagged: Map<String, Int>,
+        ) : Record
     }
 
     /**
@@ -183,6 +214,7 @@ class FollowMeLog(context: Context) {
 
         val existing = read()
         val consent = existing.filterIsInstance<Record.Consent>().firstOrNull()
+        val send = existing.filterIsInstance<Record.Send>().maxByOrNull { it.atMs }
         val merged = existing.filterIsInstance<Record.Sighting>() + sightings
 
         val cutoff = nowMs - Tuning.FOLLOW_RETENTION_MS
@@ -196,17 +228,42 @@ class FollowMeLog(context: Context) {
         // hold, and the cap is a promise about the user's disk, not a hint.
         return if (kept.size == merged.size) {
             appendRecords(sightings.map { sightingJson(it) }, truncate = false)
-            (listOfNotNull(consent) + kept)
+            (listOfNotNull(consent) + listOfNotNull(send) + kept)
         } else {
-            rewrite(consent, kept)
+            rewrite(consent, send, kept)
         }
     }
 
-    /** Drops every sighting but keeps the feature on. Refuses while locked. */
+    /**
+     * Records that a report covering [flagged] was exported at [atMs].
+     *
+     * A rewrite rather than an append, because only the newest send is of any
+     * use and a marker per tap would grow without bound. Sends are a deliberate
+     * user action and happen a handful of times at most, so the cost of
+     * rewriting a few hundred short records is irrelevant here.
+     */
+    fun recordSend(atMs: Long, flagged: Map<String, Int>): List<Record> {
+        if (!isEnabled() || !unlocked) return emptyList()
+        val existing = read()
+        val consent = existing.filterIsInstance<Record.Consent>().firstOrNull()
+        return rewrite(
+            consent,
+            Record.Send(atMs, flagged),
+            existing.filterIsInstance<Record.Sighting>(),
+        )
+    }
+
+    /**
+     * Drops every sighting but keeps the feature on. Refuses while locked.
+     *
+     * The send marker goes with them: the evidence it referred to no longer
+     * exists, so keeping it would suppress the nudge for a fresh tracker whose
+     * occasion count started again from one.
+     */
     fun clearSightings(): List<Record> {
         if (!isEnabled() || !unlocked) return emptyList()
         val consent = read().filterIsInstance<Record.Consent>().firstOrNull()
-        return rewrite(consent, emptyList())
+        return rewrite(consent, null, emptyList())
     }
 
     /** Drops one tracker's sightings, keeping everything else. Locked: refuses. */
@@ -214,9 +271,13 @@ class FollowMeLog(context: Context) {
         if (!isEnabled() || !unlocked) return emptyList()
         val existing = read()
         val consent = existing.filterIsInstance<Record.Consent>().firstOrNull()
+        val send = existing.filterIsInstance<Record.Send>().maxByOrNull { it.atMs }
         val kept = existing.filterIsInstance<Record.Sighting>()
             .filterNot { it.trackerId == trackerId }
-        return rewrite(consent, kept)
+        // The deleted tracker leaves the send marker too, so re-flagging it
+        // later reads as new evidence rather than as already sent.
+        val trimmed = send?.let { Record.Send(it.atMs, it.flagged - trackerId) }
+        return rewrite(consent, trimmed, kept)
     }
 
     /**
@@ -269,9 +330,14 @@ class FollowMeLog(context: Context) {
      * log intact rather than a half-written one. Rename on the same filesystem
      * is the only atomic primitive available here and is enough.
      */
-    private fun rewrite(consent: Record.Consent?, sightings: List<Record.Sighting>): List<Record> {
+    private fun rewrite(
+        consent: Record.Consent?,
+        send: Record.Send?,
+        sightings: List<Record.Sighting>,
+    ): List<Record> {
         val payload = buildList {
             consent?.let { add(consentJson(it.atMs)) }
+            send?.let { add(sendJson(it)) }
             sightings.forEach { add(sightingJson(it)) }
         }
         val temp = File(appContext.filesDir, "$FILENAME.tmp")
@@ -283,7 +349,7 @@ class FollowMeLog(context: Context) {
             writeTo(file, payload, truncate = true)
             temp.delete()
         }
-        return listOfNotNull(consent) + sightings
+        return listOfNotNull(consent) + listOfNotNull(send) + sightings
     }
 
     private fun appendRecords(payload: List<JSONObject>, truncate: Boolean) {
@@ -349,6 +415,16 @@ class FollowMeLog(context: Context) {
         .put(FIELD_TYPE, TYPE_CONSENT)
         .put(FIELD_AT, atMs)
 
+    private fun sendJson(send: Record.Send): JSONObject = JSONObject()
+        .put(FIELD_TYPE, TYPE_SEND)
+        .put(FIELD_AT, send.atMs)
+        .put(
+            FIELD_FLAGGED,
+            JSONObject().apply {
+                send.flagged.forEach { (id, windows) -> put(id, windows) }
+            },
+        )
+
     private fun sightingJson(sighting: Record.Sighting): JSONObject = JSONObject()
         .put(FIELD_TYPE, TYPE_SIGHTING)
         .put(FIELD_ID, sighting.trackerId)
@@ -366,6 +442,13 @@ class FollowMeLog(context: Context) {
         val json = JSONObject(String(plain, Charsets.UTF_8))
         when (json.optString(FIELD_TYPE)) {
             TYPE_CONSENT -> Record.Consent(json.optLong(FIELD_AT))
+            TYPE_SEND -> {
+                val flagged = mutableMapOf<String, Int>()
+                json.optJSONObject(FIELD_FLAGGED)?.let { obj ->
+                    obj.keys().forEach { key -> flagged[key] = obj.optInt(key) }
+                }
+                Record.Send(json.optLong(FIELD_AT), flagged)
+            }
             TYPE_SIGHTING -> {
                 val id = json.optString(FIELD_ID).takeIf { it.isNotEmpty() }
                     ?: return@runCatching null
@@ -413,8 +496,17 @@ class FollowMeLog(context: Context) {
         const val FIELD_TRACKER_TYPE = "ty"
         const val FIELD_LAT = "lat"
         const val FIELD_LON = "lon"
+        const val FIELD_FLAGGED = "f"
 
         const val TYPE_CONSENT = "consent"
         const val TYPE_SIGHTING = "s"
+
+        /**
+         * A Stage B file has no send record and reads fine here; a Stage C file
+         * opened by older code drops the record as an unrecognised type and
+         * loses only the nudge. Neither direction needs a magic bump, so the
+         * header stays at 2 and existing records stay readable.
+         */
+        const val TYPE_SEND = "send"
     }
 }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The one path Katydid will ever hand out a content:// URI for.
+
+    Scoped to a single subdirectory of app-private CACHE, not to files/ and
+    certainly not to the whole cache root: the encrypted log lives in filesDir
+    and must never be reachable through a provider, and a broader path here
+    would be exactly the mistake that made it so.
+
+    Everything written under evidence/ is a report the user asked to send. The
+    directory is emptied before each new report and again on the next unlock.
+-->
+<paths>
+    <cache-path
+        name="evidence"
+        path="evidence/" />
+</paths>
