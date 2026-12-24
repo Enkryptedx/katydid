@@ -212,6 +212,25 @@ class FollowMeEngine(
     @Volatile
     private var lastLocation: Location? = null
 
+    /**
+     * The most recent NON-null fix, kept only for the debug injector.
+     *
+     * [lastLocation] is allowed to fall back to null - the grant can be
+     * revoked, the provider can drop out - and that is correct for the real
+     * path, which records a sighting with no position rather than a guessed
+     * one. But it means a debug occasion added a moment later has nothing to
+     * place itself at, and the first version of the injector filled that gap
+     * with a hard-coded constant in central London. The result was a test
+     * report showing a phone crossing the Atlantic four times in ninety
+     * minutes, in a document whose entire purpose is to be believed.
+     *
+     * So the injector gets its own sticky copy of the last real fix instead.
+     * Written only in debug builds and read only by [injectDebugSighting];
+     * nothing on the real sighting path ever looks at it.
+     */
+    @Volatile
+    private var debugLastKnownFix: Location? = null
+
     /** Guards both collections below against the radio-callback threads. */
     private val lock = Any()
 
@@ -246,6 +265,10 @@ class FollowMeEngine(
 
     fun updateLocation(location: Location?) {
         lastLocation = location
+        // Debug-only side record, and deliberately NOT part of the real
+        // sighting path: lastLocation keeps its exact previous semantics, and
+        // this line compiles out of a release build entirely.
+        if (BuildConfig.DEBUG && location != null) debugLastKnownFix = location
     }
 
     /**
@@ -486,25 +509,30 @@ class FollowMeEngine(
         state.busy = true
         scope.launch {
             val now = System.currentTimeMillis()
-            val fix = lastLocation
+            // Live fix if there is one, otherwise the last real fix this
+            // session saw. If neither exists the occasions carry no position
+            // at all - which is what the report already renders honestly as
+            // "no position fix" - rather than a made-up coordinate.
+            val fix = lastLocation ?: debugLastKnownFix
+            val baseLat = fix?.latitude
+            val baseLon = fix?.longitude
             val sightings = (0 until DEBUG_OCCASIONS).map { i ->
                 // Oldest first, ending a couple of minutes ago. Spaced well
                 // past the window size so each lands in a distinct bucket, and
                 // spanning comfortably more than the minimum.
                 val at = now - DEBUG_NEWEST_AGE_MS -
                     ((DEBUG_OCCASIONS - 1 - i) * DEBUG_GAP_MS)
-                // One sighting deliberately carries no position, so the report
+                // One occasion deliberately carries no position, so the report
                 // and the map both get their "no fix" path exercised rather
-                // than only the happy one.
+                // than only the happy one. A null base does the same for all
+                // of them, via the safe call below.
                 val blind = i == DEBUG_BLIND_INDEX
                 FollowMeLog.Record.Sighting(
                     trackerId = DEBUG_TRACKER_ID,
                     type = TrackerType.APPLE_FIND_MY,
                     atMs = at,
-                    latitude = if (blind) null else (fix?.latitude ?: DEBUG_FALLBACK_LAT) +
-                        (i * DEBUG_DRIFT_DEG),
-                    longitude = if (blind) null else (fix?.longitude ?: DEBUG_FALLBACK_LON) +
-                        (i * DEBUG_DRIFT_DEG),
+                    latitude = if (blind) null else baseLat?.plus(i * DEBUG_DRIFT_DEG),
+                    longitude = if (blind) null else baseLon?.plus(i * DEBUG_DRIFT_DEG),
                 )
             }
 
@@ -717,10 +745,6 @@ class FollowMeEngine(
 
         /** Which of the five carries no position fix. */
         const val DEBUG_BLIND_INDEX = 2
-
-        /** Used only when the phone has no fix at all; central London. */
-        const val DEBUG_FALLBACK_LAT = 51.5072
-        const val DEBUG_FALLBACK_LON = -0.1276
 
         /** ~15 m per step, so the points read as a short walk rather than a pin. */
         const val DEBUG_DRIFT_DEG = 0.00014

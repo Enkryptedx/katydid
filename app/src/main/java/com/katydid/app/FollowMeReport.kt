@@ -12,7 +12,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Turns the decrypted log into a document the user can hand to somebody else.
@@ -65,7 +67,11 @@ object FollowMeReport {
     private const val AUTHORITY_SUFFIX = ".evidence"
 
     /**
-     * One flagged tracker, with every sighting behind it.
+     * One flagged tracker, with every occasion behind it.
+     *
+     * The Kotlin field keeps the storage layer's name ([FollowMeLog.Record.Sighting])
+     * because that is what the records are called on disk. Everything the
+     * report *prints* says "occasion", which is the term the document defines.
      *
      * Built by the caller from the same records the watch list is summarised
      * from, so the document and the screen can never disagree.
@@ -200,7 +206,7 @@ object FollowMeReport {
         val text: String,
         val style: Style,
         val spaceBefore: Float = 0f,
-        /** Left inset, for bullets and the sighting table. */
+        /** Left inset, for bullets and the occasion table. */
         val indent: Float = 0f,
         /** True for a heading that must not be stranded at a page foot. */
         val keepWithNext: Boolean = false,
@@ -270,11 +276,7 @@ object FollowMeReport {
         )
 
         heading("Summary")
-        out += Line(
-            "Report created: " + fullTimestamp(nowMs),
-            Style.DATA,
-            9f,
-        )
+        out += stampLines("Report created:", nowMs, SUMMARY_PAD, 9f)
         out += Line(
             "Trackers listed in this report: " + subjects.size,
             Style.DATA,
@@ -289,16 +291,16 @@ object FollowMeReport {
             )
         }
         if (consentAtMs != null && consentAtMs > 0L) {
-            out += Line(
-                "Recording was switched on: " + fullTimestamp(consentAtMs),
-                Style.DATA,
-                3f,
-            )
+            out += stampLines("Recording was switched on:", consentAtMs, SUMMARY_PAD, 3f)
         }
         out += wrap(
-            "All times are the phone's own clock, in the time zone shown. The " +
-                "record only keeps the last 24 hours of sightings; anything older " +
-                "has already been deleted automatically.",
+            "Every time in this report is given twice: the phone's own clock with " +
+                "its offset from UTC, and the same instant in UTC beneath it. UTC is " +
+                "the anchor — if the phone's time zone was set incorrectly, the local " +
+                "line will be wrong but the UTC line is still right, so read UTC when " +
+                "the two need reconciling against anything else. The record only keeps " +
+                "the last 24 hours of occasions; anything older has already been " +
+                "deleted automatically.",
             Style.FOOTNOTE,
             8f,
             0f,
@@ -325,7 +327,13 @@ object FollowMeReport {
         )
         bullet(
             "A blank location means the phone had no position fix at that moment. " +
-                "The sighting still happened; only the place is unknown.",
+                "The occasion still happened; only the place is unknown.",
+        )
+        bullet(
+            "Every time appears as both local and UTC. The phone's clock is only as " +
+                "correct as whoever set it; UTC is computed from the same instant and " +
+                "does not depend on the time zone being right, so it is the column to " +
+                "check a timeline against.",
         )
         bullet(
             "A tag is listed in this report once it has been heard on " +
@@ -371,15 +379,25 @@ object FollowMeReport {
 
             out += Line("Type:                 " + tracker.type.label, Style.DATA, 9f)
             out += Line("Identifier:           " + tracker.shortId, Style.DATA, 3f)
-            out += Line("Separate occasions:   " + tracker.windows, Style.DATA, 3f)
-            out += Line("First heard:          " + fullTimestamp(tracker.firstSeenMs), Style.DATA, 3f)
-            out += Line("Last heard:           " + fullTimestamp(tracker.lastSeenMs), Style.DATA, 3f)
+            // "Occasions" and nothing else. This used to print the same number
+            // twice under two names - "Separate occasions" and "Recorded
+            // sightings" - which invited the reader to hunt for a distinction
+            // that does not exist, in a document whose whole job is to be
+            // unambiguous to someone seeing it for the first time.
+            out += Line("Occasions:            " + tracker.windows, Style.DATA, 3f)
+            out += stampLines("First heard:", tracker.firstSeenMs, TRACKER_PAD, 3f)
+            out += stampLines("Last heard:", tracker.lastSeenMs, TRACKER_PAD, 3f)
             out += Line("Period covered:       " + spanText(tracker.spanMs), Style.DATA, 3f)
-            out += Line("Recorded sightings:   " + subject.sightings.size, Style.DATA, 3f)
 
-            out += Line("Every recorded sighting of this tracker", Style.HEADING, 14f, keepWithNext = true)
             out += Line(
-                "  #   Date and time                    Where this phone was",
+                "Every occasion this tracker was heard",
+                Style.HEADING,
+                14f,
+                keepWithNext = true,
+            )
+            out += Line(
+                "  #   " + "Local time".padEnd(COLUMN, ' ') + "UTC".padEnd(COLUMN, ' ') +
+                    "Where this phone was",
                 Style.DATA,
                 7f,
                 keepWithNext = true,
@@ -414,15 +432,14 @@ object FollowMeReport {
         return out
     }
 
-    private fun rowText(number: Int, sighting: FollowMeLog.Record.Sighting): String {
-        val place = position(sighting.latitude, sighting.longitude)
-        return buildString {
+    private fun rowText(number: Int, sighting: FollowMeLog.Record.Sighting): String =
+        buildString {
             append(number.toString().padStart(3, ' '))
             append("   ")
-            append(timestamp(sighting.atMs).padEnd(32, ' '))
-            append(place)
+            append(localShort(sighting.atMs).padEnd(COLUMN, ' '))
+            append(utcShort(sighting.atMs).padEnd(COLUMN, ' '))
+            append(position(sighting.latitude, sighting.longitude))
         }
-    }
 
     private fun position(lat: Double?, lon: Double?): String =
         if (lat == null || lon == null) {
@@ -548,11 +565,62 @@ object FollowMeReport {
 
     // ------------------------------------------------------------ formatting
 
-    private fun fullTimestamp(atMs: Long): String =
-        SimpleDateFormat("EEEE d MMMM yyyy, HH:mm:ss z (ZZZZZ)", Locale.US).format(Date(atMs))
+    /** Label column widths, so the two-line stamps align under their labels. */
+    private const val SUMMARY_PAD = 28
+    private const val TRACKER_PAD = 22
 
-    private fun timestamp(atMs: Long): String =
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date(atMs))
+    /** Width of the local and UTC columns in the occasion table. */
+    private const val COLUMN = 25
+
+    private val UTC: TimeZone = TimeZone.getTimeZone("UTC")
+
+    /**
+     * The phone's offset from UTC at a given instant, written once, explicitly.
+     *
+     * Hand-formatted rather than left to a pattern letter, because the obvious
+     * ones are each wrong in a way that matters here. `z` prints a zone
+     * *abbreviation* - "EST", "SST" - which tells a reader in another country
+     * nothing about the offset. `XXX` collapses a zero offset to the bare
+     * letter "Z", which would render as "UTCZ" on a phone set to UTC. This
+     * always prints a sign and four digits.
+     *
+     * The report previously printed `z (ZZZZZ)`, which rendered the offset
+     * twice - "GMT-11:00 (-11:00)" - and still left the reader to work out
+     * what the real instant was.
+     */
+    private fun offsetLabel(atMs: Long): String {
+        val minutes = TimeZone.getDefault().getOffset(atMs) / 60_000
+        val sign = if (minutes < 0) "-" else "+"
+        val size = abs(minutes)
+        return String.format(Locale.US, "UTC%s%02d:%02d", sign, size / 60, size % 60)
+    }
+
+    /**
+     * One labelled time, as two lines: local with its offset, then UTC.
+     *
+     * Two lines rather than one because the pair runs to about 75 characters
+     * and the monospace data style fits roughly 90 across the page - a single
+     * line would fit today and silently overflow the moment a label grew.
+     */
+    private fun stampLines(label: String, atMs: Long, pad: Int, space: Float): List<Line> =
+        listOf(
+            Line(label.padEnd(pad, ' ') + localLong(atMs), Style.DATA, space),
+            Line(" ".repeat(pad) + "= " + utcLong(atMs), Style.DATA, 1f),
+        )
+
+    private fun localLong(atMs: Long): String =
+        SimpleDateFormat("EEEE d MMMM yyyy, HH:mm:ss", Locale.US).format(Date(atMs)) +
+            " (" + offsetLabel(atMs) + ")"
+
+    private fun utcLong(atMs: Long): String = utcShort(atMs) + " UTC"
+
+    private fun localShort(atMs: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(atMs))
+
+    private fun utcShort(atMs: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+            .apply { timeZone = UTC }
+            .format(Date(atMs))
 
     private fun minutes(millis: Long): Long = TimeUnit.MILLISECONDS.toMinutes(millis)
 
