@@ -13,74 +13,85 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The key and the cipher behind the "Following me" log.
+ * The hardware half of the "Following me" lock.
  *
- * ## The threat this is built against
+ * ## What changed in Stage B, and why
  *
- * Somebody who is not the user gets hold of the phone's storage: a forensic
- * extraction, a root shell, an `adb pull` of app-private data on a debug
- * build, a backup image. The promise is that what they get is ciphertext, and
- * that the key to it is not in the pull - because the key never exists outside
- * the Keystore in the first place.
+ * In Stage A this object held the key that sealed each log record directly.
+ * That gave a real guarantee against a copied file, but not against the threat
+ * that actually matters here: somebody holding the *unlocked phone*. The key
+ * was bound to the app, so the app could read its own log whenever it ran —
+ * and so could anyone who had the phone open in their hand.
+ *
+ * Stage B demotes this key to a **wrapper**. It no longer touches a record.
+ * What it encrypts is one short blob — the already-secret-encrypted data key —
+ * and that is the whole point: see [FollowMeSecret] for the envelope. The
+ * record key itself now exists only in memory, only after the user has entered
+ * something only they know.
+ *
+ * ## The property this key contributes
  *
  * A 256-bit AES key is generated *inside* the `AndroidKeyStore` provider and
- * never leaves it. [secretKey] hands back a handle, not key material: the
- * bytes live in the TEE (or in StrongBox, the separate security chip, where
- * the device has one), and every encrypt and decrypt is performed by that
- * hardware on the app's behalf. There is no `getEncoded()` path that returns
- * anything but null for such a key, which is exactly the property wanted here.
+ * never leaves it. [wrapKey] hands back a handle, not key material: the bytes
+ * live in the TEE, or in StrongBox where the phone has one, and every operation
+ * is performed by that hardware on the app's behalf. `getEncoded()` returns
+ * null for such a key, which is exactly the property wanted.
  *
- * ## What this does NOT defend against
+ * That makes it the **device-binding** factor. A 4-digit code has about 13 bits
+ * of entropy and would fall to a wordlist in milliseconds — *if* an attacker
+ * could guess against it offline. Because the secret-encrypted blob is itself
+ * sealed under this key, an attacker holding a copy of app-private storage
+ * cannot even begin guessing: there is nothing to guess *against* until the
+ * outer layer comes off, and the outer layer only comes off on this phone, in
+ * this app. Guessing is forced on-device and in-process, where it is slow,
+ * visible and rate-limited.
+ *
+ * It is also **app-identity bound**, which is the part that makes the app's own
+ * rate limiting more than decoration. Keystore keys belong to the installed
+ * app's UID. A patched Katydid with the delay loop removed cannot be installed
+ * over this one — Android refuses an APK signed with a different key — and
+ * uninstalling to make room destroys the Keystore entry with it. The attacker's
+ * own tampering is what takes the key away.
+ *
+ * ## What this still does NOT defend against
  *
  * Said plainly, because a security claim that overreaches is worse than none:
  *
- * - **The app itself, running, on an unlocked phone.** The key is bound to this
- *   app's identity, not to the user's presence, so Katydid can read its own log
- *   whenever it runs. That is a deliberate trade: requiring an unlock per read
- *   would mean a biometric prompt in front of a screen the user is checking
- *   precisely because they feel unsafe, which is the worst possible moment for
- *   a modal. Lock screen plus file-based encryption is what guards the
- *   running-app case, and that is the platform's job.
- * - **A live root exploit that attaches to the running process.** Anything that
- *   can act as the app can ask the hardware to decrypt, the same way the app
- *   does. Keystore raises the floor from "read the file" to "subvert the
- *   running process"; it does not make the data unreachable.
- * - **Malware installed as another app.** It cannot use this key - key access
- *   is scoped to the owning app - but app-private storage already blocks it on
- *   a non-rooted device, so the encryption is not what is stopping it.
+ * - **A live root exploit attached to the running process, while unlocked.**
+ *   Once the user has entered their secret, the data key is in this process's
+ *   memory. Anything with that process can read it. The lock raises the floor
+ *   from "pull the file" to "be inside the app during an unlocked session".
+ * - **Shoulder-surfing, coercion, or a secret the user told someone.** No
+ *   cipher helps here, which is why the setup screens say to choose something
+ *   the person they are worried about would not guess.
+ * - **Malware installed as another app.** It cannot use this key — key access
+ *   is scoped to the owning app — but app-private storage already blocks it on
+ *   a non-rooted device, so the encryption is not what stops it.
  *
  * ## Why not Jetpack Security
  *
- * `androidx.security:security-crypto` would wrap much of this, and it is the
+ * `androidx.security:security-crypto` would wrap some of this and is the
  * conventional answer. It is also deprecated as of `1.1.0-alpha06` with no
- * replacement, and it would add a dependency to do what `KeyGenParameterSpec`
- * and `Cipher` already do on every API level this app supports. SQLCipher was
- * the other candidate and is heavier still: a native library and a whole SQLite
- * build, to hold what is in practice a few hundred short records. The platform
- * primitives are the smaller, longer-lived choice.
- *
- * ## Record framing
- *
- * Each record is sealed independently as `[12-byte IV][ciphertext][16-byte
- * tag]`, concatenated. Independently, so appending a sighting never rewrites
- * or re-encrypts what is already on disk, and so a truncated tail costs the
- * tail rather than the file.
- *
- * The IV is generated by Keystore, not by this code. `AndroidKeyStore` sets
- * `setRandomizedEncryptionRequired` by default and will **reject** an
- * application-supplied IV for GCM encryption - which is a feature, because
- * reusing a GCM IV under one key is the catastrophic failure mode of this
- * cipher mode and the platform is refusing to let the app anywhere near it.
+ * replacement, and it has no concept of a user-supplied secret in the envelope
+ * at all, which is the entire feature. `KeyGenParameterSpec` and `Cipher` do
+ * what is needed on every API level this app supports, with no dependency.
  */
 object FollowMeCrypto {
 
     private const val PROVIDER = "AndroidKeyStore"
 
     /**
-     * Versioned, so a future format change can rotate to a new key rather than
-     * trying to read old records with new rules.
+     * The Stage B wrapping key.
+     *
+     * A new alias rather than a reuse of the Stage A one, because the key's
+     * *role* changed: a reader finding `log.v1` still in the store should not
+     * have to wonder whether it is a record key or a wrapper. [deleteLegacyKey]
+     * clears the old alias on enable.
      */
-    const val KEY_ALIAS = "katydid.followme.log.v1"
+    const val KEY_ALIAS = "katydid.followme.wrap.v2"
+
+    /** Stage A's record key. Only ever deleted now, never used. */
+    private const val LEGACY_KEY_ALIAS = "katydid.followme.log.v1"
 
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
@@ -97,25 +108,26 @@ object FollowMeCrypto {
     enum class Backing { STRONGBOX, TRUSTED_ENVIRONMENT, SOFTWARE, UNKNOWN }
 
     /**
-     * Fetches the log key, generating it on first use.
+     * Fetches the wrapping key, generating it on first use.
      *
      * Generation is idempotent by alias: a key already in the store is reused,
-     * so this is safe to call on every read and write.
+     * so this is safe to call on every wrap and unwrap.
      */
-    fun secretKey(): SecretKey {
+    fun wrapKey(): SecretKey {
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
         (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         return generate()
     }
 
     /**
-     * Destroys the key.
+     * Destroys the wrapping key.
      *
-     * This is the second half of wiping the log, and the more complete half:
-     * deleting the file removes the records, deleting the key removes any
-     * possibility of reading a copy of that file somebody already took. After
-     * this, previously written ciphertext is unreadable by anyone, including
-     * the app and including the user.
+     * This is the most complete half of wiping the feature. Deleting the log
+     * removes the records; deleting this key removes any possibility of ever
+     * unwrapping the data key again — so a copy of `followme.enc` and
+     * `followme.lock` that somebody already took becomes permanently
+     * unreadable, with or without the user's secret. After this, the records
+     * are gone for everyone, including the user.
      */
     fun deleteKey() {
         runCatching {
@@ -123,43 +135,53 @@ object FollowMeCrypto {
         }
     }
 
-    /** True when a key exists. Does not create one. */
+    /** Clears Stage A's record key, which Stage B has no use for. */
+    fun deleteLegacyKey() {
+        runCatching {
+            KeyStore.getInstance(PROVIDER).apply { load(null) }.deleteEntry(LEGACY_KEY_ALIAS)
+        }
+    }
+
+    /** True when a wrapping key exists. Does not create one. */
     fun hasKey(): Boolean = runCatching {
         KeyStore.getInstance(PROVIDER).apply { load(null) }.containsAlias(KEY_ALIAS)
     }.getOrDefault(false)
 
     /**
-     * Encrypts one record, returning `IV || ciphertext || tag`.
+     * Seals a blob under the hardware key, returning `IV || ciphertext || tag`.
      *
-     * The IV comes back out of the cipher because Keystore chose it; see the
-     * class note on why the app must not supply its own.
+     * The IV comes back out of the cipher because Keystore chose it.
+     * `AndroidKeyStore` sets `setRandomizedEncryptionRequired` by default and
+     * will **reject** an application-supplied IV for GCM encryption — which is
+     * the platform keeping the app away from this mode's catastrophic failure,
+     * an IV reused under one key. Take the refusal rather than working around
+     * it.
      */
-    fun seal(plaintext: ByteArray): ByteArray {
+    fun wrap(plaintext: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        cipher.init(Cipher.ENCRYPT_MODE, wrapKey())
         val iv = cipher.iv
         require(iv.size == GCM_IV_BYTES) { "unexpected GCM IV length ${iv.size}" }
-        val body = cipher.doFinal(plaintext)
-        return iv + body
+        return iv + cipher.doFinal(plaintext)
     }
 
     /**
-     * Decrypts one sealed record, or returns null.
+     * Unseals a blob, or returns null.
      *
-     * Null covers every failure the same way on purpose: a wrong key, a
-     * truncated record, a flipped bit and a deliberately tampered record are
-     * all simply unreadable, and the caller's correct response to each is
-     * identical - drop it and carry on with the records that did open. GCM is
-     * what makes tampering detectable rather than silently successful: a record
-     * edited on disk fails its tag and lands here.
+     * Null covers every failure the same way on purpose: a missing key, a
+     * truncated blob, a flipped bit and a deliberately edited blob are all
+     * simply unreadable, and the caller's correct response to each is
+     * identical. GCM's tag is what makes tampering detectable rather than
+     * silently successful — which is load-bearing for the attempt counter,
+     * where an attacker's motive to edit the file is obvious.
      */
-    fun open(sealed: ByteArray): ByteArray? {
+    fun unwrap(sealed: ByteArray): ByteArray? {
         if (sealed.size <= GCM_IV_BYTES) return null
         return runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                secretKey(),
+                wrapKey(),
                 GCMParameterSpec(GCM_TAG_BITS, sealed, 0, GCM_IV_BYTES),
             )
             cipher.doFinal(sealed, GCM_IV_BYTES, sealed.size - GCM_IV_BYTES)
@@ -174,7 +196,7 @@ object FollowMeCrypto {
      * not be reported as the thing it fell back from.
      */
     fun backing(): Backing = runCatching {
-        val key = secretKey()
+        val key = wrapKey()
         val factory = SecretKeyFactory.getInstance(key.algorithm, PROVIDER)
         val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -196,29 +218,38 @@ object FollowMeCrypto {
     /** One plain-language line for the screen. No jargon, no overclaim. */
     fun describe(backing: Backing): String = when (backing) {
         Backing.STRONGBOX ->
-            "The key is held in this phone's security chip and cannot be copied off it."
+            "Your code is checked by this phone's security chip, so it cannot be " +
+                "guessed at on another machine."
         Backing.TRUSTED_ENVIRONMENT ->
-            "The key is held in this phone's secure hardware and cannot be copied off it."
+            "Your code is checked by this phone's secure hardware, so it cannot be " +
+                "guessed at on another machine."
         Backing.SOFTWARE ->
-            "This phone has no secure hardware for the key, so the key is protected " +
-                "by the system instead. The log is still encrypted."
+            "This phone has no secure hardware for the key, so the system protects " +
+                "it instead. The record is still encrypted and still needs your code."
         Backing.UNKNOWN ->
-            "The log is encrypted with a key this app cannot read or export."
+            "The record is encrypted with a key this app cannot read or export, and " +
+                "needs your code to open."
     }
 
     /**
-     * Creates the key, preferring StrongBox and accepting the TEE.
+     * Creates the wrapping key, preferring StrongBox and accepting the TEE.
      *
      * StrongBox is a discrete chip and exists from API 28 on the devices that
      * ship one; asking for it where there is none throws at *generation* time,
      * so the fallback has to be a catch rather than a capability check. There
-     * is no `hasStrongBox` that can be trusted ahead of the attempt - the
+     * is no `hasStrongBox` that can be trusted ahead of the attempt — the
      * feature flag exists but has historically been wrong on some devices, and
      * a key that fails to generate would take the whole feature down with it.
      *
-     * Deliberately NOT set: `setUserAuthenticationRequired`. See the class note
-     * on why a biometric prompt is the wrong thing to put in front of someone
-     * checking whether they are being followed.
+     * Deliberately NOT set: `setUserAuthenticationRequired`. It is the obvious
+     * reach for rate limiting, and it is the wrong tool twice over. It gates on
+     * the *device* lock screen — a fingerprint or the phone's own PIN — which
+     * is precisely what Charlie ruled out: the person holding an unlocked phone
+     * has already passed it, and a fingerprint can be taken from someone who is
+     * being coerced. It would also put a biometric prompt in front of a screen
+     * the user opens because they feel unsafe. The rate limiting this feature
+     * needs is against *our* secret, which Keystore has no notion of, so it is
+     * built in [FollowMeSecret] against a counter this key seals.
      */
     private fun generate(): SecretKey {
         val base = KeyGenParameterSpec.Builder(

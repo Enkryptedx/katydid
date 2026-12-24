@@ -40,13 +40,16 @@ import java.util.concurrent.TimeUnit
 /**
  * The "Following me" area.
  *
- * Three states, in order of the user's journey through them:
+ * Five states, in order of the user's journey through them:
  *
  * 1. **Off** - the default, and what every install starts in. A short
- *    explanation and one button that leads to the enable screen.
- * 2. **Enable** - the consent screen. Plain text, an explicit confirm, and a
+ *    explanation and one button that leads to the consent screen.
+ * 2. **Consent** - the agreed wording, verbatim, an explicit confirm, and a
  *    cancel that is as easy to hit as the confirm.
- * 3. **On** - the watched list.
+ * 3. **Lock setup** - Stage B. Follows the consent confirm immediately, so the
+ *    feature is never on for even a moment without a secret in front of it.
+ * 4. **Locked** - on, but shut. Where every app start lands.
+ * 5. **On and open** - the watched list.
  *
  * The screen never turns itself on, never pre-ticks a box, and never treats
  * arriving on the tab as interest. Opening this tab out of curiosity must cost
@@ -56,7 +59,10 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun FollowMePanel(
     state: FollowMeState,
-    onEnable: () -> Unit,
+    onSetUp: (secret: String, kind: FollowMeSecret.Kind, withRecovery: Boolean) -> Unit,
+    onRecoveryAcknowledged: () -> Unit,
+    onUnlock: (entry: String, viaRecovery: Boolean) -> Unit,
+    onRelock: () -> Unit,
     onDisable: () -> Unit,
     onClearHistory: () -> Unit,
     onForget: (String) -> Unit,
@@ -66,6 +72,7 @@ fun FollowMePanel(
     // consent screen and comes back should see the explanation again, not land
     // mid-flow at a confirm button.
     var showingEnable by remember { mutableStateOf(false) }
+    var showingLockSetup by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -73,25 +80,59 @@ fun FollowMePanel(
             .background(Color(0xFF0E1216)),
     ) {
         when {
+            // Outranks everything: the recovery code exists in memory for this
+            // one screen and must not be skipped past by the feature having
+            // just become enabled underneath it.
+            state.recoveryCode != null -> FollowMeLockSetup(
+                busy = state.busy,
+                error = state.unlockError,
+                recoveryCode = state.recoveryCode,
+                onCreate = onSetUp,
+                onRecoveryAcknowledged = {
+                    showingLockSetup = false
+                    onRecoveryAcknowledged()
+                },
+                onCancel = { showingLockSetup = false },
+            )
+
             // Still reading the log. Deliberately blank rather than briefly
             // drawing "Off", which would read as a setting having been lost.
             state.enabled == null -> Unit
 
+            // On, but shut. The normal state on every app start.
+            state.enabled == true && !state.unlocked -> FollowMeUnlockScreen(
+                state = state,
+                onUnlock = onUnlock,
+            )
+
             state.enabled == true -> FollowMeWatchList(
                 state = state,
+                onRelock = onRelock,
                 onDisable = {
                     showingEnable = false
+                    showingLockSetup = false
                     onDisable()
                 },
                 onClearHistory = onClearHistory,
                 onForget = onForget,
             )
 
+            showingLockSetup -> FollowMeLockSetup(
+                busy = state.busy,
+                error = state.unlockError,
+                recoveryCode = null,
+                onCreate = onSetUp,
+                onRecoveryAcknowledged = onRecoveryAcknowledged,
+                onCancel = { showingLockSetup = false },
+            )
+
             showingEnable -> FollowMeEnableScreen(
                 busy = state.busy,
                 onConfirm = {
+                    // Straight into the lock, with nothing written yet. The
+                    // feature is not on until the secret exists.
                     showingEnable = false
-                    onEnable()
+                    showingLockSetup = true
                 },
                 onCancel = { showingEnable = false },
             )
@@ -139,6 +180,15 @@ private fun FollowMeOffScreen(onStart: () -> Unit) {
             text = "Noticing that pattern means remembering what was seen earlier, " +
                 "so this is the one part of Katydid that saves anything. It is off " +
                 "until you turn it on.",
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "If you turn it on, you pick a code or a safe word. Nothing can " +
+                "open, erase or switch off that record without it — not on this " +
+                "phone, not anywhere.",
             color = Color.White.copy(alpha = 0.8f),
             fontSize = 14.sp,
             lineHeight = 20.sp,
@@ -205,9 +255,7 @@ fun FollowMeEnableScreen(
                 .padding(14.dp),
         ) {
             Text(
-                text = "This saves tracker sightings on your phone so Katydid can " +
-                    "tell if one is following you. It stays on your phone, is never " +
-                    "sent anywhere, and you can delete it anytime.",
+                text = CONSENT_TEXT,
                 color = Color.White,
                 fontSize = 15.sp,
                 lineHeight = 22.sp,
@@ -228,9 +276,18 @@ fun FollowMeEnableScreen(
                     "Nothing else.",
             )
             FollowMeNote(
-                "The file is encrypted with a key held in this phone's hardware, so " +
-                    "it cannot be read by anything but Katydid — not by another app, " +
-                    "and not by someone who copies the file off the phone.",
+                "Next you will choose a code or a safe word. The record is encrypted " +
+                    "with it *and* with a key locked inside this phone's hardware, so " +
+                    "both are needed to open it — someone who copies the file off the " +
+                    "phone has nothing they can work on.",
+            )
+            FollowMeNote(
+                "Looking at the record, clearing it, and turning it off all need that " +
+                    "code. There is no way round it from inside Katydid.",
+            )
+            FollowMeNote(
+                "If you forget it, nobody can recover the record — including us. You " +
+                    "will be asked to confirm you understand that.",
             )
             FollowMeNote(
                 "Sightings older than a day are dropped automatically. You can wipe " +
@@ -256,7 +313,7 @@ fun FollowMeEnableScreen(
             }
             Box(modifier = Modifier.weight(1f)) {
                 PrimaryButton(
-                    label = if (busy) "Turning on…" else "Turn it on",
+                    label = if (busy) "Working…" else "Turn it on",
                     onClick = { if (!busy) onConfirm() },
                     tone = Tuning.GreenBanner,
                 )
@@ -277,6 +334,7 @@ fun FollowMeEnableScreen(
 @Composable
 private fun FollowMeWatchList(
     state: FollowMeState,
+    onRelock: () -> Unit,
     onDisable: () -> Unit,
     onClearHistory: () -> Unit,
     onForget: (String) -> Unit,
@@ -297,9 +355,9 @@ private fun FollowMeWatchList(
                     )
                     Text(
                         text = if (state.flaggedCount > 0) {
-                            "On · ${state.flaggedCount} flagged"
+                            "On · open · ${state.flaggedCount} flagged"
                         } else {
-                            "On · watching"
+                            "On · open · watching"
                         },
                         color = if (state.flaggedCount > 0) {
                             Tuning.AmberBanner
@@ -322,13 +380,24 @@ private fun FollowMeWatchList(
             if (confirmingOff) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Turning this off deletes everything it has saved. " +
-                        "Tap “Confirm off” again to do it.",
+                    text = "Turning this off deletes everything it has saved, and " +
+                        "destroys the key with it. Tap “Confirm off” again to do it.",
                     color = Tuning.AmberBanner,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            // Shutting it manually, rather than waiting for the app to leave
+            // the foreground. One tap, no confirm: locking is never the
+            // destructive direction.
+            SmallAction(
+                label = "Lock now",
+                tone = Tuning.LensCamera,
+                enabled = !state.busy,
+                onClick = onRelock,
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
             Box(
@@ -352,6 +421,16 @@ private fun FollowMeWatchList(
                     FollowMeNote(
                         FollowMeCrypto.describe(state.backing),
                     )
+                    FollowMeNote(
+                        "This closes again whenever you leave Katydid, so someone " +
+                            "picking up your unlocked phone cannot simply open the tab.",
+                    )
+                    if (state.hasRecovery) {
+                        FollowMeNote(
+                            "You have a recovery code. Keep it off this phone and away " +
+                                "from anyone you are hiding from.",
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -573,8 +652,26 @@ private fun agoOf(atMs: Long): String {
 
 private fun minutesOf(millis: Long): Long = TimeUnit.MILLISECONDS.toMinutes(millis)
 
+/**
+ * The consent wording, verbatim as agreed.
+ *
+ * A raw string rather than a concatenation precisely so that it stays verbatim:
+ * nobody editing the layout around it can quietly re-wrap a line or drop an em
+ * dash, and a diff against the agreed text is a straight comparison. The blank
+ * lines are part of it.
+ */
+private val CONSENT_TEXT = """
+    Katydid saves the camera map and the map areas you download — that's public map data, nothing about you.
+
+    Following me is the only part that keeps a record about you — the trackers near you and where you were — so it can spot the pattern that looks like you are being followed, not one tracker you walked past once.
+
+    That record stays on your phone and never leaves your device — not to us, not to anyone. Opening it, or erasing it, needs a code or safe word only you know — so no one can get into it on your phone but you. Delete it anytime.
+
+    It's off until you turn it on.
+""".trimIndent()
+
 @Composable
-private fun FollowMeNote(text: String) {
+fun FollowMeNote(text: String) {
     Row(verticalAlignment = Alignment.Top) {
         Text(
             text = "•",
@@ -595,7 +692,7 @@ private fun FollowMeNote(text: String) {
 
 /** A full-width button, outlined in its tone rather than filled. */
 @Composable
-private fun PrimaryButton(label: String, onClick: () -> Unit, tone: Color) {
+fun PrimaryButton(label: String, onClick: () -> Unit, tone: Color) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -619,7 +716,7 @@ private fun PrimaryButton(label: String, onClick: () -> Unit, tone: Color) {
 
 /** A compact outlined action, for the destructive bits on a row. */
 @Composable
-private fun SmallAction(
+fun SmallAction(
     label: String,
     tone: Color,
     enabled: Boolean,

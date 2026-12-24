@@ -55,6 +55,49 @@ class FollowMeState {
     var enabled by mutableStateOf<Boolean?>(null)
         internal set
 
+    /**
+     * True once this app session has opened the envelope.
+     *
+     * Enabled-but-locked is the normal state on every app start. Nothing in
+     * [trackers] is populated until this flips, because there is nothing to
+     * populate it from: the records cannot be decrypted without the key the
+     * user's secret releases.
+     */
+    var unlocked by mutableStateOf(false)
+        internal set
+
+    /** Which secret to ask for. Null until the lock file has been read. */
+    var lockKind by mutableStateOf<FollowMeSecret.Kind?>(null)
+        internal set
+
+    /** Whether a recovery code was generated at setup. */
+    var hasRecovery by mutableStateOf(false)
+        internal set
+
+    /** Epoch millis until which further attempts are refused. Zero means now. */
+    var waitUntilMs by mutableStateOf(0L)
+        internal set
+
+    /** Running wrong-guess count, so the screen can warn before the penalty bites. */
+    var failures by mutableStateOf(0)
+        internal set
+
+    /** What to tell the user after a failed attempt. Cleared on the next try. */
+    var unlockError by mutableStateOf<String?>(null)
+        internal set
+
+    /**
+     * The freshly generated recovery code, held for exactly as long as the
+     * "write this down" screen is up.
+     *
+     * This is the only place it ever exists outside the user's own notes: it is
+     * never written to disk, never logged, and dropped from memory as soon as
+     * they acknowledge it. Losing it after that point means it is gone, which
+     * is what "shown once" has to mean to be worth saying.
+     */
+    var recoveryCode by mutableStateOf<String?>(null)
+        internal set
+
     /** Flagged first, then by most recent sighting. */
     var trackers by mutableStateOf<List<WatchedTracker>>(emptyList())
         internal set
@@ -105,7 +148,8 @@ class FollowMeEngine(
     context: Context,
     private val scope: CoroutineScope,
 ) {
-    private val log = FollowMeLog(context)
+    private val appContext = context.applicationContext
+    private val log = FollowMeLog(appContext)
     val state = FollowMeState()
 
     /**
@@ -159,6 +203,13 @@ class FollowMeEngine(
         val fix = lastLocation
 
         synchronized(lock) {
+            // While locked these pile up in memory and land on disk at the
+            // first flush after an unlock, rather than being thrown away. The
+            // buffer is ordinary process memory with the app's usual
+            // zero-retention behaviour - it dies with the process - and is
+            // bounded so a day left open in a dense area cannot grow it without
+            // limit. See Tuning.FOLLOW_LOCKED_BUFFER_MAX.
+            if (pending.size >= Tuning.FOLLOW_LOCKED_BUFFER_MAX) return
             if (!recorded.add(slot)) return
             pending[slot] = FollowMeLog.Record.Sighting(
                 trackerId = device.key,
@@ -170,21 +221,150 @@ class FollowMeEngine(
         }
     }
 
-    /** Reads the log and publishes the watched list. */
+    /**
+     * Reads what can be known without the secret, and the records if unlocked.
+     *
+     * Safe to call while locked, and does the honest thing then: the setting,
+     * the kind of secret to ask for and the penalty state are all readable from
+     * outside the envelope, and the watched list stays empty because it cannot
+     * be anything else.
+     */
     suspend fun load() {
         val enabled = withContext(Dispatchers.IO) { log.isEnabled() }
         state.enabled = enabled
         if (!enabled) {
             state.trackers = emptyList()
+            state.unlocked = false
+            state.lockKind = null
+            state.hasRecovery = false
             synchronized(lock) {
                 pending.clear()
                 recorded.clear()
             }
             return
         }
-        state.backing = withContext(Dispatchers.IO) { FollowMeCrypto.backing() }
+        withContext(Dispatchers.IO) {
+            val lockInfo = FollowMeSecret.readLock(appContext)
+            val backing = FollowMeCrypto.backing()
+            val wait = FollowMeSecret.throttleUntil(appContext)
+            val fails = FollowMeSecret.failureCount(appContext)
+            withContext(Dispatchers.Main) {
+                state.lockKind = lockInfo?.kind
+                state.hasRecovery = lockInfo?.hasRecovery == true
+                state.backing = backing
+                state.waitUntilMs = wait
+                state.failures = fails
+            }
+        }
+        state.unlocked = log.unlocked
+        if (!log.unlocked) {
+            state.trackers = emptyList()
+            return
+        }
         val records = withContext(Dispatchers.IO) { log.read() }
         adopt(records)
+    }
+
+    /**
+     * Sets up the lock and turns the feature on, in that order.
+     *
+     * The lock comes first because the data key is its product: there is no
+     * window, however brief, in which records exist under a key the secret does
+     * not gate. A failure here leaves the feature off rather than half-on.
+     *
+     * Runs off the main thread - the KDF is deliberately about a second of work.
+     */
+    fun setUp(secret: String, kind: FollowMeSecret.Kind, withRecovery: Boolean) {
+        state.busy = true
+        scope.launch {
+            val created = withContext(Dispatchers.IO) {
+                FollowMeSecret.create(appContext, secret, kind, withRecovery)
+            }
+            if (created == null) {
+                state.unlockError = "Could not set up the lock on this phone."
+                state.busy = false
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                log.enable(System.currentTimeMillis(), created.dek)
+            }
+            synchronized(lock) {
+                pending.clear()
+                recorded.clear()
+            }
+            state.recoveryCode = created.recoveryCode
+            state.unlockError = null
+            load()
+            state.busy = false
+        }
+    }
+
+    /** Drops the shown-once recovery code from memory. */
+    fun acknowledgeRecovery() {
+        state.recoveryCode = null
+    }
+
+    /**
+     * Attempts an unlock with what the user typed.
+     *
+     * @param viaRecovery true when this is the off-phone recovery code rather
+     *   than the code or safe word.
+     */
+    fun unlock(entry: String, viaRecovery: Boolean) {
+        state.busy = true
+        state.unlockError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                FollowMeSecret.unlock(appContext, entry, viaRecovery)
+            }
+            when (result) {
+                is FollowMeSecret.UnlockResult.Success -> {
+                    log.useKey(result.dek)
+                    state.waitUntilMs = 0L
+                    state.failures = 0
+                    load()
+                    // Anything heard while locked is on disk from here.
+                    flush()
+                }
+                is FollowMeSecret.UnlockResult.Wrong -> {
+                    state.failures = result.fails
+                    state.waitUntilMs = result.waitUntilMs
+                    state.unlockError = if (viaRecovery) {
+                        "That recovery code does not open this record."
+                    } else {
+                        "That is not the right " +
+                            if (state.lockKind == FollowMeSecret.Kind.PIN) "code." else "safe word."
+                    }
+                }
+                is FollowMeSecret.UnlockResult.Throttled -> {
+                    state.waitUntilMs = result.waitUntilMs
+                    state.unlockError = "Too many tries. Wait before trying again."
+                }
+                FollowMeSecret.UnlockResult.Unavailable -> {
+                    state.unlockError =
+                        if (viaRecovery) "No recovery code was set up for this record."
+                        else "This record cannot be opened on this phone."
+                }
+            }
+            state.busy = false
+        }
+    }
+
+    /**
+     * Forgets the key, leaving the records where they are.
+     *
+     * Called when the app leaves the foreground, which is the part that makes
+     * the lock mean something to somebody holding the phone: coming back to
+     * Katydid costs the secret again, every time. Nothing is deleted and
+     * nothing is lost - buffered sightings stay buffered and land at the next
+     * flush after the next unlock.
+     */
+    fun relock() {
+        log.forgetKey()
+        state.unlocked = false
+        state.trackers = emptyList()
+        state.unlockError = null
+        state.recoveryCode = null
     }
 
     /**
@@ -192,7 +372,7 @@ class FollowMeEngine(
      * safe to call on a tick.
      */
     suspend fun flush() {
-        if (state.enabled != true) return
+        if (state.enabled != true || !log.unlocked) return
         val batch = synchronized(lock) {
             if (pending.isEmpty()) return
             pending.values.toList().also { pending.clear() }
@@ -204,27 +384,15 @@ class FollowMeEngine(
     }
 
     /**
-     * Turns the feature on. Only ever called from an explicit confirmation.
+     * Turns the feature off, wiping the log, the lock and the hardware key.
      *
-     * There is no code path that enables this without a tap on the confirm
-     * button in [FollowMeEnableScreen] - no default, no migration, no "we
-     * noticed you might like this".
+     * Gated on the session being unlocked, which is the third of the three
+     * actions Stage B puts behind the secret. The storage layer enforces it as
+     * well as this guard does - see [FollowMeLog.disableAndWipe] - so removing
+     * the check here would not open a path.
      */
-    fun enable() {
-        state.busy = true
-        scope.launch {
-            withContext(Dispatchers.IO) { log.enable(System.currentTimeMillis()) }
-            synchronized(lock) {
-                pending.clear()
-                recorded.clear()
-            }
-            load()
-            state.busy = false
-        }
-    }
-
-    /** Turns the feature off, which also wipes the log and destroys the key. */
     fun disable() {
+        if (!log.unlocked) return
         state.busy = true
         scope.launch {
             synchronized(lock) {
@@ -233,13 +401,17 @@ class FollowMeEngine(
             }
             withContext(Dispatchers.IO) { log.disableAndWipe() }
             state.enabled = false
+            state.unlocked = false
+            state.lockKind = null
+            state.hasRecovery = false
             state.trackers = emptyList()
             state.busy = false
         }
     }
 
-    /** Wipes every sighting, leaving the feature on. */
+    /** Wipes every sighting, leaving the feature on. Needs the secret. */
     fun clearHistory() {
+        if (!log.unlocked) return
         state.busy = true
         scope.launch {
             synchronized(lock) {
@@ -252,8 +424,9 @@ class FollowMeEngine(
         }
     }
 
-    /** Wipes one tracker. */
+    /** Wipes one tracker. Needs the secret. */
     fun forget(trackerId: String) {
+        if (!log.unlocked) return
         state.busy = true
         scope.launch {
             synchronized(lock) {
@@ -357,7 +530,15 @@ fun rememberFollowMe(userLocation: Location?): FollowMeEngine {
     DisposableEffect(processOwner, engine) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                scope.launch { engine.flush() }
+                // Flush, then re-lock. The order matters: anything heard during
+                // this foreground session is sealed to disk first, and only
+                // then is the key dropped. Coming back to the app costs the
+                // secret again, which is what stops somebody who picks up the
+                // unlocked phone from simply opening the tab.
+                scope.launch {
+                    engine.flush()
+                    engine.relock()
+                }
             }
         }
         processOwner.lifecycle.addObserver(observer)
