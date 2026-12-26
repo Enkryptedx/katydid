@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stroke icon on a 24dp grid; Compose Icon() supplies the tint.
+     Circles are two half arcs, never one near-closed arc. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M5.4,10.6 L18.6,10.6 L18.6,20.4 L5.4,20.4 Z" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M8.3,10.6 L8.3,7.6 A3.7,3.7 0 0,1 15.7,7.6 L15.7,10.6" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

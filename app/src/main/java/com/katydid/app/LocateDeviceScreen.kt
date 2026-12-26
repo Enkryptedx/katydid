@@ -43,33 +43,41 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.border
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import com.katydid.app.design.Inter
+import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidGhostButton
+import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.ProximityMeter
+import com.katydid.app.design.SpaceGrotesk
+import com.katydid.app.design.StatusChip
+import com.katydid.app.design.ChipTone
+import com.katydid.app.design.TrendPill
+import com.katydid.app.design.katydidBackground
+
 
 /**
- * The full-screen "find this device" view.
+ * The hot/cold hunting screen.
  *
- * ## What this screen promises, and what it refuses to
+ * ## The rule this screen exists under
  *
- * It promises one thing: whether the chosen device's signal is getting
- * stronger or weaker as the user moves. That is genuinely useful — it is the
- * children's hot/cold game, and it converges on a hidden transmitter
- * surprisingly well.
+ * A phone radio measures **signal strength** and cannot measure **bearing**.
+ * Everything here is built so that nothing implies otherwise: the meter is a
+ * ring because a ring is a familiar "more or less", the caption says in plain
+ * words that it cannot tell you a direction, and the instruction is to *walk
+ * and watch the number move* — which is the only way a strength-only device
+ * can actually find anything.
  *
- * It refuses to imply anything about *direction*. There is no arrow, no
- * compass rose, no bearing, no "it's 4 metres that way", and the device is
- * never drawn at a point on the map. A phone has one omnidirectional antenna
- * per radio and no way to derive a bearing from it, so any of those would be
- * a fabrication. The instruction line on screen says this in plain words
- * rather than leaving the user to infer it from an absence.
+ * ## Why the dBm figure is allowed here
  *
- * ## Why it looks like a thermometer
- *
- * Because that is what it is. A vertical bar that rises and falls, coloured
- * cold-blue through amber to hot-red, maps onto "warmer / colder" with no
- * explanation needed and — crucially — carries no directional suggestion at
- * all. An arrow or a radar sweep would both be lies in the shape of a widget.
- *
- * Readings arrive already smoothed (see [ProximitySmoother]); the bar is then
- * animated between them so it glides rather than stepping.
+ * It is banned on the Scan screen, where it would be jargon crowding out the
+ * one thing a passer-by needs to read. Here the user has deliberately entered
+ * a hunting mode and the raw number genuinely helps them judge whether a step
+ * made a difference, so it sits under the plain-language word rather than
+ * replacing it.
  */
 @Composable
 fun LocateDeviceScreen(
@@ -86,7 +94,7 @@ fun LocateDeviceScreen(
     var buzz by remember { mutableStateOf(true) }
 
     // A reading that has gone stale keeps its last level rather than dropping
-    // to the floor, so the bar never implies the device shot off into the
+    // to the floor, so the meter never implies the device shot off into the
     // distance when in fact it just stopped advertising.
     val level = reading?.level ?: 0f
     val stale = reading?.stale == true
@@ -107,67 +115,178 @@ fun LocateDeviceScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0F13)),
+            .background(katydidBackground),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .safeDrawingPadding(),
         ) {
-            LocateTopBar(onClose = onClose)
-
-            Spacer(modifier = Modifier.size(4.dp))
-
-            // What it is. Kept at the top and never moved, so the screen still
-            // says what it is hunting for once the signal drops out.
-            TargetIdentity(target = target)
-
-            Spacer(modifier = Modifier.size(18.dp))
-
-            // The live part: Near/Medium/Far, the trend word, and the bar.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
             ) {
-                ProximityMeter(
-                    level = animatedLevel,
-                    color = meterColor,
-                    dimmed = stale || reading == null,
-                )
-                Spacer(modifier = Modifier.width(20.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    ClosenessHeadline(
-                        reading = reading,
-                        stale = stale,
-                        color = meterColor,
+                LocateTopBar(onClose = onClose)
+
+                Spacer(modifier = Modifier.size(14.dp))
+
+                // What it is. Kept at the top and never moved, so the screen
+                // still says what it is hunting for once the signal drops out.
+                TargetIdentityCard(target = target)
+
+                Spacer(modifier = Modifier.size(18.dp))
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TrendPill(
+                        label = trendLabel(reading, stale),
+                        tone = trendTone(reading, stale),
+                        icon = if (!stale && reading?.trend == ProximityTrend.WARMER) {
+                            R.drawable.ic_trend_up
+                        } else {
+                            null
+                        },
                     )
-                    Spacer(modifier = Modifier.size(10.dp))
-                    TrendReadout(reading = reading, stale = stale)
                 }
-            }
 
-            Spacer(modifier = Modifier.size(20.dp))
-
-            InstructionCard()
-
-            Spacer(modifier = Modifier.size(10.dp))
-
-            BuzzToggle(enabled = buzz, onToggle = { buzz = !buzz })
-
-            if (target.kind == RadioKind.WIFI) {
                 Spacer(modifier = Modifier.size(10.dp))
-                WifiPaceNote()
+
+                ProximityMeter(
+                    fraction = animatedLevel,
+                    headline = meterHeadline(reading, stale),
+                    reading = meterReading(reading, stale),
+                    tone = if (stale || reading == null) {
+                        meterColor.copy(alpha = 0.45f)
+                    } else {
+                        meterColor
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(modifier = Modifier.size(12.dp))
+
+                Text(
+                    text = "Katydid can tell you it's close — not which direction. " +
+                        "Walk a few steps and watch this move.",
+                    color = KatydidColors.TextMuted,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                )
+
+                Spacer(modifier = Modifier.size(18.dp))
+
+                BuzzToggle(enabled = buzz, onToggle = { buzz = !buzz })
+
+                if (target.kind == RadioKind.WIFI) {
+                    Spacer(modifier = Modifier.size(10.dp))
+                    WifiPaceNote()
+                }
+
+                Spacer(modifier = Modifier.size(10.dp))
+
+                HonestyNote(target = target, reading = reading)
+
+                Spacer(modifier = Modifier.size(20.dp))
             }
 
-            Spacer(modifier = Modifier.size(10.dp))
-
-            HonestyNote(target = target, reading = reading)
-
-            Spacer(modifier = Modifier.size(28.dp))
+            // Pinned actions. Reachable with a thumb while walking, which is
+            // the only posture this screen is ever used in.
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                KatydidPrimaryButton(
+                    label = "Watch under Following me",
+                    icon = R.drawable.ic_nav_following,
+                    // Not wired: see the note below. Disabled through
+                    // `clickable(enabled = ...)` rather than only greyed, so it
+                    // is not offered to a screen reader as actionable and does
+                    // not animate a press that goes nowhere.
+                    enabled = false,
+                    onClick = { },
+                )
+                Spacer(modifier = Modifier.size(9.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    KatydidGhostButton(
+                        label = "Snooze 1 hour",
+                        enabled = false,
+                        onClick = { },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.size(9.dp))
+                    KatydidGhostButton(
+                        label = "This one's mine",
+                        enabled = false,
+                        onClick = { },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = "These three are drawn but not wired yet — each needs " +
+                        "behaviour this build does not have, and “This one's mine” " +
+                        "needs somewhere to remember it.",
+                    color = KatydidColors.TextFaint,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
+}
+
+/** "Getting warmer" and friends, in the user's words rather than the enum's. */
+private fun trendLabel(reading: LocateReading?, stale: Boolean): String = when {
+    reading == null -> "Listening…"
+    stale -> "Signal lost"
+    else -> when (reading.trend) {
+        ProximityTrend.WARMER -> "Getting warmer"
+        ProximityTrend.COLDER -> "Getting colder"
+        ProximityTrend.HOLDING -> "Holding steady"
+        ProximityTrend.SETTLING -> "Settling…"
+    }
+}
+
+private fun trendTone(reading: LocateReading?, stale: Boolean): Color = when {
+    reading == null || stale -> KatydidColors.TextDimmer
+    else -> when (reading.trend) {
+        ProximityTrend.WARMER -> KatydidColors.Amber
+        ProximityTrend.COLDER -> KatydidColors.CategoryCamera
+        ProximityTrend.HOLDING -> KatydidColors.TextMuted
+        ProximityTrend.SETTLING -> KatydidColors.TextDimmer
+    }
+}
+
+/** Plain language in the middle of the ring. Never a number on its own. */
+private fun meterHeadline(reading: LocateReading?, stale: Boolean): String = when {
+    reading == null -> "Listening…"
+    else -> when (reading.closeness) {
+        Closeness.NEAR -> "Very close"
+        Closeness.MEDIUM -> "Nearby"
+        Closeness.FAR -> "Far"
+    }
+}
+
+/**
+ * The honest technical line under the word.
+ *
+ * When the reading is stale this says so rather than printing a dBm figure
+ * that is no longer true — a number with no timestamp reads as current.
+ */
+private fun meterReading(reading: LocateReading?, stale: Boolean): String = when {
+    reading == null -> "no advertisement heard yet"
+    stale -> "last heard ${reading.sinceLastSeenMs / 1000}s ago"
+    else -> "signal · ${reading.smoothedRssi} dBm"
 }
 
 /**
@@ -178,228 +297,84 @@ fun LocateDeviceScreen(
  */
 @Composable
 private fun LocateTopBar(onClose: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF1A222A))
-                .clickable { onClose() }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(KatydidColors.CardSurface)
+                .clickable { onClose() },
         ) {
-            Text(text = "‹", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.width(7.dp))
-            Text(text = "Back", color = Color.White, fontSize = 14.sp)
+            Icon(
+                painter = painterResource(R.drawable.ic_back),
+                contentDescription = "Close",
+                tint = KatydidColors.TextPrimary,
+                modifier = Modifier.size(19.dp),
+            )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            text = "Find this device",
-            color = Color.White.copy(alpha = 0.55f),
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** Label, advertised name, which radio heard it, and the short address. */
-@Composable
-private fun TargetIdentity(target: LocateTarget) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (target.flagged) Color(0xFF241518) else Color(0xFF151B21))
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-    ) {
-        Text(
-            text = target.label,
-            color = if (target.flagged) Color(0xFFFF9FA8) else Color.White,
-            fontSize = 17.sp,
+            text = "Locate",
+            color = KatydidColors.TextPrimary,
+            fontFamily = SpaceGrotesk,
             fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        target.name?.let { name ->
-            Spacer(modifier = Modifier.size(2.dp))
-            Text(
-                text = name,
-                color = Color.White.copy(alpha = 0.8f),
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(modifier = Modifier.size(4.dp))
-        Text(
-            text = "${target.radioLabel} · ${target.shortId}",
-            color = Color.White.copy(alpha = 0.45f),
-            fontSize = 11.sp,
-        )
-        if (target.bestEffort) {
-            Spacer(modifier = Modifier.size(4.dp))
-            Text(
-                text = "Best-effort match — a guess about what this is, not proof.",
-                color = Tuning.AmberBanner,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-            )
-        }
-    }
-}
-
-/** Near / Medium / Far, big, from the smoothed reading. */
-@Composable
-private fun ClosenessHeadline(
-    reading: LocateReading?,
-    stale: Boolean,
-    color: Color,
-) {
-    val headline = when {
-        reading == null -> "Listening…"
-        stale -> "Signal lost"
-        else -> reading.closeness.label
-    }
-    Column {
-        Text(
-            text = headline.uppercase(),
-            color = if (reading == null || stale) Color.White.copy(alpha = 0.55f) else color,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = when {
-                reading == null -> "waiting for a broadcast"
-                stale -> "not heard for a few seconds"
-                else -> "approximate closeness"
-            },
-            color = Color.White.copy(alpha = 0.4f),
-            fontSize = 11.sp,
+            fontSize = 20.sp,
         )
     }
 }
 
-/**
- * The warmer / colder line — the actual answer this screen exists to give.
- *
- * Coloured only for warmer and colder. "Holding steady" and "settling" stay
- * neutral grey on purpose: a colour there would suggest a verdict where there
- * is none.
- */
+/** What we are hunting: the label, the short id, and whether it is flagged. */
 @Composable
-private fun TrendReadout(reading: LocateReading?, stale: Boolean) {
-    val trend = if (reading == null || stale) ProximityTrend.SETTLING else reading.trend
-    val tint = when (trend) {
-        ProximityTrend.WARMER -> Tuning.LocateHot
-        ProximityTrend.COLDER -> Tuning.LocateCold
-        else -> Color.White.copy(alpha = 0.5f)
-    }
+private fun TargetIdentityCard(target: LocateTarget) {
+    val shape = RoundedCornerShape(15.dp)
+    val accent = if (target.flagged) KatydidColors.Amber else KatydidColors.TextDimmer
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color(0xFF151B21))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) {
-        Text(text = trend.glyph, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = trend.label,
-            color = tint,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * The meter: a vertical bar that fills from the bottom as the signal rises.
- *
- * Drawn rather than composed from a progress indicator so the fill can be a
- * single solid colour that moves hot-to-cold with the level, which is what
- * makes it readable from arm's length at a glance.
- */
-@Composable
-private fun ProximityMeter(
-    level: Float,
-    color: Color,
-    dimmed: Boolean,
-) {
-    Canvas(
-        modifier = Modifier
-            .width(64.dp)
-            .height(232.dp),
-    ) {
-        val radius = CornerRadius(size.width / 2f, size.width / 2f)
-        val inset = 3.dp.toPx()
-
-        drawRoundRect(
-            color = Tuning.LocateTrack,
-            topLeft = Offset.Zero,
-            size = size,
-            cornerRadius = radius,
-        )
-
-        val innerWidth = size.width - inset * 2f
-        val innerHeight = size.height - inset * 2f
-        val fillHeight = (innerHeight * level.coerceIn(0f, 1f))
-        if (fillHeight > 0f) {
-            drawRoundRect(
-                color = if (dimmed) color.copy(alpha = 0.35f) else color,
-                topLeft = Offset(inset, inset + innerHeight - fillHeight),
-                size = Size(innerWidth, fillHeight),
-                cornerRadius = CornerRadius(innerWidth / 2f, innerWidth / 2f),
-            )
-        }
-
-        // Gridlines at the Near and Medium boundaries, so the bar reads as a
-        // scale with named bands rather than an unlabelled quantity.
-        for (threshold in intArrayOf(Tuning.RSSI_NEAR_DBM, Tuning.RSSI_MEDIUM_DBM)) {
-            val mark = meterLevel(threshold.toDouble())
-            val y = inset + innerHeight - innerHeight * mark
-            drawLine(
-                color = Color.White.copy(alpha = 0.22f),
-                start = Offset(inset + innerWidth * 0.2f, y),
-                end = Offset(inset + innerWidth * 0.8f, y),
-                strokeWidth = 1.2.dp.toPx(),
-            )
-        }
-
-        drawRoundRect(
-            color = Tuning.LocateTrackEdge,
-            topLeft = Offset.Zero,
-            size = size,
-            cornerRadius = radius,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()),
-        )
-    }
-}
-
-/** The instruction, in the exact plain words the feature was specified in. */
-@Composable
-private fun InstructionCard() {
-    Text(
-        text = "Walk slowly and watch the meter. Move in the direction that makes it " +
-            "“warmer.” Katydid can tell you if you're getting closer, not which " +
-            "direction to face.",
-        color = Color.White.copy(alpha = 0.78f),
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF151B21))
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-    )
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape)
+            .padding(horizontal = 13.dp, vertical = 12.dp),
+    ) {
+        Icon(
+            painter = painterResource(
+                if (target.kind == RadioKind.BLUETOOTH) {
+                    R.drawable.ic_dev_bluetooth
+                } else {
+                    R.drawable.ic_dev_wifi
+                },
+            ),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(11.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = target.label,
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "ID ${target.shortId}",
+                color = KatydidColors.TextMuted,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+        }
+        if (target.flagged) {
+            Spacer(modifier = Modifier.width(10.dp))
+            StatusChip(label = "Flagged", tone = ChipTone.AMBER)
+        }
+    }
 }
 
 @Composable

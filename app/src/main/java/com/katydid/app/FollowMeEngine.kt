@@ -102,6 +102,26 @@ class FollowMeState {
     var trackers by mutableStateOf<List<WatchedTracker>>(emptyList())
         internal set
 
+    /**
+     * The individual occasions behind [trackers], for the screen that lists
+     * them.
+     *
+     * ## Why this is here and what it is not
+     *
+     * This is a **read-only surfacing of data the engine already holds
+     * decrypted in memory** ([FollowMeEngine.lastSightings]) and already hands
+     * to the evidence report. It changes nothing about what is detected, what
+     * is written, what is flagged, or what leaves the phone - the timeline
+     * strip and the occasion list on the Following me screen simply had no way
+     * to read what the summary above them was computed from.
+     *
+     * It follows the same lifecycle as everything else here: empty until the
+     * secret unlocks the log, and cleared the moment it re-locks or the
+     * feature is switched off. Nothing extra is persisted.
+     */
+    var sightings by mutableStateOf<List<FollowMeLog.Record.Sighting>>(emptyList())
+        internal set
+
     /** Where the encryption key actually lives on this phone. */
     var backing by mutableStateOf(FollowMeCrypto.Backing.UNKNOWN)
         internal set
@@ -460,6 +480,7 @@ class FollowMeEngine(
         state.dismissedSignature = null
         state.lastSendAtMs = null
         lastSightings = emptyList()
+        state.sightings = emptyList()
         lastConsentAtMs = null
     }
 
@@ -654,6 +675,7 @@ class FollowMeEngine(
             state.dismissedSignature = null
             state.lastSendAtMs = null
             lastSightings = emptyList()
+            state.sightings = emptyList()
             lastConsentAtMs = null
             state.busy = false
         }
@@ -712,6 +734,8 @@ class FollowMeEngine(
 
         val trackers = summarise(sightings)
         state.trackers = trackers
+        // Same decrypted set the summary and the report are built from.
+        state.sightings = sightings
 
         val send = records.filterIsInstance<FollowMeLog.Record.Send>().maxByOrNull { it.atMs }
         state.lastSendAtMs = send?.atMs

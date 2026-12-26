@@ -52,6 +52,7 @@ import com.katydid.app.design.Verdict
 import com.katydid.app.design.VerdictBand
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
+import com.katydid.app.design.nightVision
 
 /**
  * Whether a radio can actually produce results right now.
@@ -179,6 +180,9 @@ fun NearbyDevicesPanel(
     onLocate: (DetectedDevice) -> Unit,
     onOpenMap: () -> Unit,
     onOpenFollowing: () -> Unit,
+    /** Night mode: the whole screen drawn through the red low-glare filter. */
+    stealth: Boolean = false,
+    onToggleStealth: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -213,10 +217,14 @@ fun NearbyDevicesPanel(
 
     val chips = buildList {
         add(
-            if (scanning) {
-                StatusChipSpec("scanning", ChipTone.GREEN)
-            } else {
-                StatusChipSpec("paused", ChipTone.NEUTRAL)
+            when {
+                // Stealth replaces the scanning chip rather than adding a
+                // fourth: it is the louder fact about the screen's state, and
+                // it is also the only visible confirmation that the long-press
+                // did anything.
+                stealth -> StatusChipSpec("stealth", ChipTone.RED)
+                scanning -> StatusChipSpec("scanning", ChipTone.GREEN)
+                else -> StatusChipSpec("paused", ChipTone.NEUTRAL)
             },
         )
         add(
@@ -231,7 +239,11 @@ fun NearbyDevicesPanel(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(katydidBackground),
+            .background(katydidBackground)
+            // Applied to the whole screen, including the katydid art and every
+            // category colour, which is the point: in night mode nothing is
+            // allowed to stay a non-red hue. See NightVision.kt.
+            .nightVision(stealth),
     ) {
         LazyColumn(
             modifier = Modifier
@@ -245,7 +257,11 @@ fun NearbyDevicesPanel(
             ),
         ) {
             item {
-                KatydidStatusBar(verdict = verdict, chips = chips)
+                KatydidStatusBar(
+                    verdict = verdict,
+                    chips = chips,
+                    onBadgeLongPress = onToggleStealth,
+                )
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
