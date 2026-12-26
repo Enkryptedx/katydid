@@ -376,10 +376,10 @@ object Tuning {
      * out, short enough that a step forward shows up while the foot is still
      * down.
      */
-    const val LOCATE_FAST_TAU_MS = 1_800.0
+    const val LOCATE_FAST_TAU_MS = 1_000.0
 
     /** Time constant of the slow baseline the trend is measured against. */
-    const val LOCATE_SLOW_TAU_MS = 7_000.0
+    const val LOCATE_SLOW_TAU_MS = 4_000.0
 
     /**
      * Cap on the gap one sample may be weighted by.
@@ -395,10 +395,10 @@ object Tuning {
      * called warmer or colder. Inside this band the honest answer is "holding",
      * and saying so beats a coin flip dressed up as a reading.
      */
-    const val LOCATE_TREND_DB = 3.0
+    const val LOCATE_TREND_DB = 2.0
 
     /** Readings needed before claiming any direction of travel at all. */
-    const val LOCATE_TREND_MIN_SAMPLES = 8
+    const val LOCATE_TREND_MIN_SAMPLES = 4
 
     /**
      * The usable RSSI span of the meter, in dBm. Clamped at both ends: below
@@ -473,11 +473,18 @@ object Tuning {
      * "warmer" and earned a pulse.
      *
      * Requiring the trend to hold for this long means a pulse is always
-     * evidence of a sustained approach rather than one lucky sample. Two
-     * seconds is roughly three paces: long enough that noise cannot fake it,
-     * short enough that the feedback still feels connected to walking.
+     * evidence of a sustained approach rather than one lucky sample: long
+     * enough that noise cannot fake it, short enough that the feedback still
+     * feels connected to walking.
+     *
+     * Started at 2 s, which measured as part of a ~20 s wait before the first
+     * buzz and felt dead. Now 1.2 s - roughly two paces. This is the **primary
+     * anti-jitter guard** now that the averages are faster and the trend
+     * threshold is lower, so it is the last of these numbers that should be
+     * cut further: below about a second, a single multipath reflection starts
+     * being able to hold a "trend" for its whole duration.
      */
-    const val LOCATE_HAPTIC_WARM_HOLD_MS = 2_000L
+    const val LOCATE_HAPTIC_WARM_HOLD_MS = 1_200L
 
     /**
      * Hard floor between pulses, whatever the pacing maths asks for.
