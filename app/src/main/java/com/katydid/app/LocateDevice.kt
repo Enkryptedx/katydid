@@ -132,6 +132,21 @@ data class LocateReading(
      * actually happened is that we stopped hearing it.
      */
     val stale: Boolean get() = sinceLastSeenMs > Tuning.LOCATE_STALE_MS
+
+    /**
+     * Staleness judged against the radio that produced the reading.
+     *
+     * The flat [stale] above is a BLE assumption. A WiFi target is scanned on
+     * the platform's own throttle - roughly every
+     * [Tuning.LOCATE_WIFI_SCAN_INTERVAL_MS] - so measuring it against a
+     * six-second timeout reports "signal lost" for almost the whole gap
+     * between two perfectly good scans. Callers that know the radio should
+     * use this instead.
+     */
+    fun staleFor(kind: RadioKind): Boolean = sinceLastSeenMs > when (kind) {
+        RadioKind.WIFI -> Tuning.LOCATE_STALE_WIFI_MS
+        RadioKind.BLUETOOTH -> Tuning.LOCATE_STALE_MS
+    }
 }
 
 /**
@@ -263,5 +278,9 @@ fun locateTickIntervalMs(level: Float): Long {
     val slowest = Tuning.LOCATE_HAPTIC_SLOWEST_MS.toDouble()
     val fastest = Tuning.LOCATE_HAPTIC_FASTEST_MS.toDouble()
     val clamped = level.coerceIn(0f, 1f).toDouble()
-    return (slowest - (slowest - fastest) * clamped).roundToInt().toLong()
+    val paced = (slowest - (slowest - fastest) * clamped).roundToInt().toLong()
+    // Hard floor the pacing curve cannot undercut. At close range the curve
+    // alone runs into a continuous rattle, which stops being information and
+    // becomes something the user silences by pocketing the phone.
+    return paced.coerceAtLeast(Tuning.LOCATE_HAPTIC_MIN_GAP_MS)
 }
