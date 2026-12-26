@@ -454,6 +454,9 @@ fun KatydidScreen() {
     // permission.
     val followMe = rememberFollowMe(userLocation)
 
+    // The owner's own gear. Read by both verdicts; see MyDevices.kt.
+    val myDevices = rememberMyDevices(context)
+
     // Radios run for as long as the app is in the foreground, on any tab, so
     // a new detection can buzz while the user is looking at the map. They stop
     // when the app leaves the foreground.
@@ -700,7 +703,37 @@ fun KatydidScreen() {
                     // the Following-me record is the only thing that earns
                     // "Something is following you", and this is the same count
                     // the Following tab badge uses - no new source, no new rule.
-                    followingFlaggedCount = followMe.state.flaggedCount,
+                    // Flagged, minus anything the user has claimed as their
+                    // own or snoozed. The engine's own flagging is untouched -
+                    // WatchedTracker.flagged still says what it always said,
+                    // and the tracker is still listed and still counted in the
+                    // Following screen's own evidence. This is only the number
+                    // that drives the red verdict.
+                    //
+                    // Keyed on myDevices.revision so marking a device clears
+                    // the banner on the same frame rather than at the next
+                    // radio tick.
+                    followingFlaggedCount = remember(
+                        followMe.state.trackers,
+                        myDevices.revision,
+                    ) {
+                        followMe.state.trackers.count {
+                            it.flagged && !myDevices.isSuppressed(it.id)
+                        }
+                    },
+                    suppressed = { key -> myDevices.isSuppressed(key) },
+                    mineRevision = myDevices.revision,
+                    myDeviceEntries = myDevices.entries,
+                    snoozedUntil = { key -> myDevices.snoozedUntil(key) },
+                    onMarkMine = { device ->
+                        myDevices.mark(
+                            device.key,
+                            device.match?.label ?: unknownLabelFor(device.kind),
+                        )
+                    },
+                    onSnoozeDevice = { key -> myDevices.snooze(key) },
+                    onUnmarkMine = { id -> myDevices.unmark(id) },
+                    onForgetAllMine = { myDevices.forgetAll() },
                     disclaimerExpanded = disclaimerExpanded,
                     onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,
@@ -737,6 +770,15 @@ fun KatydidScreen() {
                     // the GPS chip and the bottom nav stays as it was.
                     onInjectTestSighting = { DebugTestTracker.inject(followMe) },
                     locationFix = userLocation != null,
+                    // A tracker can be claimed from the card that flagged it.
+                    // Deleting the record only resets the count; claiming it is
+                    // what stops it counting toward the verdict at all.
+                    isMine = { id -> myDevices.isMine(id) },
+                    mineRevision = myDevices.revision,
+                    onMarkMine = { tracker ->
+                        myDevices.mark(tracker.id, tracker.type.label)
+                    },
+                    onUnmarkMine = { id -> myDevices.unmark(id) },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
                     modifier = Modifier.fillMaxSize(),

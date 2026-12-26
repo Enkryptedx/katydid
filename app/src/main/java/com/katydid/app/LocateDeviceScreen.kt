@@ -204,34 +204,24 @@ fun LocateDeviceScreen(
                 KatydidPrimaryButton(
                     label = "Watch under Following me",
                     icon = R.drawable.ic_nav_following,
-                    // Not wired: see the note below. Disabled through
-                    // `clickable(enabled = ...)` rather than only greyed, so it
-                    // is not offered to a screen reader as actionable and does
-                    // not animate a press that goes nowhere.
+                    // Still not wired, deliberately: it is a separate feature.
+                    // Disabled through `clickable(enabled = ...)` rather than
+                    // only greyed, so it is not offered to a screen reader as
+                    // actionable and does not animate a press going nowhere.
                     enabled = false,
                     onClick = { },
                 )
-                Spacer(modifier = Modifier.size(9.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    KatydidGhostButton(
-                        label = "Snooze 1 hour",
-                        enabled = false,
-                        onClick = { },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.size(9.dp))
-                    KatydidGhostButton(
-                        label = "This one's mine",
-                        enabled = false,
-                        onClick = { },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = "These three are drawn but not wired yet — each needs " +
-                        "behaviour this build does not have, and “This one's mine” " +
-                        "needs somewhere to remember it.",
+                    // Locate is for physically finding a device, not for
+                    // disowning one. "This one's mine" and "Snooze" used to
+                    // live here and have moved to where the user actually
+                    // meets the flag - the Scan device card and the Following
+                    // me tracker card - because a user who has opened the
+                    // hot/cold meter has already decided to go and look for it.
+                    text = "“Watch under Following me” is a separate feature and is not " +
+                        "wired yet. To stop your own gear flagging, use “This one's mine” " +
+                        "on the device card in Scan or on the tracker in Following me.",
                     color = KatydidColors.TextFaint,
                     fontFamily = Inter,
                     fontWeight = FontWeight.Normal,

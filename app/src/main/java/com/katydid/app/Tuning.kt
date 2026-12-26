@@ -417,6 +417,17 @@ object Tuning {
     const val LOCATE_STALE_MS = 6_000L
 
     /**
+     * How long "Snooze 1 hour" suppresses one device.
+     *
+     * An hour rather than a day: a snooze is for "I am dealing with this right
+     * now and do not need reminding", and a suppression the user has forgotten
+     * about is indistinguishable from a detector that is not working. Anything
+     * longer should be a deliberate "This one's mine", which is visible in a
+     * list and removable.
+     */
+    const val SNOOZE_MS = 60L * 60L * 1000L
+
+    /**
      * Re-arm interval for the Locate-mode Bluetooth scan.
      *
      * Locate runs one continuous scan rather than the windowed duty cycle,
