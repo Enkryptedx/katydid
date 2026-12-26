@@ -96,17 +96,52 @@ class OfflineMapState(
                 is SaveResult.Saved -> {
                     areas = store.areas()
                     revision++
+                    // Report the deepest zoom that actually came down whole,
+                    // not the byte total. A save can land 97% of its tiles and
+                    // still be useless if the missing 3% is all at z16 - the
+                    // area then looks saved right up until the user zooms in
+                    // to the street they saved it for. Saying "complete only
+                    // to zoom 12" is the difference between a user who knows
+                    // to re-run it and one who finds out while lost offline.
                     message = buildString {
                         append("Saved ")
                         append(MapTiles.formatBytes(result.area.byteSize))
-                        append(" of map for offline use.")
+                        val deepest = result.deepestComplete
+                        when {
+                            result.streetDetailComplete ->
+                                append(" of map for offline use.")
+
+                            deepest == null ->
+                                append(
+                                    ", but no zoom level came down complete. This area " +
+                                        "will show an upscale of the coarse base, not real " +
+                                        "streets \u2014 try again on a better connection.",
+                                )
+
+                            else ->
+                                append(
+                                    " \u2014 complete only to zoom $deepest, so street " +
+                                        "detail is unavailable here. The map will upscale " +
+                                        "rather than show real streets. Re-running the save " +
+                                        "fetches only what is still missing.",
+                                )
+                        }
                         if (result.failed > 0) {
                             append(" ${result.failed} tile(s) were unavailable.")
                         }
                     }
                 }
 
-                is SaveResult.Failed -> message = result.reason
+                is SaveResult.Failed -> message = buildString {
+                    append(result.reason)
+                    if (result.discarded > 0) {
+                        append(
+                            " Removed ${result.discarded} partly-saved tile(s) so this area " +
+                                "is not reported as covered.",
+                        )
+                    }
+                }
+
                 SaveResult.Cancelled -> message = "Download stopped."
             }
             _progress.value = null

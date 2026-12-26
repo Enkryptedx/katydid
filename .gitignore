@@ -15,6 +15,8 @@ local.properties
 *.jks
 
 # Harvester tile cache (resumable scratch, not source)
+# One line per harvester: these rules are path-specific, so a new tool whose
+# cache is not listed here gets its scratch committed.
 tools/build-camera-dataset/.cache/
 tools/build-enforcement-dataset/.cache/
 __pycache__/

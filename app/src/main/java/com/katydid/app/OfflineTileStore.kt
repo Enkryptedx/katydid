@@ -157,6 +157,40 @@ class OfflineTileStore(context: Context) {
      * deleting one of two overlapping areas cannot punch holes in the one the
      * user kept.
      */
+    /**
+     * Delete tiles written by a save that then failed.
+     *
+     * A save writes tiles as it goes and only records a [SavedArea] at the
+     * end. So a run that fails or is cancelled part-way leaves tiles on disk
+     * that no area references — and nothing will ever clean them, because
+     * [deleteArea] only ever walks the ranges of an area that exists.
+     *
+     * That is the second half of the tile write-loss defect, and it is worse
+     * than wasted space: [has] answers true for those tiles, so
+     * [hasStreetDetail] reports street detail present for an area the user was
+     * told had failed, and the "Save this area" prompt then stays silent over
+     * ground that is only partly covered.
+     *
+     * A tile is kept when any surviving area covers it, exactly as
+     * [deleteArea] does: an overlapping earlier save owns that tile legitimately
+     * and this run merely re-confirmed it.
+     *
+     * @return how many files were actually removed.
+     */
+    fun discardOrphans(tiles: Collection<Triple<Int, Int, Int>>): Int {
+        if (tiles.isEmpty()) return 0
+        synchronized(lock) {
+            val all = areas()
+            var removed = 0
+            for ((z, x, y) in tiles) {
+                if (all.any { it.contains(z, x, y) }) continue
+                if (fileFor(z, x, y).delete()) removed++
+            }
+            pruneEmptyDirs(root)
+            return removed
+        }
+    }
+
     fun deleteArea(id: Long): Boolean {
         synchronized(lock) {
             val all = areas()
