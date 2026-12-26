@@ -67,6 +67,24 @@ object Tuning {
     val LensGunshot = Color(0xFFF472B6)
     val LensOther = Color(0xFFB9C2CC)
 
+    /**
+     * Speed and red-light cameras.
+     *
+     * Picked for hue distance from the three that were already here, which are
+     * orange [LensAlpr] (~38 degrees), cyan [LensCamera] (~188) and pink
+     * [LensGunshot] (~330). Violet sits ~70 degrees clear of both cyan and
+     * pink; lime sits in the one wide gap left, and the two are ~176 degrees
+     * apart from each other, which is the property that matters most since
+     * they are the pair most likely to appear side by side at a junction.
+     *
+     * Known closest neighbours, stated rather than hidden: lime is ~44 degrees
+     * from the plate-reader orange (it is far lighter and yellower, so they
+     * separate well at pin size) and ~60 degrees from the green "you" dot,
+     * which is a different shape and carries a halo.
+     */
+    val LensSpeed = Color(0xFF8B5CF6)
+    val LensRedLight = Color(0xFFA3E635)
+
     /** Ring drawn around the camera whose info popup is open. */
     val MarkerSelected = Color(0xFFFFFFFF)
     const val MARKER_SELECTED_RING_DP = 11.0f

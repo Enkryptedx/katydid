@@ -88,6 +88,22 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.katydid.app.design.ChipTone
+import com.katydid.app.design.CountChip
+import com.katydid.app.design.Inter
+import com.katydid.app.design.KatydidBottomNav
+import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidGhostButton
+import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.KatydidStatusBar
+import com.katydid.app.design.LegendEntry
+import com.katydid.app.design.ScreenTitle
+import com.katydid.app.design.StatusChipSpec
+import com.katydid.app.design.Verdict
+import com.katydid.app.design.VerdictBand
+import com.katydid.app.design.katydidNavItems
 
 /**
  * Katydid V1 — offline map tiles.
@@ -239,6 +255,13 @@ fun KatydidScreen() {
     // radio-permission result so availability is re-read after a grant.
     var view by remember { mutableStateOf(MainView.MAP) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
+
+    // Stealth (night) mode. Session state only, deliberately not persisted -
+    // this app writes no preferences of its own, and a mode that survived a
+    // restart would be a setting the user never agreed to have stored.
+    // Toggled by a long-press on the katydid badge: a deliberate gesture, so
+    // it cannot be hit by brushing the logo while walking.
+    var stealth by remember { mutableStateOf(false) }
 
     // The device the user is hunting for with the hot/cold meter, or null when
     // the Locate view is closed. Session state in composition only - like
@@ -452,10 +475,6 @@ fun KatydidScreen() {
         onSighting = followMe::onSighting,
     )
 
-    // Straight from the throttled flagged list, so the tab badge moves on the
-    // same tick as the rows it counts instead of bouncing on its own.
-    val flaggedNearby = radio.flagged.size
-
     // The middle of the current viewport - which is what "this area" means.
     // Deliberately the map centre and not the user's fix: saving an area is
     // about where they are looking, and must not depend on a location grant.
@@ -496,21 +515,20 @@ fun KatydidScreen() {
         // banner-and-tabs block steps aside for that one view rather than
         // stacking a second navigation control above a screen that already has
         // one. Map and Following are untouched and still get it.
-        if (view != MainView.NEARBY) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(3f)
-                    .background(Color(0xFF12171C)),
-            ) {
-                ProximityBanner(banner)
-                ViewToggle(
-                    view = view,
-                    flaggedNearby = flaggedNearby,
-                    flaggedFollowing = followMe.state.flaggedCount,
-                    onSelect = { view = it },
-                )
-            }
+        // Every screen now owns its chrome: Scan, Following and Map each carry
+        // their own status bar and the shared bottom nav, so the old shared
+        // banner-and-tabs block has no screen left that needs it.
+        //
+        // The proximity alert it used to carry is not lost - it moved into the
+        // Map's status light and verdict band, which is the same AlertLevel
+        // rendered in the design system's own language.
+        if (view == MainView.MAP) {
+            MapTopChrome(
+                banner = banner,
+                perKind = inViewPerKind,
+                scanning = radio.scanning,
+                modifier = Modifier.zIndex(3f),
+            )
         }
         Box(
             modifier = Modifier
@@ -689,6 +707,8 @@ fun KatydidScreen() {
                     onLocate = { device -> locateTarget = LocateTarget.of(device) },
                     onOpenMap = { view = MainView.MAP },
                     onOpenFollowing = { view = MainView.FOLLOWING },
+                    stealth = stealth,
+                    onToggleStealth = { stealth = !stealth },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -712,9 +732,31 @@ fun KatydidScreen() {
                     onSend = { followMe.shareReport(context) },
                     onDismissNudge = { followMe.dismissNudge() },
                     onInjectTestSighting = { followMe.injectDebugSighting() },
+                    locationFix = userLocation != null,
+                    onOpenScan = { view = MainView.NEARBY },
+                    onOpenMap = { view = MainView.MAP },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+
+        if (view == MainView.MAP) {
+            MapBottomChrome(
+                onSaveArea = { offlineOpen = true },
+                modifier = Modifier.zIndex(3f),
+            )
+            KatydidBottomNav(
+                items = katydidNavItems(),
+                selectedIndex = 1,
+                onSelect = { index ->
+                    when (index) {
+                        0 -> view = MainView.NEARBY
+                        2 -> view = MainView.FOLLOWING
+                        else -> Unit
+                    }
+                },
+                modifier = Modifier.zIndex(3f),
+            )
         }
     }
 
@@ -736,138 +778,6 @@ fun KatydidScreen() {
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(6f),
-            )
-        }
-    }
-}
-
-/**
- * Map / Nearby / Following switch.
- *
- * A plain segmented control rather than a Material `TabRow`: it needs to sit
- * in one slim strip under the banner without pulling in a tab indicator
- * animation, and the two count badges are easier to place by hand.
- *
- * Three segments now rather than two, which is why the labels got terser and
- * the type a point smaller: "Nearby - 3 flagged" does not fit a third of a
- * phone's width, and a tab that ellipsises its own count is worse than one
- * that shows a bare number.
- */
-@Composable
-private fun ViewToggle(
-    view: MainView,
-    flaggedNearby: Int,
-    flaggedFollowing: Int,
-    onSelect: (MainView) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            // Above the map in the z-order. The MapView is an AndroidView, a
-            // real View in the hierarchy, and without an explicit zIndex it can
-            // end up drawn and hit-tested over Compose content laid out next to
-            // it - which is what made these tabs miss taps until you happened to
-            // hit a dead spot.
-            .zIndex(2f)
-            .background(Color(0xFF12171C))
-            // Swallows taps that land in the bar but between the two segments,
-            // so nothing falls through to the map underneath. No ripple: this
-            // is a backstop, not a control.
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { },
-    ) {
-        ToggleSegment(
-            label = "Map",
-            selected = view == MainView.MAP,
-            onClick = { onSelect(MainView.MAP) },
-            modifier = Modifier.weight(1f),
-        )
-        ToggleSegment(
-            label = if (flaggedNearby > 0) "Nearby · $flaggedNearby" else "Nearby",
-            selected = view == MainView.NEARBY,
-            highlight = flaggedNearby > 0,
-            onClick = { onSelect(MainView.NEARBY) },
-            modifier = Modifier.weight(1f),
-        )
-        ToggleSegment(
-            label = if (flaggedFollowing > 0) "Following · $flaggedFollowing" else "Following",
-            selected = view == MainView.FOLLOWING,
-            highlight = flaggedFollowing > 0,
-            onClick = { onSelect(MainView.FOLLOWING) },
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun ToggleSegment(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    highlight: Boolean = false,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            // 48dp is the Material minimum touch target; the old 40dp strip was
-            // part of why these were fiddly to hit.
-            .height(48.dp)
-            .background(if (selected) Color(0xFF1E262E) else Color(0xFF12171C))
-            .clickable { onClick() },
-    ) {
-        Text(
-            text = label,
-            color = when {
-                highlight && !selected -> Tuning.AmberBanner
-                selected -> Color.White
-                else -> Color.White.copy(alpha = 0.55f)
-            },
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * The Stage 1 banner, now driven by proximity. Colour fades between states so
- * a change reads as a transition rather than a flash.
- */
-@Composable
-private fun ProximityBanner(state: BannerState) {
-    val color by animateColorAsState(targetValue = state.color, label = "bannerColor")
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(96.dp)
-            .background(color),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        ) {
-            Text(
-                text = state.headline,
-                color = Tuning.BannerText,
-                fontSize = if (state.level == AlertLevel.CLEAR) 40.sp else 26.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = state.detail,
-                color = Tuning.BannerText.copy(alpha = 0.85f),
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1287,6 +1197,8 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
     CameraKind.ALPR -> Tuning.LensAlpr
     CameraKind.CAMERA -> Tuning.LensCamera
     CameraKind.GUNSHOT -> Tuning.LensGunshot
+    CameraKind.SPEED -> Tuning.LensSpeed
+    CameraKind.RED_LIGHT -> Tuning.LensRedLight
     CameraKind.OTHER -> Tuning.LensOther
 }
 
@@ -1574,4 +1486,167 @@ private fun hasLocationProvider(context: Context): Boolean {
     val network = runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }
         .getOrDefault(false)
     return gps || network
+}
+
+/**
+ * The kinds that get a count chip and a legend entry, in a fixed order.
+ *
+ * [CameraKind.OTHER] is deliberately absent: "other / unspecified" is the
+ * bucket for nodes whose tagging said nothing useful about the device, and a
+ * count of them would invite reading it as a fifth category of surveillance
+ * rather than as the residue it is. Those points are still drawn on the map in
+ * their own grey.
+ */
+private val MAP_COUNT_KINDS = listOf(
+    CameraKind.ALPR,
+    CameraKind.CAMERA,
+    CameraKind.GUNSHOT,
+    CameraKind.SPEED,
+    CameraKind.RED_LIGHT,
+)
+
+/**
+ * The Map screen's own top chrome.
+ *
+ * Carries the proximity alert that the old shared banner used to: the same
+ * [AlertLevel] drives the status light's halo and, when it is not clear, a
+ * verdict band. In the calm state the band is absent and the screen opens on
+ * what is actually mapped nearby, which is what the user came for - but an
+ * amber or red reading still gets a full-width statement rather than being
+ * demoted to a coloured dot.
+ */
+@Composable
+private fun MapTopChrome(
+    banner: BannerState,
+    perKind: Map<CameraKind, Int>,
+    scanning: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val verdict = when (banner.level) {
+        AlertLevel.RED -> Verdict.ALERT
+        AlertLevel.AMBER -> Verdict.WORTH_A_LOOK
+        else -> Verdict.CLEAR
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(KatydidColors.BackgroundBase)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+    ) {
+        KatydidStatusBar(
+            verdict = verdict,
+            chips = listOf(
+                if (scanning) {
+                    StatusChipSpec("scanning", ChipTone.GREEN)
+                } else {
+                    StatusChipSpec("paused", ChipTone.NEUTRAL)
+                },
+            ),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ScreenTitle(title = "What's mapped near you", subtitle = "")
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Horizontally scrollable so a long label can never clip a count. The
+        // three kinds are always all present, including the zeros.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            for (kind in MAP_COUNT_KINDS) {
+                val count = perKind[kind] ?: 0
+                CountChip(
+                    label = "$count ${kind.shortLabel}",
+                    dotColor = lensColorOf(kind),
+                    zero = count == 0,
+                )
+            }
+        }
+
+        if (verdict != Verdict.CLEAR) {
+            Spacer(modifier = Modifier.height(10.dp))
+            VerdictBand(
+                verdict = verdict,
+                headline = banner.headline,
+                subline = banner.detail,
+            )
+        }
+    }
+}
+
+/**
+ * Legend, the honest coverage line, and the two map actions.
+ *
+ * The coverage line is not decoration. A map of surveillance that shows three
+ * pins reads as "there are three cameras here", and the true statement is "we
+ * know of three" - so the screen says which one it means, every time.
+ */
+@Composable
+private fun MapBottomChrome(
+    onSaveArea: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(KatydidColors.BackgroundBase)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            LegendEntry("Plate reader", lensColorOf(CameraKind.ALPR))
+            LegendEntry("Camera", lensColorOf(CameraKind.CAMERA))
+            LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
+            LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
+            LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = "Shows mapped surveillance only — not every camera is here yet.",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            KatydidGhostButton(
+                label = "Save this area",
+                onClick = onSaveArea,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            KatydidPrimaryButton(
+                label = "Add a camera",
+                icon = R.drawable.ic_pin_plus,
+                // Drawn but not wired: this build has no way to contribute a
+                // point, and a button that opens nothing is worse than one
+                // that is visibly not ready.
+                enabled = false,
+                onClick = { },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "“Add a camera” is drawn but not wired — this build has no way to " +
+                "contribute a point yet.",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontWeight = FontWeight.Normal,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }

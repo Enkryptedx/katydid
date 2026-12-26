@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,11 +71,26 @@ import kotlin.math.sin
 fun StatusLightBadge(
     verdict: Verdict,
     modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val halo = verdict.accent
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(40.dp),
+        modifier = modifier
+            .size(40.dp)
+            // Long-press, not a tap: the gesture this carries (stealth) must
+            // not be reachable by brushing the logo. `pointerInput` rather
+            // than `combinedClickable` so no experimental API is pulled in,
+            // and so a badge with no handler stays entirely inert.
+            .then(
+                if (onLongPress != null) {
+                    Modifier.pointerInput(onLongPress) {
+                        detectTapGestures(onLongPress = { onLongPress() })
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Canvas(modifier = Modifier.size(40.dp)) {
             val outer = size.minDimension / 2f
@@ -192,12 +209,13 @@ fun KatydidStatusBar(
     verdict: Verdict,
     chips: List<StatusChipSpec>,
     modifier: Modifier = Modifier,
+    onBadgeLongPress: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth(),
     ) {
-        StatusLightBadge(verdict = verdict)
+        StatusLightBadge(verdict = verdict, onLongPress = onBadgeLongPress)
         Spacer(modifier = Modifier.width(6.dp))
         KatydidWordmark()
         Spacer(modifier = Modifier.weight(1f))

@@ -30,10 +30,28 @@ import kotlin.math.max
  * `camera;radar`, `gun_shot_detection`, `SC511`, …). Collapsing them here
  * once, at parse time, keeps the free text out of every later scan.
  */
-enum class CameraKind(val label: String, val shortLabel: String) {
+enum class CameraKind(
+    val label: String,
+    val shortLabel: String,
+    /**
+     * Whether this kind may raise the proximity alert.
+     *
+     * False for the two enforcement families. A speed or red-light camera is a
+     * fixed, signposted, entirely lawful piece of road furniture - buzzing
+     * about one would be noise, and worse, it would train the user to ignore
+     * the alert that fires for a plate reader. They are map points for now;
+     * proximity comes later with travel mode.
+     *
+     * [CameraIndex.nearestMeters] is the one place this is enforced, so the
+     * banner, the verdict and the haptic all inherit it from a single rule.
+     */
+    val alerts: Boolean = true,
+) {
     ALPR("Plate reader (ALPR)", "plate readers"),
     CAMERA("Camera", "cameras"),
     GUNSHOT("Gunshot detector", "gunshot detectors"),
+    SPEED("Speed camera", "speed cameras", alerts = false),
+    RED_LIGHT("Red-light camera", "red-light cameras", alerts = false),
     OTHER("Other / unspecified", "other"),
 }
 
@@ -62,6 +80,21 @@ fun classifyCameraType(type: String?): CameraKind {
     ) {
         return CameraKind.GUNSHOT
     }
+    // The two reserved strings the enforcement harvester emits, and ONLY those.
+    //
+    // Matching the full `red_light_camera` / `speed_camera` rather than a
+    // looser `red_light` or `speed` is deliberate and was checked against the
+    // shipped dataset: 377 existing entries carry something speed- or
+    // red-light-ish (`red_light`, `Speed Camera`, `camera;radar`, `traffic`),
+    // and a looser rule would silently move them out of the buckets they have
+    // always been in. Against these exact strings, zero existing entries
+    // reclassify - the two rules can only ever catch rows this app's own
+    // harvester wrote.
+    //
+    // Tested before the generic camera rule below, because both strings
+    // contain the word "camera" and would otherwise be swallowed by it.
+    if (value.contains("red_light_camera")) return CameraKind.RED_LIGHT
+    if (value.contains("speed_camera")) return CameraKind.SPEED
     if (value.contains("camera") || value.contains("webcam") ||
         value.contains("ptz") || value.contains("pan tilt zoom") ||
         value.contains("red_light") || value.contains("traffic")
@@ -70,6 +103,16 @@ fun classifyCameraType(type: String?): CameraKind {
     }
     return CameraKind.OTHER
 }
+
+/**
+ * [CameraKind.alerts] by ordinal.
+ *
+ * A flat array rather than an enum lookup because [CameraIndex.nearestMeters]
+ * touches this once per point on a linear pass over ~200k points, and that pass
+ * runs on every viewport settle.
+ */
+private val KIND_ALERTS: BooleanArray =
+    BooleanArray(CameraKind.entries.size) { CameraKind.entries[it].alerts }
 
 /**
  * One mapped surveillance camera, as drawn on the map.
@@ -177,6 +220,11 @@ class CameraIndex(
         val lonDelta = maxMeters / lonMetersPerDegree(userLat)
         var best = Double.MAX_VALUE
         for (index in lats.indices) {
+            // Enforcement cameras are mapped and drawn but never alert - see
+            // CameraKind.alerts. Skipping them here is what keeps the banner,
+            // the verdict and the haptic computed over exactly the same set of
+            // points as before these two kinds existed.
+            if (!KIND_ALERTS[kinds[index].toInt()]) continue
             if (abs(lats[index] - userLat) > latDelta) continue
             if (longitudeDelta(lons[index], userLon) > lonDelta) continue
             val distance = metersBetween(userLat, userLon, lats[index], lons[index])

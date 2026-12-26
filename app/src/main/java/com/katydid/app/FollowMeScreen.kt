@@ -36,6 +36,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.concurrent.TimeUnit
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import com.katydid.app.design.ChipTone
+import com.katydid.app.design.FootnoteWithIcon
+import com.katydid.app.design.Inter
+import com.katydid.app.design.KatydidBottomNav
+import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidGhostButton
+import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.KatydidStatusBar
+import com.katydid.app.design.OccasionRow
+import com.katydid.app.design.ScreenTitle
+import com.katydid.app.design.SectionLabel
+import com.katydid.app.design.SpaceGrotesk
+import com.katydid.app.design.StatCell
+import com.katydid.app.design.StatusChip
+import com.katydid.app.design.StatusChipSpec
+import com.katydid.app.design.TimelineStrip
+import com.katydid.app.design.Verdict
+import com.katydid.app.design.katydidBackground
+import com.katydid.app.design.katydidNavItems
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * The "Following me" area.
@@ -69,6 +94,10 @@ fun FollowMePanel(
     onSend: () -> Unit,
     onDismissNudge: () -> Unit,
     onInjectTestSighting: () -> Unit,
+    /** Drives the "GPS lock" chip only; this screen asks for no location. */
+    locationFix: Boolean = false,
+    onOpenScan: () -> Unit = {},
+    onOpenMap: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Which sub-screen is showing. Session state: a user who backs out of the
@@ -110,6 +139,7 @@ fun FollowMePanel(
 
             state.enabled == true -> FollowMeWatchList(
                 state = state,
+                locationFix = locationFix,
                 onRelock = onRelock,
                 onDisable = {
                     showingEnable = false
@@ -121,6 +151,8 @@ fun FollowMePanel(
                 onSend = onSend,
                 onDismissNudge = onDismissNudge,
                 onInjectTestSighting = onInjectTestSighting,
+                onOpenScan = onOpenScan,
+                onOpenMap = onOpenMap,
             )
 
             showingLockSetup -> FollowMeLockSetup(
@@ -332,14 +364,16 @@ fun FollowMeEnableScreen(
 /**
  * The watched list.
  *
- * One row per tracker, each saying how many separate occasions it has been seen
- * on and over how long. A flagged row says "may be following you" and
- * immediately qualifies it, because the honest version of this claim has the
- * caveat attached to it rather than two screens away.
+ * Reads top-down as evidence then conclusion: the summary card states how many
+ * separate occasions and over how long, the timeline shows each one (hollow
+ * where there was no position), the occasion list spells them out, and only
+ * then does the screen say "not proof someone's following you, but worth
+ * knowing". The caveat is attached to the claim rather than two screens away.
  */
 @Composable
 private fun FollowMeWatchList(
     state: FollowMeState,
+    locationFix: Boolean,
     onRelock: () -> Unit,
     onDisable: () -> Unit,
     onClearHistory: () -> Unit,
@@ -347,115 +381,264 @@ private fun FollowMeWatchList(
     onSend: () -> Unit,
     onDismissNudge: () -> Unit,
     onInjectTestSighting: () -> Unit,
+    onOpenScan: () -> Unit,
+    onOpenMap: () -> Unit,
 ) {
     var confirmingClear by remember { mutableStateOf(false) }
     var confirmingOff by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Following me",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = if (state.flaggedCount > 0) {
-                            "On · open · ${state.flaggedCount} flagged"
-                        } else {
-                            "On · open · watching"
-                        },
-                        color = if (state.flaggedCount > 0) {
-                            Tuning.AmberBanner
-                        } else {
-                            Color.White.copy(alpha = 0.5f)
-                        },
-                        fontSize = 13.sp,
-                    )
-                }
-                SmallAction(
-                    label = if (confirmingOff) "Confirm off" else "Turn off",
-                    tone = if (confirmingOff) Tuning.RedBanner else Color.White.copy(alpha = 0.3f),
-                    enabled = !state.busy,
-                    onClick = {
-                        if (confirmingOff) onDisable() else confirmingOff = true
-                    },
-                )
-            }
+    // Which tracker the occasion list below is describing. Defaults to the
+    // first, which is the flagged one when there is one, because the store
+    // already sorts flagged to the front.
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val selected = state.trackers.firstOrNull { it.id == selectedId } ?: state.trackers.firstOrNull()
 
-            if (confirmingOff) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Turning this off deletes everything it has saved, and " +
-                        "destroys the key with it. Tap “Confirm off” again to do it.",
-                    color = Tuning.AmberBanner,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-            }
+    val verdict = if (state.flaggedCount > 0) Verdict.ALERT else Verdict.CLEAR
 
-            Spacer(modifier = Modifier.height(8.dp))
-            // Shutting it manually, rather than waiting for the app to leave
-            // the foreground. One tap, no confirm: locking is never the
-            // destructive direction.
-            SmallAction(
-                label = "Lock now",
-                tone = Tuning.LensCamera,
-                enabled = !state.busy,
-                onClick = onRelock,
-            )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(katydidBackground),
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+        ) {
+            item {
+                KatydidStatusBar(
+                    verdict = verdict,
+                    chips = listOf(
+                        StatusChipSpec("unlocked", ChipTone.GREEN),
+                        StatusChipSpec(
+                            if (locationFix) "GPS lock" else "no GPS",
+                            ChipTone.NEUTRAL,
+                        ),
+                    ),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                ScreenTitle(
+                    title = "Following me",
+                    subtitle = "Tags that keep showing up wherever you go.",
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
 
             if (state.nudgeVisible) {
-                Spacer(modifier = Modifier.height(12.dp))
-                FollowMeNudge(
-                    sharing = state.sharing,
-                    onSend = onSend,
-                    onDismiss = onDismissNudge,
-                )
+                item {
+                    FollowMeNudge(
+                        sharing = state.sharing,
+                        onSend = onSend,
+                        onDismiss = onDismissNudge,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            FollowMeSendBlock(
-                state = state,
-                onSend = onSend,
-            )
+            if (state.trackers.isEmpty()) {
+                item {
+                    Text(
+                        text = "No tracker sightings yet.\n\nThis fills in as Katydid hears " +
+                            "trackers while you use it. An empty list means none have been " +
+                            "heard while the app was open — not that none are there.",
+                        color = KatydidColors.TextMuted,
+                        fontFamily = Inter,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                    )
+                }
+            }
 
-            // Debug builds only, and the whole block compiles out of a release
-            // one because BuildConfig.DEBUG is a compile-time constant. The
-            // engine re-checks it too - see FollowMeEngine.injectDebugSighting.
-            if (BuildConfig.DEBUG) {
+            items(state.trackers, key = { it.id }) { tracker ->
+                TrackerSummaryCard(
+                    tracker = tracker,
+                    sightings = state.sightings.filter { it.trackerId == tracker.id },
+                    selected = tracker.id == selected?.id && state.trackers.size > 1,
+                    showSelection = state.trackers.size > 1,
+                    busy = state.busy,
+                    onSelect = { selectedId = tracker.id },
+                    onForget = { onForget(tracker.id) },
+                )
                 Spacer(modifier = Modifier.height(10.dp))
-                SmallAction(
-                    label = "DEBUG: add test tracker",
-                    tone = Tuning.AmberBanner,
-                    enabled = !state.busy,
-                    onClick = onInjectTestSighting,
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = "Debug builds only. Writes one synthetic Apple Find My tag " +
-                        "with ${Tuning.FOLLOW_MIN_WINDOWS}+ occasions over more than " +
-                        "${minutesOf(Tuning.FOLLOW_MIN_SPAN_MS)} minutes, so it crosses " +
-                        "the real threshold and “Send somewhere safe” switches on. " +
-                        "Clear history removes it.",
-                    color = Tuning.AmberBanner.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF181F26))
-                    .padding(10.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val occasions = selected
+                ?.let { t -> state.sightings.filter { it.trackerId == t.id }.sortedBy { it.atMs } }
+                .orEmpty()
+
+            if (occasions.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SectionLabel(
+                        if (state.trackers.size > 1) {
+                            "Every time ${selected?.type?.label ?: "it"} was near you"
+                        } else {
+                            "Every time it was near you"
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                items(occasions, key = { "occ:" + it.trackerId + ":" + it.atMs }) { sighting ->
+                    val placed = sighting.latitude != null && sighting.longitude != null
+                    OccasionRow(
+                        time = occasionTime(sighting.atMs),
+                        place = placeOf(sighting),
+                        // Per-occasion closeness is deliberately not recorded —
+                        // see placeOf. What we can honestly say is whether the
+                        // occasion carried a position or was only heard.
+                        closeness = if (placed) "located" else "heard",
+                        placed = placed,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Seen near you repeatedly — not proof someone's following you, " +
+                        "but worth knowing.",
+                    color = KatydidColors.TextMuted,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            item {
+                KatydidPrimaryButton(
+                    label = when {
+                        state.sharing -> "Preparing…"
+                        else -> "Send somewhere safe"
+                    },
+                    icon = R.drawable.ic_send,
+                    enabled = state.canSend && !state.sharing && !state.busy,
+                    onClick = onSend,
+                )
+                if (!state.canSend) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Nothing flagged yet, so there is nothing to send. This " +
+                            "switches on when a tracker crosses the threshold.",
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                state.shareError?.let { message ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = message,
+                        color = KatydidColors.Amber,
+                        fontFamily = Inter,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(9.dp))
+                if (confirmingClear) {
+                    Text(
+                        text = "This wipes every sighting. Tap “Confirm clear” again to do it.",
+                        color = KatydidColors.Amber,
+                        fontFamily = Inter,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                KatydidGhostButton(
+                    label = when {
+                        state.busy -> "Working…"
+                        confirmingClear -> "Confirm clear"
+                        else -> "Clear history"
+                    },
+                    tone = if (confirmingClear) KatydidColors.Red else KatydidColors.TextPrimary,
+                    enabled = !state.busy,
+                    onClick = {
+                        if (confirmingClear) {
+                            confirmingClear = false
+                            onClearHistory()
+                        } else {
+                            confirmingClear = true
+                        }
+                    },
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            // Lock / turn off. Kept from the previous build: locking is never
+            // the destructive direction, turning off destroys the key.
+            item {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    KatydidGhostButton(
+                        label = "Lock now",
+                        enabled = !state.busy,
+                        onClick = onRelock,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(9.dp))
+                    KatydidGhostButton(
+                        label = if (confirmingOff) "Confirm off" else "Turn off",
+                        tone = if (confirmingOff) KatydidColors.Red else KatydidColors.TextMuted,
+                        enabled = !state.busy,
+                        onClick = {
+                            if (confirmingOff) onDisable() else confirmingOff = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (confirmingOff) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Turning this off deletes everything it has saved, and " +
+                            "destroys the key with it. Tap “Confirm off” again to do it.",
+                        color = KatydidColors.Amber,
+                        fontFamily = Inter,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            // Debug builds only; the whole block compiles out of a release one
+            // because BuildConfig.DEBUG is a compile-time constant.
+            if (BuildConfig.DEBUG) {
+                item {
+                    KatydidGhostButton(
+                        label = "DEBUG: add test tracker",
+                        tone = KatydidColors.Amber,
+                        enabled = !state.busy,
+                        onClick = onInjectTestSighting,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
+
+            // The honest limits. Every one changes what an empty list means.
+            item {
+                val shape = RoundedCornerShape(15.dp)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(KatydidColors.CardSurface)
+                        .border(1.dp, KatydidColors.CardBorder, shape)
+                        .padding(13.dp),
+                ) {
                     FollowMeNote(
                         "A tracker is flagged after it turns up on " +
                             "${Tuning.FOLLOW_MIN_WINDOWS} or more separate occasions " +
@@ -466,9 +649,7 @@ private fun FollowMeWatchList(
                         "Only works while Katydid is open. A tracker following you " +
                             "while your phone is in your pocket will not be seen.",
                     )
-                    FollowMeNote(
-                        FollowMeCrypto.describe(state.backing),
-                    )
+                    FollowMeNote(FollowMeCrypto.describe(state.backing))
                     FollowMeNote(
                         "This closes again whenever you leave Katydid, so someone " +
                             "picking up your unlocked phone cannot simply open the tab.",
@@ -480,182 +661,262 @@ private fun FollowMeWatchList(
                         )
                     }
                 }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (state.trackers.isEmpty()) {
-            Box(
-                contentAlignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
-            ) {
-                Text(
-                    text = "No tracker sightings yet.\n\nThis fills in as Katydid hears " +
-                        "trackers while you use it. An empty list means none have been " +
-                        "heard while the app was open — not that none are there.",
-                    color = Color.White.copy(alpha = 0.45f),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center,
+                Spacer(modifier = Modifier.height(16.dp))
+                FootnoteWithIcon(
+                    icon = R.drawable.ic_lock,
+                    text = "Encrypted on this phone · auto-locks when you leave",
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            ) {
-                items(state.trackers, key = { it.id }) { tracker ->
-                    WatchedTrackerCard(
-                        tracker = tracker,
-                        busy = state.busy,
-                        onForget = { onForget(tracker.id) },
-                    )
+        }
+
+        KatydidBottomNav(
+            items = katydidNavItems(),
+            selectedIndex = 2,
+            onSelect = { index ->
+                when (index) {
+                    0 -> onOpenScan()
+                    1 -> onOpenMap()
+                    else -> Unit
                 }
-            }
-        }
-
-        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-            if (confirmingClear) {
-                Text(
-                    text = "This wipes every sighting. Tap “Confirm clear” again to do it.",
-                    color = Tuning.AmberBanner,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-            PrimaryButton(
-                label = when {
-                    state.busy -> "Working…"
-                    confirmingClear -> "Confirm clear"
-                    else -> "Clear history"
-                },
-                onClick = {
-                    if (state.busy) return@PrimaryButton
-                    if (confirmingClear) {
-                        confirmingClear = false
-                        onClearHistory()
-                    } else {
-                        confirmingClear = true
-                    }
-                },
-                tone = if (confirmingClear) Tuning.RedBanner else Color.White.copy(alpha = 0.3f),
-            )
-        }
+            },
+        )
     }
 }
 
 /**
- * One watched tracker.
+ * One watched tracker, as the summary card.
  *
  * The counts come first and the verdict second, so the user reads the evidence
- * before the label rather than being handed a conclusion to trust. "3 occasions
- * over 47 minutes" is something they can check against their own memory of
+ * before the label rather than being handed a conclusion to trust. "5 times
+ * over 52 minutes" is something they can check against their own memory of
  * where they have been; "may be following you" is only ever a reading of it.
  */
 @Composable
-private fun WatchedTrackerCard(
+private fun TrackerSummaryCard(
     tracker: WatchedTracker,
+    sightings: List<FollowMeLog.Record.Sighting>,
+    selected: Boolean,
+    showSelection: Boolean,
     busy: Boolean,
+    onSelect: () -> Unit,
     onForget: () -> Unit,
 ) {
     var confirming by remember { mutableStateOf(false) }
-    val accent = if (tracker.flagged) Tuning.FollowFlagged else Tuning.FollowWatching
+    val accent = if (tracker.flagged) KatydidColors.Amber else KatydidColors.TextDimmer
+    val shape = RoundedCornerShape(17.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (tracker.flagged) Color(0xFF241518) else Color(0xFF161C22))
-            .padding(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 3.dp)
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(accent),
+            .clip(shape)
+            .background(if (tracker.flagged) KatydidColors.AmberTint else KatydidColors.CardSurface)
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (tracker.flagged) accent.copy(alpha = 0.45f) else KatydidColors.CardBorder,
+                shape,
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            .then(if (showSelection) Modifier.clickable { onSelect() } else Modifier)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_tag),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = tracker.type.label,
-                    color = if (tracker.flagged) Color(0xFFFF9FA8) else Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = if (tracker.flagged) FontWeight.Bold else FontWeight.Normal,
+                    color = KatydidColors.TextPrimary,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = tracker.shortId,
-                    color = Color.White.copy(alpha = 0.55f),
+                    text = "ID ${tracker.shortId}",
+                    color = KatydidColors.TextMuted,
+                    fontFamily = Inter,
                     fontSize = 12.sp,
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = occasionsLine(tracker),
-                    color = Color.White.copy(alpha = 0.75f),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-                Text(
-                    text = "Last seen ${agoOf(tracker.lastSeenMs)}",
-                    color = Color.White.copy(alpha = 0.45f),
-                    fontSize = 11.sp,
-                )
-
-                if (tracker.flagged) {
-                    Spacer(modifier = Modifier.height(7.dp))
-                    Text(
-                        text = "May be following you — best-effort, not proof.",
-                        color = Color(0xFFFF9FA8),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 17.sp,
-                    )
-                    Text(
-                        text = "A tracker can turn up repeatedly for innocent reasons: " +
-                            "a neighbour on the same commute, a tag in a bag on the same " +
-                            "bus. This says the pattern is there, not that someone put " +
-                            "it there.",
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                    )
-                } else {
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = "Not flagged — below the threshold so far.",
-                        color = Color.White.copy(alpha = 0.45f),
-                        fontSize = 11.sp,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                SmallAction(
-                    label = if (confirming) "Confirm delete" else "Delete this tracker",
-                    tone = if (confirming) Tuning.RedBanner else Color.White.copy(alpha = 0.28f),
-                    enabled = !busy,
-                    onClick = {
-                        if (confirming) {
-                            confirming = false
-                            onForget()
-                        } else {
-                            confirming = true
-                        }
-                    },
+                    maxLines = 1,
                 )
             }
+            if (tracker.flagged) {
+                Spacer(modifier = Modifier.width(8.dp))
+                StatusChip(label = "Flagged", tone = ChipTone.AMBER)
+            }
         }
+
+        Spacer(modifier = Modifier.height(13.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(KatydidColors.BackgroundBase.copy(alpha = 0.55f))
+                .padding(vertical = 11.dp),
+        ) {
+            StatCell(
+                value = tracker.windows.toString(),
+                label = "times",
+                tone = accent,
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                value = minutesOf(tracker.spanMs).toString(),
+                label = "minutes",
+                tone = accent,
+                modifier = Modifier.weight(1f),
+            )
+            StatCell(
+                value = movedWithYou(sightings),
+                label = "moved with you",
+                tone = accent,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        TimelineStrip(
+            hasFix = sightings.sortedBy { it.atMs }
+                .map { it.latitude != null && it.longitude != null },
+            tone = accent,
+        )
+
+        Spacer(modifier = Modifier.height(7.dp))
+
+        Text(
+            text = "first seen ${occasionTime(tracker.firstSeenMs)} · " +
+                "last seen ${occasionTime(tracker.lastSeenMs)} · hollow = no location",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (tracker.flagged) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "May be following you — best-effort, not proof.",
+                color = accent,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
+            Text(
+                text = "A tracker can turn up repeatedly for innocent reasons: a " +
+                    "neighbour on the same commute, a tag in a bag on the same bus. " +
+                    "This says the pattern is there, not that someone put it there.",
+                color = KatydidColors.TextMuted,
+                fontFamily = Inter,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Not flagged — below the threshold so far.",
+                color = KatydidColors.TextDimmer,
+                fontFamily = Inter,
+                fontSize = 11.sp,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        SmallAction(
+            label = if (confirming) "Confirm delete" else "Delete this tracker",
+            tone = if (confirming) KatydidColors.Red else KatydidColors.TextFaint,
+            enabled = !busy,
+            onClick = {
+                if (confirming) {
+                    confirming = false
+                    onForget()
+                } else {
+                    confirming = true
+                }
+            },
+        )
     }
 }
+
+/**
+ * Local wall-clock time, e.g. "2:14 PM".
+ *
+ * Deliberately local and deliberately not the evidence report's format: the
+ * report anchors every time to UTC because it is handed to a third party who
+ * cannot be assumed to share a timezone, whereas this screen is read by the
+ * person who was there, for whom "2:14 PM" is the only version that means
+ * anything.
+ */
+private fun occasionTime(atMs: Long): String =
+    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(atMs))
+
+/**
+ * Where an occasion happened, in the only terms this app can honestly use.
+ *
+ * **There is no street name here and there cannot be one.** Turning a
+ * coordinate into "Oak St & 3rd" needs a geocoder, every geocoder is a network
+ * service, and sending the user's positions to one would break the single
+ * promise this whole app is built on. So a placed occasion shows its own
+ * coordinate and an unplaced one says so plainly.
+ *
+ * Precision is trimmed to four decimals — roughly 11 m, which is finer than
+ * the fix itself and keeps the row readable.
+ */
+private fun placeOf(sighting: FollowMeLog.Record.Sighting): String {
+    val lat = sighting.latitude
+    val lon = sighting.longitude
+    return if (lat != null && lon != null) {
+        String.format(Locale.US, "%.4f, %.4f", lat, lon)
+    } else {
+        "no location fix"
+    }
+}
+
+/**
+ * Whether the tracker actually travelled with the user, or merely sat where it
+ * was first heard.
+ *
+ * Answers **"unknown" rather than "no"** when fewer than two occasions carried
+ * a position — a tracker seen five times with no fixes has not been shown to
+ * stay put, it has simply not been observed moving, and those are different
+ * claims. Display only: nothing here feeds the flagging decision.
+ */
+private fun movedWithYou(sightings: List<FollowMeLog.Record.Sighting>): String {
+    val placed = sightings.filter { it.latitude != null && it.longitude != null }
+    if (placed.size < 2) return "unknown"
+    val lats = placed.mapNotNull { it.latitude }
+    val lons = placed.mapNotNull { it.longitude }
+    // Rough metres: 111_320 m per degree of latitude, scaled for longitude.
+    val latSpan = (lats.max() - lats.min()) * 111_320.0
+    val midLat = Math.toRadians((lats.max() + lats.min()) / 2.0)
+    val lonSpan = (lons.max() - lons.min()) * 111_320.0 * kotlin.math.cos(midLat)
+    val moved = kotlin.math.hypot(latSpan, lonSpan) > MOVED_THRESHOLD_METERS
+    return if (moved) "yes" else "no"
+}
+
+/**
+ * How far apart two occasions must be before the tracker counts as having
+ * moved with the user. Set well above a typical GPS error so a stationary tag
+ * jittering between fixes is not reported as travelling.
+ */
+private const val MOVED_THRESHOLD_METERS = 150.0
+
 
 /**
  * "Seen on 3 separate occasions over 47 minutes".
