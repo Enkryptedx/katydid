@@ -52,6 +52,7 @@ import com.katydid.app.design.Verdict
 import com.katydid.app.design.VerdictBand
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
+import com.katydid.app.design.KatydidGhostButton
 import com.katydid.app.design.nightVision
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -191,6 +192,10 @@ fun NearbyDevicesPanel(
     /** Bumped when the owner's list changes, so the verdict recomputes. */
     mineRevision: Int = 0,
     myDeviceEntries: List<MyDeviceEntry> = emptyList(),
+    /** Expiry of an active snooze for this device key, or null. */
+    snoozedUntil: (String) -> Long? = { null },
+    onMarkMine: (DetectedDevice) -> Unit = {},
+    onSnoozeDevice: (String) -> Unit = {},
     onUnmarkMine: (String) -> Unit = {},
     onForgetAllMine: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -331,10 +336,15 @@ fun NearbyDevicesPanel(
                     // Recomputed through mineRevision so a mark made on the
                     // Locate screen is reflected the moment the user comes back.
                     suppressedNow = mineRevision.let { suppressed(device.key) },
+                    isMine = mineRevision.let { myDeviceEntries.any { it.id == device.key } },
+                    snoozedUntilMs = mineRevision.let { snoozedUntil(device.key) },
                     onToggle = {
                         expandedCards[device.key] = expandedCards[device.key] != true
                     },
                     onLocate = { onLocate(device) },
+                    onMarkMine = { onMarkMine(device) },
+                    onUnmarkMine = { onUnmarkMine(device.key) },
+                    onSnooze = { onSnoozeDevice(device.key) },
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -522,6 +532,89 @@ private fun HowThisWorksRow(
             }
         }
     }
+}
+
+/**
+ * "This one's mine" and "Snooze 1 hour", as a pair.
+ *
+ * Lives next to the flag rather than on Locate. Locate is for walking towards
+ * a device; this is for deciding you do not need to. A user looking at "Worth
+ * a look" on their own porch camera should be able to retire it from the row
+ * that just told them about it, without first entering a hunting mode for
+ * something sitting in plain sight.
+ *
+ * Shared verbatim with the Following me tracker card via [mineLabel] and
+ * [snoozeLabel], so the same action cannot end up worded two ways.
+ */
+@Composable
+fun OwnershipActions(
+    isMine: Boolean,
+    snoozedUntilMs: Long?,
+    onMarkMine: () -> Unit,
+    onUnmarkMine: () -> Unit,
+    onSnooze: () -> Unit,
+    showSnooze: Boolean = true,
+) {
+    val snoozeMinutes = snoozedUntilMs
+        ?.let { ((it - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0) }
+
+    Column {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            KatydidGhostButton(
+                label = mineLabel(isMine),
+                tone = if (isMine) KatydidColors.Green else KatydidColors.TextPrimary,
+                onClick = if (isMine) onUnmarkMine else onMarkMine,
+                modifier = Modifier.weight(1f),
+            )
+            if (showSnooze) {
+                Spacer(modifier = Modifier.width(9.dp))
+                KatydidGhostButton(
+                    label = snoozeLabel(isMine, snoozeMinutes),
+                    tone = if (snoozeMinutes != null) {
+                        KatydidColors.Green
+                    } else {
+                        KatydidColors.TextPrimary
+                    },
+                    // A device already claimed as the user's own is suppressed
+                    // permanently, so a snooze on top of it changes nothing.
+                    enabled = !isMine && snoozeMinutes == null,
+                    onClick = onSnooze,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = when {
+                isMine ->
+                    "Yours, so it no longer counts toward any alert. Still detected " +
+                        "and still listed — only the verdict ignores it."
+
+                snoozeMinutes != null ->
+                    "Quiet for the rest of the hour, then it can flag again."
+
+                else ->
+                    "Stored on this phone only, encrypted, never sent anywhere. " +
+                        "Undo any time under “My devices”."
+            },
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontWeight = FontWeight.Normal,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+        )
+    }
+}
+
+/** One wording for the claim action, wherever it appears. */
+fun mineLabel(isMine: Boolean): String =
+    if (isMine) "Mine · tap to undo" else "This one's mine"
+
+/** One wording for the snooze action, wherever it appears. */
+fun snoozeLabel(isMine: Boolean, snoozeMinutes: Long?): String = when {
+    isMine -> "Snooze n/a"
+    snoozeMinutes != null -> "Snoozed · ${snoozeMinutes}m"
+    else -> "Snooze 1 hour"
 }
 
 /**
@@ -773,8 +866,13 @@ private fun ScanDeviceCard(
     device: DetectedDevice,
     expanded: Boolean,
     suppressedNow: Boolean,
+    isMine: Boolean,
+    snoozedUntilMs: Long?,
     onToggle: () -> Unit,
     onLocate: () -> Unit,
+    onMarkMine: () -> Unit,
+    onUnmarkMine: () -> Unit,
+    onSnooze: () -> Unit,
 ) {
     val visual = visualFor(device)
     // Still flagged. The row keeps saying what the signature said; only the
@@ -826,6 +924,24 @@ private fun ScanDeviceCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 FindThisButton(accent = visual.accent, onClick = onLocate)
+
+                // Disowning a device belongs here, where the user is looking
+                // at the flag, rather than on Locate - someone who opened the
+                // hot/cold meter has already decided to go and find the thing.
+                //
+                // Offered for anything flagged, and for anything already
+                // suppressed so a mark made by mistake can be undone from the
+                // same place it was made.
+                if (flagged || suppressedNow) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OwnershipActions(
+                        isMine = isMine,
+                        snoozedUntilMs = snoozedUntilMs,
+                        onMarkMine = onMarkMine,
+                        onUnmarkMine = onUnmarkMine,
+                        onSnooze = onSnooze,
+                    )
+                }
             }
         }
     }

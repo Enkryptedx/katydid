@@ -96,6 +96,11 @@ fun FollowMePanel(
     onInjectTestSighting: () -> Unit,
     /** Drives the "GPS lock" chip only; this screen asks for no location. */
     locationFix: Boolean = false,
+    /** The owner's whitelist, so a tracker can be claimed from its own card. */
+    isMine: (String) -> Boolean = { false },
+    mineRevision: Int = 0,
+    onMarkMine: (WatchedTracker) -> Unit = {},
+    onUnmarkMine: (String) -> Unit = {},
     onOpenScan: () -> Unit = {},
     onOpenMap: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -140,6 +145,10 @@ fun FollowMePanel(
             state.enabled == true -> FollowMeWatchList(
                 state = state,
                 locationFix = locationFix,
+                isMine = isMine,
+                mineRevision = mineRevision,
+                onMarkMine = onMarkMine,
+                onUnmarkMine = onUnmarkMine,
                 onRelock = onRelock,
                 onDisable = {
                     showingEnable = false
@@ -374,6 +383,10 @@ fun FollowMeEnableScreen(
 private fun FollowMeWatchList(
     state: FollowMeState,
     locationFix: Boolean,
+    isMine: (String) -> Boolean,
+    mineRevision: Int,
+    onMarkMine: (WatchedTracker) -> Unit,
+    onUnmarkMine: (String) -> Unit,
     onRelock: () -> Unit,
     onDisable: () -> Unit,
     onClearHistory: () -> Unit,
@@ -459,8 +472,11 @@ private fun FollowMeWatchList(
                     selected = tracker.id == selected?.id && state.trackers.size > 1,
                     showSelection = state.trackers.size > 1,
                     busy = state.busy,
+                    isMine = mineRevision.let { isMine(tracker.id) },
                     onSelect = { selectedId = tracker.id },
                     onForget = { onForget(tracker.id) },
+                    onMarkMine = { onMarkMine(tracker) },
+                    onUnmarkMine = { onUnmarkMine(tracker.id) },
                 )
                 Spacer(modifier = Modifier.height(10.dp))
             }
@@ -703,8 +719,11 @@ private fun TrackerSummaryCard(
     selected: Boolean,
     showSelection: Boolean,
     busy: Boolean,
+    isMine: Boolean,
     onSelect: () -> Unit,
     onForget: () -> Unit,
+    onMarkMine: () -> Unit,
+    onUnmarkMine: () -> Unit,
 ) {
     var confirming by remember { mutableStateOf(false) }
     val accent = if (tracker.flagged) KatydidColors.Amber else KatydidColors.TextDimmer
@@ -841,6 +860,26 @@ private fun TrackerSummaryCard(
                 fontSize = 11.sp,
             )
         }
+
+        // Claiming the tracker sits above deleting it, because they are not
+        // alternatives and the quieter one is almost always what the user
+        // wants. Deleting clears the record and the tracker simply starts
+        // accumulating occasions again from zero; claiming it stops it
+        // counting toward the verdict at all. Without both on screen together,
+        // "delete" reads as "make this stop", which it does not.
+        Spacer(modifier = Modifier.height(12.dp))
+        OwnershipActions(
+            isMine = isMine,
+            snoozedUntilMs = null,
+            onMarkMine = onMarkMine,
+            onUnmarkMine = onUnmarkMine,
+            onSnooze = { },
+            // No snooze here. A tracker reaches this card by having recurred
+            // over tens of minutes, so an hour of quiet would elapse before it
+            // could say anything again - the honest choices are "this is mine"
+            // or leave it alone.
+            showSnooze = false,
+        )
 
         Spacer(modifier = Modifier.height(10.dp))
         SmallAction(

@@ -85,13 +85,6 @@ fun LocateDeviceScreen(
     reading: LocateReading?,
     vibrator: Vibrator?,
     onClose: () -> Unit,
-    /** True when this device is already on the owner's list. */
-    isMine: Boolean = false,
-    /** Expiry of an active snooze, or null when not snoozed. */
-    snoozedUntilMs: Long? = null,
-    onMarkMine: () -> Unit = {},
-    onUnmarkMine: () -> Unit = {},
-    onSnooze: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // On by default: the whole point of the haptic is that it works with the
@@ -218,53 +211,17 @@ fun LocateDeviceScreen(
                     enabled = false,
                     onClick = { },
                 )
-                Spacer(modifier = Modifier.size(9.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    val snoozeMinutes = snoozedUntilMs
-                        ?.let { ((it - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0) }
-                    KatydidGhostButton(
-                        label = when {
-                            isMine -> "Snooze n/a"
-                            snoozeMinutes != null -> "Snoozed · ${snoozeMinutes}m"
-                            else -> "Snooze 1 hour"
-                        },
-                        tone = if (snoozeMinutes != null) {
-                            KatydidColors.Green
-                        } else {
-                            KatydidColors.TextPrimary
-                        },
-                        // A device already claimed as the user's own is
-                        // suppressed permanently, so a snooze on top of it
-                        // would be a control that changes nothing.
-                        enabled = !isMine && snoozeMinutes == null,
-                        onClick = onSnooze,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.size(9.dp))
-                    KatydidGhostButton(
-                        label = if (isMine) "Mine · tap to undo" else "This one's mine",
-                        tone = if (isMine) KatydidColors.Green else KatydidColors.TextPrimary,
-                        onClick = if (isMine) onUnmarkMine else onMarkMine,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = when {
-                        isMine ->
-                            "Marked as yours, so it no longer counts toward any alert. " +
-                                "It is still detected and still listed — only the verdict " +
-                                "ignores it. Remove it here or under “My devices” on Scan."
-
-                        snoozedUntilMs != null ->
-                            "Quiet for the rest of the hour, then it can flag again. " +
-                                "Still detected and still listed in the meantime."
-
-                        else ->
-                            "“This one's mine” stores this device on this phone only, " +
-                                "encrypted, and never sends it anywhere. “Watch under " +
-                                "Following me” is a separate feature and is not wired yet."
-                    },
+                    // Locate is for physically finding a device, not for
+                    // disowning one. "This one's mine" and "Snooze" used to
+                    // live here and have moved to where the user actually
+                    // meets the flag - the Scan device card and the Following
+                    // me tracker card - because a user who has opened the
+                    // hot/cold meter has already decided to go and look for it.
+                    text = "“Watch under Following me” is a separate feature and is not " +
+                        "wired yet. To stop your own gear flagging, use “This one's mine” " +
+                        "on the device card in Scan or on the tracker in Following me.",
                     color = KatydidColors.TextFaint,
                     fontFamily = Inter,
                     fontWeight = FontWeight.Normal,

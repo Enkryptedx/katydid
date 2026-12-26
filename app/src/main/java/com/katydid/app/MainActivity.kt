@@ -724,6 +724,14 @@ fun KatydidScreen() {
                     suppressed = { key -> myDevices.isSuppressed(key) },
                     mineRevision = myDevices.revision,
                     myDeviceEntries = myDevices.entries,
+                    snoozedUntil = { key -> myDevices.snoozedUntil(key) },
+                    onMarkMine = { device ->
+                        myDevices.mark(
+                            device.key,
+                            device.match?.label ?: unknownLabelFor(device.kind),
+                        )
+                    },
+                    onSnoozeDevice = { key -> myDevices.snooze(key) },
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
                     disclaimerExpanded = disclaimerExpanded,
@@ -762,6 +770,15 @@ fun KatydidScreen() {
                     // the GPS chip and the bottom nav stays as it was.
                     onInjectTestSighting = { DebugTestTracker.inject(followMe) },
                     locationFix = userLocation != null,
+                    // A tracker can be claimed from the card that flagged it.
+                    // Deleting the record only resets the count; claiming it is
+                    // what stops it counting toward the verdict at all.
+                    isMine = { id -> myDevices.isMine(id) },
+                    mineRevision = myDevices.revision,
+                    onMarkMine = { tracker ->
+                        myDevices.mark(tracker.id, tracker.type.label)
+                    },
+                    onUnmarkMine = { id -> myDevices.unmark(id) },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
                     modifier = Modifier.fillMaxSize(),
@@ -804,13 +821,6 @@ fun KatydidScreen() {
                 reading = radio.locateReading,
                 vibrator = vibrator,
                 onClose = { locateTarget = null },
-                // Reading `revision` here is what makes the two buttons swap
-                // label the instant they are tapped.
-                isMine = myDevices.revision.let { myDevices.isMine(target.key) },
-                snoozedUntilMs = myDevices.revision.let { myDevices.snoozedUntil(target.key) },
-                onMarkMine = { myDevices.mark(target.key, target.label) },
-                onUnmarkMine = { myDevices.unmark(target.key) },
-                onSnooze = { myDevices.snooze(target.key) },
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(6f),
