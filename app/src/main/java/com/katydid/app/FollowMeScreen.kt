@@ -614,8 +614,13 @@ private fun FollowMeWatchList(
             }
 
             // Debug builds only; the whole block compiles out of a release one
-            // because BuildConfig.DEBUG is a compile-time constant.
-            if (BuildConfig.DEBUG) {
+            // Gated on DebugTestTracker.AVAILABLE rather than
+            // BuildConfig.DEBUG so the control and the behaviour it triggers
+            // are governed by the same switch: in a release build the injector
+            // is not merely disabled, it is a different source file that does
+            // nothing, and this constant is false in that same file. They
+            // cannot drift apart into a visible button that does nothing.
+            if (DebugTestTracker.AVAILABLE) {
                 item {
                     KatydidGhostButton(
                         label = "DEBUG: add test tracker",

@@ -731,7 +731,11 @@ fun KatydidScreen() {
                     // than to a fresh Katydid outside it.
                     onSend = { followMe.shareReport(context) },
                     onDismissNudge = { followMe.dismissNudge() },
-                    onInjectTestSighting = { followMe.injectDebugSighting() },
+                    // Both sides of the rebase: the injector now comes from
+                    // the variant-specific DebugTestTracker (absent entirely
+                    // from a release build), and the reskin's own wiring for
+                    // the GPS chip and the bottom nav stays as it was.
+                    onInjectTestSighting = { DebugTestTracker.inject(followMe) },
                     locationFix = userLocation != null,
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },

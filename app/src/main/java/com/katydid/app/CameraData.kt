@@ -75,8 +75,25 @@ fun classifyCameraType(type: String?): CameraKind {
     if (value.contains("alpr") || value.contains("alrp") || value.contains("anpr")) {
         return CameraKind.ALPR
     }
+    // Acoustic gunshot detection, across the spellings OSM actually carries
+    // plus the near-misses it plausibly will.
+    //
+    // Measured against the shipped dataset before and after: the five
+    // additions below move ZERO existing entries, because none of those
+    // spellings is present yet. They are here so the next harvest does not
+    // quietly drop a detector into "other" over a hyphen - `shot_spotter`,
+    // `gun-shot_detector` and `gunfire_locator` are all one editor's keystroke
+    // away from the forms already in the file.
+    //
+    // Note what is NOT here: a bare "microphone". Two entries carry it, and a
+    // microphone is not necessarily a gunshot detector - it could be an
+    // intercom or a weather station. Guessing would put two unknown devices
+    // into a category that implies acoustic surveillance of a specific kind.
     if (value.contains("gunshot") || value.contains("gun_shot") ||
-        value.contains("gun shot") || value.contains("shotspotter")
+        value.contains("gun shot") || value.contains("gun-shot") ||
+        value.contains("shotspotter") || value.contains("shot_spotter") ||
+        value.contains("shot spotter") || value.contains("gunfire") ||
+        value.contains("acoustic_detection")
     ) {
         return CameraKind.GUNSHOT
     }

@@ -214,10 +214,10 @@ class FollowMeState {
 @Stable
 class FollowMeEngine(
     context: Context,
-    private val scope: CoroutineScope,
+    internal val scope: CoroutineScope,
 ) {
     private val appContext = context.applicationContext
-    private val log = FollowMeLog(appContext)
+    internal val log = FollowMeLog(appContext)
     val state = FollowMeState()
 
     /**
@@ -230,7 +230,7 @@ class FollowMeEngine(
      * encounter is evidence whether or not the map can show it.
      */
     @Volatile
-    private var lastLocation: Location? = null
+    internal var lastLocation: Location? = null
 
     /**
      * The most recent NON-null fix, kept only for the debug injector.
@@ -249,7 +249,7 @@ class FollowMeEngine(
      * nothing on the real sighting path ever looks at it.
      */
     @Volatile
-    private var debugLastKnownFix: Location? = null
+    internal var debugLastKnownFix: Location? = null
 
     /** Guards both collections below against the radio-callback threads. */
     private val lock = Any()
@@ -490,80 +490,6 @@ class FollowMeEngine(
     }
 
     /**
-     * Writes a synthetic tracker that crosses the flag threshold. Debug only.
-     *
-     * ## Why this exists
-     *
-     * The end of this feature - generating the PDF and handing it to the share
-     * sheet - can only be reached once something is actually flagged, and
-     * flagging honestly requires a real separated tag near the phone for over
-     * half an hour. That makes the last and most important screen in the
-     * feature the one nobody can look at on demand, which is how a broken
-     * export ships unnoticed.
-     *
-     * ## What it does not do
-     *
-     * It does not touch the detection criteria. The records it writes go in
-     * through the same [FollowMeLog.append] as every real sighting and are then
-     * judged by the same unmodified [summarise] thresholds - the tracker is
-     * flagged because it genuinely satisfies
-     * [Tuning.FOLLOW_MIN_WINDOWS] and [Tuning.FOLLOW_MIN_SPAN_MS], not because
-     * anything was waived for it. So what the test exercises is the real
-     * pipeline, and "Send somewhere safe" lighting up afterwards is evidence
-     * that the real path works.
-     *
-     * It is also an ordinary record in every other respect: it sits in the
-     * encrypted log, needs the secret like everything else, is wiped by "Clear
-     * history", and ages out after [Tuning.FOLLOW_RETENTION_MS] on its own.
-     *
-     * ## The gate
-     *
-     * [BuildConfig.DEBUG] is checked here *and* at the call site. The caller's
-     * check is what keeps the control off the screen; this one is what makes
-     * the capability absent from a release build even if a future edit forgets
-     * the first.
-     */
-    fun injectDebugSighting() {
-        if (!BuildConfig.DEBUG) return
-        if (state.enabled != true || !log.unlocked || state.busy) return
-
-        state.busy = true
-        scope.launch {
-            val now = System.currentTimeMillis()
-            // Live fix if there is one, otherwise the last real fix this
-            // session saw. If neither exists the occasions carry no position
-            // at all - which is what the report already renders honestly as
-            // "no position fix" - rather than a made-up coordinate.
-            val fix = lastLocation ?: debugLastKnownFix
-            val baseLat = fix?.latitude
-            val baseLon = fix?.longitude
-            val sightings = (0 until DEBUG_OCCASIONS).map { i ->
-                // Oldest first, ending a couple of minutes ago. Spaced well
-                // past the window size so each lands in a distinct bucket, and
-                // spanning comfortably more than the minimum.
-                val at = now - DEBUG_NEWEST_AGE_MS -
-                    ((DEBUG_OCCASIONS - 1 - i) * DEBUG_GAP_MS)
-                // One occasion deliberately carries no position, so the report
-                // and the map both get their "no fix" path exercised rather
-                // than only the happy one. A null base does the same for all
-                // of them, via the safe call below.
-                val blind = i == DEBUG_BLIND_INDEX
-                FollowMeLog.Record.Sighting(
-                    trackerId = DEBUG_TRACKER_ID,
-                    type = TrackerType.APPLE_FIND_MY,
-                    atMs = at,
-                    latitude = if (blind) null else baseLat?.plus(i * DEBUG_DRIFT_DEG),
-                    longitude = if (blind) null else baseLon?.plus(i * DEBUG_DRIFT_DEG),
-                )
-            }
-
-            val records = withContext(Dispatchers.IO) { log.append(sightings, now) }
-            adopt(records)
-            state.busy = false
-        }
-    }
-
-    /**
      * Builds the evidence report and hands it to the phone's own share sheet.
      *
      * One tap by design: the section had to be unlocked with the secret to get
@@ -719,7 +645,7 @@ class FollowMeEngine(
      * Without this, clearing the history would leave the list stubbornly empty
      * until every window the user had already been seen in had rolled past.
      */
-    private fun adopt(records: List<FollowMeLog.Record>) {
+    internal fun adopt(records: List<FollowMeLog.Record>) {
         val sightings = records.filterIsInstance<FollowMeLog.Record.Sighting>()
         synchronized(lock) {
             recorded.clear()
@@ -744,34 +670,6 @@ class FollowMeEngine(
     }
 
     private companion object {
-
-        // ---- the debug-only test sighting. See injectDebugSighting. ----
-
-        /**
-         * A plausible static-looking address, so the row and the report render
-         * exactly as a real one would - the UI only ever shows the last two
-         * octets, and a fake like "TE:ST" would not survive [shortenAddress].
-         */
-        const val DEBUG_TRACKER_ID = "D4:1A:9C:3B:7E:A2"
-
-        /** Five occasions, against a threshold of three. */
-        const val DEBUG_OCCASIONS = 5
-
-        /**
-         * 13 minutes apart: comfortably more than the 5-minute window, so no
-         * two sightings collapse into one bucket, and 4 x 13 = 52 minutes of
-         * span against a 30-minute minimum.
-         */
-        const val DEBUG_GAP_MS = 13L * 60L * 1000L
-
-        /** The newest sighting lands 2 minutes ago, so "last seen" reads live. */
-        const val DEBUG_NEWEST_AGE_MS = 2L * 60L * 1000L
-
-        /** Which of the five carries no position fix. */
-        const val DEBUG_BLIND_INDEX = 2
-
-        /** ~15 m per step, so the points read as a short walk rather than a pin. */
-        const val DEBUG_DRIFT_DEG = 0.00014
 
         /**
          * Whether anything flagged is not covered by the last sent copy.
