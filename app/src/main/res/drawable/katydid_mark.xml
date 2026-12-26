@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The katydid mark, converted 1:1 from branding/katydid-icon.svg.
+
+    This is a transcription, not a redraw: every path below carries the exact
+    coordinates, stroke widths and colours of the SVG, on the same 512x512
+    viewport. The two mirrored leg groups use scaleX="-1" with translateX="512",
+    which is what SVG's matrix(-1 0 0 1 512 0) resolves to, and the wing
+    clip-path is the same path the SVG clips with.
+
+    The art is black (#15161A) and red (#E01E2B) and never recolours. On the
+    dark UI it sits on a white tile whose halo carries the verdict colour -
+    see StatusLightBadge. Do not apply a tint to this drawable.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <!-- Legs, right side. -->
+    <group>
+        <path
+            android:pathData="M268,146 Q324,72 370,48"
+            android:strokeColor="#15161A"
+            android:strokeWidth="7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M286,196 L340,150 L348,110"
+            android:strokeColor="#15161A"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M300,276 L410,260 L454,290"
+            android:strokeColor="#15161A"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M300,244 L398,300"
+            android:strokeColor="#15161A"
+            android:strokeWidth="20"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M398,300 L338,470"
+            android:strokeColor="#15161A"
+            android:strokeWidth="11"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+
+    <!-- Legs, mirrored. -->
+    <group
+        android:scaleX="-1"
+        android:translateX="512">
+        <path
+            android:pathData="M268,146 Q324,72 370,48"
+            android:strokeColor="#15161A"
+            android:strokeWidth="7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M286,196 L340,150 L348,110"
+            android:strokeColor="#15161A"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M300,276 L410,260 L454,290"
+            android:strokeColor="#15161A"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M300,244 L398,300"
+            android:strokeColor="#15161A"
+            android:strokeWidth="20"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M398,300 L338,470"
+            android:strokeColor="#15161A"
+            android:strokeWidth="11"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+
+    <!-- Thorax plate. -->
+    <path
+        android:pathData="M214,186 Q256,176 298,186 L290,238 Q256,230 222,238 Z"
+        android:fillColor="#15161A" />
+
+    <!-- Wing. -->
+    <path
+        android:pathData="M256,206 Q314,300 256,452 Q198,300 256,206 Z"
+        android:fillColor="#15161A" />
+
+    <!-- Red veining, clipped to the wing exactly as the SVG clipPath does. -->
+    <group>
+        <clip-path android:pathData="M256,206 Q314,300 256,452 Q198,300 256,206 Z" />
+        <path
+            android:pathData="M256,226 L256,440"
+            android:strokeColor="#E01E2B"
+            android:strokeWidth="7"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M256,262 L295,292"
+            android:strokeColor="#E01E2B"
+            android:strokeWidth="6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M256,300 L299,334"
+            android:strokeColor="#E01E2B"
+            android:strokeWidth="6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M256,338 L293,374"
+            android:strokeColor="#E01E2B"
+            android:strokeWidth="6"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M256,376 L283,410"
+            android:strokeColor="#E01E2B"
+            android:strokeWidth="6"
+            android:strokeLineCap="round" />
+        <group
+            android:scaleX="-1"
+            android:translateX="512">
+            <path
+                android:pathData="M256,262 L295,292"
+                android:strokeColor="#E01E2B"
+                android:strokeWidth="6"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M256,300 L299,334"
+                android:strokeColor="#E01E2B"
+                android:strokeWidth="6"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M256,338 L293,374"
+                android:strokeColor="#E01E2B"
+                android:strokeWidth="6"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M256,376 L283,410"
+                android:strokeColor="#E01E2B"
+                android:strokeWidth="6"
+                android:strokeLineCap="round" />
+        </group>
+    </group>
+
+    <!-- Head: the SVG's ellipse cx=256 cy=168 rx=34 ry=30, as two arcs. -->
+    <path
+        android:pathData="M222,168 A34,30 0 1,0 290,168 A34,30 0 1,0 222,168 Z"
+        android:fillColor="#15161A" />
+
+    <!-- Eyes: red ring, dark pupil. -->
+    <path
+        android:pathData="M229,161 A11,11 0 1,0 251,161 A11,11 0 1,0 229,161 Z"
+        android:fillColor="#E01E2B" />
+    <path
+        android:pathData="M261,161 A11,11 0 1,0 283,161 A11,11 0 1,0 261,161 Z"
+        android:fillColor="#E01E2B" />
+    <path
+        android:pathData="M235.5,161 A4.5,4.5 0 1,0 244.5,161 A4.5,4.5 0 1,0 235.5,161 Z"
+        android:fillColor="#15161A" />
+    <path
+        android:pathData="M267.5,161 A4.5,4.5 0 1,0 276.5,161 A4.5,4.5 0 1,0 267.5,161 Z"
+        android:fillColor="#15161A" />
+</vector>

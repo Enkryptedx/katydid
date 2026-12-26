@@ -491,19 +491,26 @@ fun KatydidScreen() {
         // osmdroid scales its own canvas, which let a strip of map bleed out
         // over the tabs. Pinning the block above it and clipping the content
         // area below removes the gap at any zoom.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .zIndex(3f)
-                .background(Color(0xFF12171C)),
-        ) {
-            ProximityBanner(banner)
-            ViewToggle(
-                view = view,
-                flaggedNearby = flaggedNearby,
-                flaggedFollowing = followMe.state.flaggedCount,
-                onSelect = { view = it },
-            )
+        // Scan owns its whole chrome now: its own status bar at the top and
+        // its own bottom nav, exactly as the design fixes it. So the shared
+        // banner-and-tabs block steps aside for that one view rather than
+        // stacking a second navigation control above a screen that already has
+        // one. Map and Following are untouched and still get it.
+        if (view != MainView.NEARBY) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(3f)
+                    .background(Color(0xFF12171C)),
+            ) {
+                ProximityBanner(banner)
+                ViewToggle(
+                    view = view,
+                    flaggedNearby = flaggedNearby,
+                    flaggedFollowing = followMe.state.flaggedCount,
+                    onSelect = { view = it },
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -668,10 +675,20 @@ fun KatydidScreen() {
                     wifi = radio.wifi,
                     wifiState = radio.wifiState,
                     scanning = radio.scanning,
+                    // Drives the "GPS lock" chip. Reads the fix this screen
+                    // already holds; it asks the location stack for nothing new.
+                    locationFix = userLocation != null,
+                    // The third verdict state. A tracker that has recurred in
+                    // the Following-me record is the only thing that earns
+                    // "Something is following you", and this is the same count
+                    // the Following tab badge uses - no new source, no new rule.
+                    followingFlaggedCount = followMe.state.flaggedCount,
                     disclaimerExpanded = disclaimerExpanded,
                     onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,
                     onLocate = { device -> locateTarget = LocateTarget.of(device) },
+                    onOpenMap = { view = MainView.MAP },
+                    onOpenFollowing = { view = MainView.FOLLOWING },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
