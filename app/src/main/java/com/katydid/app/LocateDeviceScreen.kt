@@ -113,6 +113,9 @@ fun LocateDeviceScreen(
         enabled = buzz,
         vibrator = vibrator,
         level = level,
+        // dBm, not the meter fill: the fill clamps at the ceiling, so a
+        // level-based gain check would go blind in the last few feet.
+        smoothedRssi = reading?.smoothedRssi,
         trend = reading?.trend,
         quiet = stale || reading == null,
     )
@@ -517,22 +520,28 @@ private fun LocateHaptics(
     enabled: Boolean,
     vibrator: Vibrator?,
     level: Float,
+    smoothedRssi: Int?,
     trend: ProximityTrend?,
     quiet: Boolean,
 ) {
     val liveLevel by rememberUpdatedState(level)
+    val liveRssi by rememberUpdatedState(smoothedRssi)
     val liveTrend by rememberUpdatedState(trend)
     val liveQuiet by rememberUpdatedState(quiet)
 
     LaunchedEffect(enabled, vibrator) {
         if (!enabled || vibrator == null) return@LaunchedEffect
 
-        // When the current run of WARMER began, or 0 while not warming.
+        // When the current run of WARMER began, or 0 while not warming, plus
+        // the smoothed signal as it stood at that moment. The two are set and
+        // cleared together and mean nothing apart.
         var warmingSince = 0L
+        var warmStartRssi = 0
         var lastPulse = 0L
 
         while (true) {
             val now = SystemClock.elapsedRealtime()
+            val rssi = liveRssi
 
             // The buzz means ONE thing: the smoothed signal is sustainedly
             // strengthening. It used to be paced by absolute level alone,
@@ -542,21 +551,41 @@ private fun LocateHaptics(
             // earned a pulse. Both are gone: no trend, no pulse.
             val warming = !liveQuiet &&
                 liveTrend == ProximityTrend.WARMER &&
-                liveLevel >= Tuning.LOCATE_HAPTIC_MIN_LEVEL
+                liveLevel >= Tuning.LOCATE_HAPTIC_MIN_LEVEL &&
+                rssi != null
 
             if (!warming) {
+                // Every way a run can end lands here: COLDER, HOLDING,
+                // SETTLING, a stale or absent reading (both arrive as
+                // `quiet`), or the level dropping back under the gate. One
+                // reset point for all of them, so a run can never survive the
+                // condition that should have ended it and resume counting from
+                // a baseline it set minutes ago.
                 warmingSince = 0L
+                warmStartRssi = 0
             } else if (warmingSince == 0L) {
                 warmingSince = now
+                warmStartRssi = rssi
             }
 
             val sustained = warmingSince != 0L &&
                 now - warmingSince >= Tuning.LOCATE_HAPTIC_WARM_HOLD_MS
+
+            // The structural guard. Sustained WARMER only says the fast
+            // average has stayed above the slow one; both can be separated and
+            // *falling* at once, which is how a long wall reflection earned a
+            // "getting warmer" buzz while walking away from the tag. Requiring
+            // real net gain in dBm since this run began asks the question that
+            // actually matters - am I closer than when this started - and a
+            // reflection that leaves the user no nearer cannot answer yes.
+            val netWarmer = warmingSince != 0L && rssi != null &&
+                rssi - warmStartRssi >= Tuning.LOCATE_HAPTIC_WARM_GAIN_DB
+
             // Pacing still gets faster as it gets hotter, but only ever while
             // actually warming, and never below the hard floor.
             val due = now - lastPulse >= locateTickIntervalMs(liveLevel)
 
-            if (sustained && due) {
+            if (sustained && netWarmer && due) {
                 Haptics.pulseLocateTick(vibrator)
                 lastPulse = now
             }

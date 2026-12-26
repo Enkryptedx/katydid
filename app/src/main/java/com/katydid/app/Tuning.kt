@@ -507,6 +507,29 @@ object Tuning {
     const val LOCATE_HAPTIC_POLL_MS = 150L
 
     /**
+     * How much stronger the smoothed signal must be than when this warming run
+     * began, before a pulse is allowed.
+     *
+     * The structural guard, as opposed to the two thresholds either side of it.
+     * [LOCATE_TREND_DB] and [LOCATE_HAPTIC_WARM_HOLD_MS] both ask "is the fast
+     * average above the slow one, and has it stayed there?" - a comparison
+     * between two averages, which says nothing about where the run started. A
+     * long enough reflection satisfies both while the user is walking *away*,
+     * because the averages can be separated and falling at the same time. That
+     * is the exact false "getting warmer" this is here to stop.
+     *
+     * Measured in dBm against the smoothed value, deliberately not against the
+     * meter fill: the fill clamps at [LOCATE_METER_CEILING_DBM], so a
+     * level-based check would go blind in the last few feet - precisely where
+     * the user needs the pulse most.
+     *
+     * 2 dB is about what a pace and a half of real approach buys at room
+     * range, so a genuine walk-in clears it inside the hold window while a
+     * reflection that leaves the user no closer cannot clear it at all.
+     */
+    const val LOCATE_HAPTIC_WARM_GAIN_DB = 2
+
+    /**
      * Signal-lost timeout for WiFi targets.
      *
      * Separate from [LOCATE_STALE_MS] because the two radios are not
