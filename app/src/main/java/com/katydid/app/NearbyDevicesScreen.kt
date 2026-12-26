@@ -1,13 +1,14 @@
 package com.katydid.app
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,8 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,12 +29,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.katydid.app.design.ChipTone
+import com.katydid.app.design.DeviceRow
+import com.katydid.app.design.HonestRadar
+import com.katydid.app.design.Inter
+import com.katydid.app.design.KatydidBottomNav
+import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidStatusBar
+import com.katydid.app.design.RadarBlip
+import com.katydid.app.design.RadarCaption
+import com.katydid.app.design.SpaceGrotesk
+import com.katydid.app.design.StatusChipSpec
+import com.katydid.app.design.SubTabRow
+import com.katydid.app.design.Verdict
+import com.katydid.app.design.VerdictBand
+import com.katydid.app.design.katydidBackground
+import com.katydid.app.design.katydidNavItems
 
 /**
  * Whether a radio can actually produce results right now.
@@ -45,31 +63,105 @@ import androidx.compose.ui.unit.sp
  */
 enum class RadioAvailability { READY, NEEDS_PERMISSION, RADIO_OFF, UNSUPPORTED }
 
-/** The three device lists, one visible at a time. */
-private enum class NearbyTab(val label: String) {
-    FLAGGED("Flagged"),
+/**
+ * The Scan screen's three lists, one visible at a time.
+ *
+ * These replace the old Flagged / Bluetooth / WiFi chips. Flagged is no longer
+ * a tab because it is no longer a place you have to go: the verdict band at
+ * the top of the screen counts flagged detections and the All list sorts them
+ * to the front, so a flagged device is visible the moment the screen opens
+ * instead of one tap away. Nothing about *which* devices are flagged changed —
+ * that is still [RadioDeviceStore]'s decision, untouched.
+ */
+private enum class ScanTab(val label: String) {
+    ALL("All"),
+    WIFI("Wi-Fi"),
     BLUETOOTH("Bluetooth"),
-    WIFI("WiFi"),
 }
 
 /**
- * The "Nearby devices" view.
+ * How one detected device is drawn: the colour of its 4dp bar and which glyph
+ * sits beside it.
  *
- * Layout: a collapsible "How this works" row, then three chips -
- * **Flagged / Bluetooth / WiFi** - each carrying its count, then only the
- * selected list. One tap reaches WiFi instead of a scroll past every
- * Bluetooth device, which is what the old stacked sections cost.
+ * **Display only.** This buckets a device for the eye and has no effect on
+ * detection, flagging, alerting or the Following-me log. It reads
+ * [SignatureMatch.trackerType] first, which is a structural field the
+ * signature library sets deliberately, and only falls back to matching words
+ * in [SignatureMatch.label] for the camera bucket. A label is written to be
+ * read by a human, so parsing it is never allowed to decide anything that
+ * matters — here the worst case is a blue bar where an amber one belonged,
+ * and the row's text, chip and proximity word are all unaffected.
+ */
+private data class DeviceVisual(val accent: Color, val icon: Int)
+
+private fun visualFor(device: DetectedDevice): DeviceVisual {
+    val label = device.match?.label.orEmpty().lowercase()
+    val radioIcon = if (device.kind == RadioKind.BLUETOOTH) {
+        R.drawable.ic_dev_bluetooth
+    } else {
+        R.drawable.ic_dev_wifi
+    }
+    return when {
+        label.contains("camera") || label.contains("glasses") ->
+            DeviceVisual(KatydidColors.CategoryCamera, R.drawable.ic_dev_camera)
+
+        device.match?.trackerType != null || label.contains("tracker") || label.contains("tag") ->
+            DeviceVisual(KatydidColors.CategoryPlateReader, radioIcon)
+
+        device.match?.surveillance == true ->
+            DeviceVisual(KatydidColors.Amber, radioIcon)
+
+        device.match != null ->
+            DeviceVisual(KatydidColors.TextDimmer, R.drawable.ic_dev_other)
+
+        else ->
+            DeviceVisual(KatydidColors.NavInactive, radioIcon)
+    }
+}
+
+/**
+ * Plain language, always.
  *
- * "Unknown" is deliberately not a fourth chip: unrecognised devices are not a
- * category of their own, they are the rest of each radio's list, and splitting
- * them out would imply Katydid knows something about them that it does not.
+ * [Closeness] keeps its own storage labels ("Near"/"Medium"/"Far"); this is
+ * the Scan screen's wording and nothing else reads it. No dBm figure appears
+ * anywhere on this screen — the number is still in the expanded details, where
+ * someone who asked for it can find it.
+ */
+private fun proximityWord(closeness: Closeness): String = when (closeness) {
+    Closeness.NEAR -> "Very close"
+    Closeness.MEDIUM -> "Nearby"
+    Closeness.FAR -> "Far"
+}
+
+/** The 1-4 bars the radio model produces, as the 1-3 the design draws. */
+private fun barsToLevel(bars: Int): Int = when {
+    bars >= 4 -> 3
+    bars == 3 -> 2
+    else -> 1
+}
+
+/**
+ * The Scan screen.
  *
- * Rows do not move. Order comes from [RadioDeviceStore]'s stable sort and the
- * lists arrive on a throttled tick, so only the values inside a card change
- * while the user reads it.
+ * Layout, top to bottom: status bar (status-light badge + wordmark + chips),
+ * verdict band, radar and its caption, sub-tabs, the device list, the passive
+ * footnote, bottom nav.
  *
- * Draws over the map rather than replacing it, so the map keeps its state,
- * its fix and its tile cache while the user is in here.
+ * ## One verdict, two places
+ *
+ * [Verdict] is computed once here and handed to both [KatydidStatusBar] and
+ * [VerdictBand], so the halo around the mark and the colour of the band are
+ * the same value by construction and cannot drift apart.
+ *
+ * It is derived from data this screen already receives: a tracker that has
+ * recurred in the Following-me record is an alert, a live surveillance match
+ * is worth a look, and neither is clear. Nothing here invents a state — if
+ * [followingFlaggedCount] is zero and nothing is flagged, the light is green
+ * because there genuinely is nothing to report.
+ *
+ * Rows do not move. Order still comes from [RadioDeviceStore]'s stable sort
+ * and the lists still arrive on a throttled tick, so only the values inside a
+ * card change while the user reads it.
  */
 @Composable
 fun NearbyDevicesPanel(
@@ -79,173 +171,242 @@ fun NearbyDevicesPanel(
     wifi: List<DetectedDevice>,
     wifiState: RadioAvailability,
     scanning: Boolean,
+    locationFix: Boolean,
+    followingFlaggedCount: Int,
     disclaimerExpanded: Boolean,
     onDisclaimerToggle: (Boolean) -> Unit,
     onGrantRequest: () -> Unit,
     onLocate: (DetectedDevice) -> Unit,
+    onOpenMap: () -> Unit,
+    onOpenFollowing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Resets to Flagged every time the panel opens: deliberately not persisted,
-    // because the detections are the point of the screen and that is where a
-    // returning user should land.
-    var tab by remember { mutableStateOf(NearbyTab.FLAGGED) }
+    var tab by remember { mutableStateOf(ScanTab.ALL) }
 
     // Which cards have their technical details open. Keyed by device, so a
     // throttled list refresh cannot collapse what the user just opened.
     val expandedCards = remember { mutableStateMapOf<String, Boolean>() }
 
+    val verdict = when {
+        followingFlaggedCount > 0 -> Verdict.ALERT
+        flagged.isNotEmpty() -> Verdict.WORTH_A_LOOK
+        else -> Verdict.CLEAR
+    }
+
+    // "All" is the two radio lists together under the same precedence the
+    // store already applies within one radio: flagged first, then recognised,
+    // then by first-seen order. A re-sort of two already-sorted lists, not a
+    // new opinion about what matters.
+    val all = remember(bluetooth, wifi) {
+        (bluetooth + wifi).sortedWith(
+            compareByDescending<DetectedDevice> { it.match?.surveillance == true }
+                .thenByDescending { it.match != null }
+                .thenBy { it.order },
+        )
+    }
+
+    val devices = when (tab) {
+        ScanTab.ALL -> all
+        ScanTab.WIFI -> wifi
+        ScanTab.BLUETOOTH -> bluetooth
+    }
+
+    val chips = buildList {
+        add(
+            if (scanning) {
+                StatusChipSpec("scanning", ChipTone.GREEN)
+            } else {
+                StatusChipSpec("paused", ChipTone.NEUTRAL)
+            },
+        )
+        add(
+            if (locationFix) {
+                StatusChipSpec("GPS lock", ChipTone.NEUTRAL)
+            } else {
+                StatusChipSpec("no GPS", ChipTone.NEUTRAL)
+            },
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0E1216)),
+            .background(katydidBackground),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-            HowThisWorksRow(
-                scanning = scanning,
-                expanded = disclaimerExpanded,
-                onToggle = { onDisclaimerToggle(!disclaimerExpanded) },
-            )
-            NearbyTabChips(
-                selected = tab,
-                flaggedCount = flagged.size,
-                bluetoothCount = bluetooth.size,
-                wifiCount = wifi.size,
-                onSelect = { tab = it },
-            )
-        }
-
-        val devices = when (tab) {
-            NearbyTab.FLAGGED -> flagged
-            NearbyTab.BLUETOOTH -> bluetooth
-            NearbyTab.WIFI -> wifi
-        }
-
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = 12.dp,
+            ),
         ) {
+            item {
+                KatydidStatusBar(verdict = verdict, chips = chips)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            item {
+                VerdictBand(
+                    verdict = verdict,
+                    headline = verdictHeadline(verdict, flagged.size, followingFlaggedCount),
+                    subline = verdictSubline(verdict, flagged.size, scanning),
+                    onClick = if (verdict == Verdict.ALERT) onOpenFollowing else null,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            item {
+                HonestRadar(
+                    blips = radarBlips(all),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                RadarCaption()
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            item {
+                SubTabRow(
+                    labels = ScanTab.entries.map { it.label },
+                    selectedIndex = ScanTab.entries.indexOf(tab),
+                    onSelect = { index -> tab = ScanTab.entries[index] },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             // A radio's availability belongs with that radio's list.
-            if (tab == NearbyTab.BLUETOOTH) {
+            if (tab == ScanTab.BLUETOOTH) {
                 item { RadioStateNotice("Bluetooth", bluetoothState, onGrantRequest) }
             }
-            if (tab == NearbyTab.WIFI) {
-                item { RadioStateNotice("WiFi", wifiState, onGrantRequest) }
+            if (tab == ScanTab.WIFI) {
+                item { RadioStateNotice("Wi-Fi", wifiState, onGrantRequest) }
             }
 
             items(devices, key = { tab.name + ":" + it.key }) { device ->
-                DeviceCard(
+                ScanDeviceCard(
                     device = device,
-                    showRadio = tab == NearbyTab.FLAGGED,
                     expanded = expandedCards[device.key] == true,
                     onToggle = {
                         expandedCards[device.key] = expandedCards[device.key] != true
                     },
                     onLocate = { onLocate(device) },
                 )
+                Spacer(modifier = Modifier.height(8.dp))
             }
 
             if (devices.isEmpty()) {
                 item { EmptyNote(emptyMessageFor(tab, bluetoothState, wifiState)) }
             }
 
-            item { Spacer(modifier = Modifier.size(24.dp)) }
+            // The honest limits. Not in the design mock, and kept anyway: every
+            // line here changes what an empty list means, and a restyle is not
+            // a licence to quietly drop the disclosure.
+            item {
+                Spacer(modifier = Modifier.height(6.dp))
+                HowThisWorksRow(
+                    expanded = disclaimerExpanded,
+                    onToggle = { onDisclaimerToggle(!disclaimerExpanded) },
+                )
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(18.dp))
+                Text(
+                    text = "Passive · receive-only · your location never leaves this phone",
+                    color = KatydidColors.TextFaint,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
+
+        KatydidBottomNav(
+            items = katydidNavItems(),
+            selectedIndex = 0,
+            onSelect = { index ->
+                when (index) {
+                    1 -> onOpenMap()
+                    2 -> onOpenFollowing()
+                    else -> Unit
+                }
+            },
+        )
     }
 }
 
+private fun verdictHeadline(verdict: Verdict, flaggedCount: Int, followingCount: Int): String =
+    when (verdict) {
+        Verdict.CLEAR -> "Nothing worth worrying about"
+        Verdict.WORTH_A_LOOK ->
+            if (flaggedCount == 1) "1 thing worth a look" else "$flaggedCount things worth a look"
+        Verdict.ALERT ->
+            if (followingCount == 1) "Something is following you" else "Things are following you"
+    }
+
+private fun verdictSubline(verdict: Verdict, flaggedCount: Int, scanning: Boolean): String =
+    when (verdict) {
+        Verdict.CLEAR ->
+            if (scanning) {
+                "Listening. Nothing in range matches a known surveillance signature."
+            } else {
+                "Scanning is paused — Katydid only listens while it is open."
+            }
+
+        Verdict.WORTH_A_LOOK ->
+            if (flaggedCount == 1) {
+                "A device in range matches a known surveillance signature. " +
+                    "That is what it looks like, not what it is doing."
+            } else {
+                "$flaggedCount devices in range match a known surveillance signature. " +
+                    "That is what they look like, not what they are doing."
+            }
+
+        Verdict.ALERT ->
+            "A tracker has turned up near you more than once. Open Following me for the record."
+    }
+
+/**
+ * The radar's dots.
+ *
+ * Strength is the live signal mapped onto 0..1 across the same window the bars
+ * use, so a dot's distance from the centre and its row's proximity word always
+ * tell the same story. The angle is chosen inside [HonestRadar] from the
+ * device key and means nothing.
+ */
+private fun radarBlips(devices: List<DetectedDevice>): List<RadarBlip> =
+    devices.take(14).map { device ->
+        val visual = visualFor(device)
+        RadarBlip(
+            id = device.key,
+            strength = ((device.rssi + 100).coerceIn(0, 60)) / 60f,
+            color = visual.accent,
+            ringed = device.match?.surveillance == true,
+        )
+    }
+
 private fun emptyMessageFor(
-    tab: NearbyTab,
+    tab: ScanTab,
     bluetoothState: RadioAvailability,
     wifiState: RadioAvailability,
 ): String = when (tab) {
-    NearbyTab.FLAGGED ->
-        "Nothing matching a known surveillance signature right now. That is not " +
-            "proof nothing is there — only that nothing was recognised."
+    ScanTab.ALL ->
+        "Nothing heard yet. That is not proof nothing is there — only that " +
+            "nothing has broadcast within range."
 
-    NearbyTab.BLUETOOTH ->
+    ScanTab.BLUETOOTH ->
         if (bluetoothState == RadioAvailability.READY) "Nothing heard yet on Bluetooth." else ""
 
-    NearbyTab.WIFI ->
+    ScanTab.WIFI ->
         if (wifiState == RadioAvailability.READY) "No access points in range yet." else ""
-}
-
-/**
- * Flagged / Bluetooth / WiFi, each with its count.
- *
- * The counts move on the same throttled tick as the lists, so a chip cannot
- * sit there counting up and down while the list under it holds still.
- */
-@Composable
-private fun NearbyTabChips(
-    selected: NearbyTab,
-    flaggedCount: Int,
-    bluetoothCount: Int,
-    wifiCount: Int,
-    onSelect: (NearbyTab) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (entry in NearbyTab.entries) {
-            val count = when (entry) {
-                NearbyTab.FLAGGED -> flaggedCount
-                NearbyTab.BLUETOOTH -> bluetoothCount
-                NearbyTab.WIFI -> wifiCount
-            }
-            Chip(
-                label = entry.label,
-                count = count,
-                selected = entry == selected,
-                alert = entry == NearbyTab.FLAGGED && count > 0,
-                onClick = { onSelect(entry) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Chip(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    alert: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val textColor = when {
-        selected -> Color.White
-        alert -> Color(0xFFFF9FA8)
-        else -> Color.White.copy(alpha = 0.6f)
-    }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    selected && alert -> Color(0xFF3A1B20)
-                    selected -> Color(0xFF1E262E)
-                    else -> Color(0xFF161C22)
-                },
-            )
-            .clickable { onClick() },
-    ) {
-        Text(
-            text = "$label $count",
-            color = textColor,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 /**
@@ -259,114 +420,54 @@ private fun Chip(
  */
 @Composable
 private fun HowThisWorksRow(
-    scanning: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(top = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Nearby devices",
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            if (scanning) {
-                Text(
-                    text = "scanning…",
-                    color = Tuning.LensCamera,
-                    fontSize = 12.sp,
-                )
-            }
-        }
-        Spacer(modifier = Modifier.size(8.dp))
-        Column(
+    val shape = RoundedCornerShape(15.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF181F26)),
+                .clickable { onToggle() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggle() }
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    text = "How this works",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = if (expanded) "Hide" else "Show",
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 11.sp,
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Chevron(expanded = expanded)
-            }
-            if (expanded) {
-                Column(
-                    modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    LimitLine("Listen-only: Katydid reads public broadcasts. It never connects, pairs, joins a network, or transmits.")
-                    LimitLine("Only devices broadcasting their own signal appear. A camera joined to someone's existing WiFi is a client, not an access point — it broadcasts no beacon and cannot show up here.")
-                    LimitLine("WiFi uses the standard system scan, the same list your WiFi settings screen shows. No monitor mode, no packet capture, no deauth, no joining.")
-                    LimitLine("Signature matches are a guess, not proof. A label says what a device looks like, not what it is doing.")
-                    LimitLine("Closeness is approximate. It comes from signal strength, which walls, bodies and transmit power all distort.")
-                    LimitLine("Scanning runs while Katydid is open, on either tab, and stops when the app leaves the foreground. Nothing scans in the background.")
-                    LimitLine("Nothing on this screen is saved. Addresses and names stay in memory while the app is open, and are dropped when it goes to the background.")
-                    LimitLine("The one exception, and only if you switch it on: “Following me” keeps an encrypted record of tracker sightings so it can spot one turning up repeatedly. It is off unless you turn it on, and you can wipe it at any time.")
-                }
-            }
-        }
-    }
-}
-
-/** A caret, drawn rather than imported so no icon dependency is added. */
-@Composable
-private fun Chevron(expanded: Boolean) {
-    Canvas(modifier = Modifier.size(12.dp)) {
-        val stroke = 1.8.dp.toPx()
-        val tint = Color.White.copy(alpha = 0.65f)
-        val midX = size.width / 2f
-        if (expanded) {
-            drawLine(tint, Offset(0f, size.height * 0.68f), Offset(midX, size.height * 0.32f), stroke)
-            drawLine(tint, Offset(midX, size.height * 0.32f), Offset(size.width, size.height * 0.68f), stroke)
-        } else {
-            drawLine(tint, Offset(0f, size.height * 0.32f), Offset(midX, size.height * 0.68f), stroke)
-            drawLine(tint, Offset(midX, size.height * 0.68f), Offset(size.width, size.height * 0.32f), stroke)
-        }
-    }
-}
-
-/**
- * 1-4 signal bars.
- *
- * The visual replacement for a dBm figure on the main card: it conveys "closer
- * or further" at a glance to someone who has never heard of a decibel-milliwatt,
- * without implying the precision a number would.
- */
-@Composable
-private fun SignalBars(level: Int) {
-    Canvas(modifier = Modifier.size(width = 16.dp, height = 12.dp)) {
-        val bars = 4
-        val gap = size.width * 0.14f
-        val barWidth = (size.width - gap * (bars - 1)) / bars
-        for (index in 0 until bars) {
-            val filled = index < level
-            val fraction = 0.35f + 0.65f * (index + 1) / bars
-            val barHeight = size.height * fraction
-            drawRect(
-                color = if (filled) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
-                topLeft = Offset(index * (barWidth + gap), size.height - barHeight),
-                size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+            Text(
+                text = "How this works",
+                color = KatydidColors.TextPrimary,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
             )
+            Text(
+                text = if (expanded) "Hide" else "Show",
+                color = KatydidColors.TextDimmer,
+                fontFamily = Inter,
+                fontSize = 11.sp,
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                LimitLine("Listen-only: Katydid reads public broadcasts. It never connects, pairs, joins a network, or transmits.")
+                LimitLine("Only devices broadcasting their own signal appear. A camera joined to someone's existing Wi-Fi is a client, not an access point — it broadcasts no beacon and cannot show up here.")
+                LimitLine("Wi-Fi uses the standard system scan, the same list your Wi-Fi settings screen shows. No monitor mode, no packet capture, no deauth, no joining.")
+                LimitLine("Signature matches are a guess, not proof. A label says what a device looks like, not what it is doing.")
+                LimitLine("Closeness is approximate. It comes from signal strength, which walls, bodies and transmit power all distort.")
+                LimitLine("The rings show strength only. Nothing on this screen can tell you which direction a signal is coming from.")
+                LimitLine("Scanning runs while Katydid is open, on any tab, and stops when the app leaves the foreground. Nothing scans in the background.")
+                LimitLine("Nothing on this screen is saved. Addresses and names stay in memory while the app is open, and are dropped when it goes to the background.")
+                LimitLine("The one exception, and only if you switch it on: “Following me” keeps an encrypted record of tracker sightings so it can spot one turning up repeatedly. It is off unless you turn it on, and you can wipe it at any time.")
+            }
         }
     }
 }
@@ -374,13 +475,15 @@ private fun SignalBars(level: Int) {
 @Composable
 private fun LimitLine(text: String) {
     Row {
-        Text(text = "•", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp)
+        Text(text = "•", color = KatydidColors.TextFaint, fontFamily = Inter, fontSize = 11.sp)
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = text,
-            color = Color.White.copy(alpha = 0.62f),
+            color = KatydidColors.TextMuted,
+            fontFamily = Inter,
+            fontWeight = FontWeight.Normal,
             fontSize = 11.sp,
-            lineHeight = 15.sp,
+            lineHeight = 16.sp,
         )
     }
 }
@@ -397,17 +500,20 @@ private fun RadioStateNotice(
 
         RadioAvailability.NEEDS_PERMISSION -> Box(
             modifier = Modifier
-                .padding(top = 10.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Tuning.AmberBanner)
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(KatydidColors.AmberTint)
+                .border(1.dp, KatydidColors.Amber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                 .clickable { onGrantRequest() }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             Text(
                 text = "Permission needed — tap to allow scanning",
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+                color = KatydidColors.Amber,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
             )
         }
 
@@ -423,10 +529,11 @@ private fun RadioStateNotice(
 private fun StateNote(text: String) {
     Text(
         text = text,
-        color = Tuning.AmberBanner,
+        color = KatydidColors.Amber,
+        fontFamily = Inter,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
-        modifier = Modifier.padding(top = 10.dp),
+        lineHeight = 17.sp,
+        modifier = Modifier.padding(bottom = 10.dp),
     )
 }
 
@@ -435,111 +542,53 @@ private fun EmptyNote(text: String) {
     if (text.isEmpty()) return
     Text(
         text = text,
-        color = Color.White.copy(alpha = 0.45f),
+        color = KatydidColors.TextDimmer,
+        fontFamily = Inter,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
         modifier = Modifier.padding(vertical = 10.dp),
     )
 }
 
 /**
- * One device.
+ * One device, in the new card style, with the technical details still one tap
+ * away.
  *
- * The main line is deliberately plain English: what it probably is, the name
- * it broadcast, and Near/Medium/Far with bars. No dBm, no MAC tail, no
- * channel, no beacon type - those are real information but they are jargon,
- * and on the main card they crowded out the one thing a user actually needs to
- * read. Tapping the card reveals them for anyone who wants them.
- *
- * [showRadio] tags the row with which radio heard it, which only matters on
- * the Flagged tab where the two are mixed together.
- *
- * The "Find this device" action lives in the expanded section rather than on
- * the collapsed row: the row is a scanning surface the user reads down, and a
- * button on every line would both crowd it and invite a mis-tap into a
- * full-screen takeover while scrolling.
+ * The collapsed row is the design's [DeviceRow] and carries no jargon: no dBm,
+ * no MAC tail, no channel, no beacon type. Tapping reveals exactly what the
+ * old card revealed, including "Find this device", so the restyle removed no
+ * information and no action — it only stopped showing them all at once.
  */
 @Composable
-private fun DeviceCard(
+private fun ScanDeviceCard(
     device: DetectedDevice,
-    showRadio: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     onLocate: () -> Unit,
 ) {
+    val visual = visualFor(device)
     val flagged = device.match?.surveillance == true
-    val accent = when {
-        flagged -> Tuning.RedBanner
-        device.match != null -> Tuning.AmberBanner
-        else -> Color.White.copy(alpha = 0.25f)
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (flagged) Color(0xFF241518) else Color(0xFF161C22))
-            .clickable { onToggle() }
-            .padding(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 3.dp)
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = device.match?.label ?: unknownLabelFor(device.kind),
-                    color = if (flagged) Color(0xFFFF9FA8) else Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = if (flagged) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // The advertised name / SSID, when the device broadcast one.
-                device.name?.let { name ->
-                    Text(
-                        text = name,
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.size(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (showRadio) {
-                        Text(
-                            text = if (device.kind == RadioKind.BLUETOOTH) "Bluetooth" else "WiFi",
-                            color = Color.White.copy(alpha = 0.5f),
-                            fontSize = 11.sp,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    SignalBars(level = device.bars)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = device.closeness.label,
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 12.sp,
-                    )
-                    Text(
-                        text = " · approx",
-                        color = Color.White.copy(alpha = 0.4f),
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-            Chevron(expanded = expanded)
-        }
+    val radioWord = if (device.kind == RadioKind.BLUETOOTH) "Bluetooth" else "Wi-Fi"
+    val subline = listOfNotNull(radioWord, device.name).joinToString(" · ")
+
+    Column {
+        DeviceRow(
+            accent = visual.accent,
+            icon = visual.icon,
+            name = device.match?.label ?: unknownLabelFor(device.kind),
+            subline = subline,
+            proximityWord = proximityWord(device.closeness),
+            chipLabel = if (flagged) "Worth a look" else null,
+            chipTone = ChipTone.AMBER,
+            signalLevel = if (flagged) null else barsToLevel(device.bars),
+            onClick = onToggle,
+        )
 
         if (expanded) {
-            Spacer(modifier = Modifier.size(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
+            ) {
                 DetailLine("Signal", "${device.rssi} dBm (approximate, not a distance)")
                 DetailLine(
                     label = if (device.kind == RadioKind.BLUETOOTH) "Address" else "BSSID",
@@ -558,9 +607,9 @@ private fun DeviceCard(
                         value = "Nothing recognised — listed as-is, not guessed at",
                     )
                 }
+                Spacer(modifier = Modifier.height(4.dp))
+                FindThisButton(accent = visual.accent, onClick = onLocate)
             }
-            Spacer(modifier = Modifier.size(9.dp))
-            FindThisButton(flagged = flagged, onClick = onLocate)
         }
     }
 }
@@ -573,28 +622,39 @@ private fun DeviceCard(
  * the user is actually doing — walking around until it gets warmer.
  */
 @Composable
-private fun FindThisButton(flagged: Boolean, onClick: () -> Unit) {
+private fun FindThisButton(accent: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (flagged) Color(0xFF53242A) else Color(0xFF23303A))
+            .height(44.dp)
+            .clip(shape)
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
             .clickable { onClick() },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Find this device",
-                color = Color.White,
+                color = accent,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.width(7.dp))
             Text(
                 text = "hot / cold meter",
-                color = Color.White.copy(alpha = 0.5f),
+                color = KatydidColors.TextDimmer,
+                fontFamily = Inter,
                 fontSize = 11.sp,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = accent.copy(alpha = 0.8f),
+                modifier = Modifier.size(15.dp),
             )
         }
     }
@@ -605,16 +665,20 @@ private fun DetailLine(label: String, value: String) {
     Row {
         Text(
             text = label,
-            color = Color.White.copy(alpha = 0.4f),
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
             modifier = Modifier.width(78.dp),
         )
         Text(
             text = value,
-            color = Color.White.copy(alpha = 0.6f),
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
+            color = KatydidColors.TextMuted,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }
@@ -627,5 +691,5 @@ private fun DetailLine(label: String, value: String) {
  */
 fun unknownLabelFor(kind: RadioKind): String = when (kind) {
     RadioKind.BLUETOOTH -> "Unknown Bluetooth device"
-    RadioKind.WIFI -> "WiFi network"
+    RadioKind.WIFI -> "Wi-Fi network"
 }

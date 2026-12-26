@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stroke icon on a 24dp grid. Drawn flat so Compose Icon() can tint it;
+     the colour below is a placeholder the tint replaces. Circles are written
+     as two half arcs, never one near-closed arc, because a sweep whose start
+     and end coincide is undefined and can drop out entirely. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M20.5,10.2 C20.5,16.6 12,22.4 12,22.4 C12,22.4 3.5,16.6 3.5,10.2 A8.5,8.5 0 0,1 20.5,10.2 Z" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9.1,10.2 A2.9,2.9 0 1,0 14.9,10.2 A2.9,2.9 0 1,0 9.1,10.2 Z" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>
