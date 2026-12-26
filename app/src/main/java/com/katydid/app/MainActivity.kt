@@ -1197,6 +1197,8 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
     CameraKind.ALPR -> Tuning.LensAlpr
     CameraKind.CAMERA -> Tuning.LensCamera
     CameraKind.GUNSHOT -> Tuning.LensGunshot
+    CameraKind.SPEED -> Tuning.LensSpeed
+    CameraKind.RED_LIGHT -> Tuning.LensRedLight
     CameraKind.OTHER -> Tuning.LensOther
 }
 
@@ -1487,6 +1489,23 @@ private fun hasLocationProvider(context: Context): Boolean {
 }
 
 /**
+ * The kinds that get a count chip and a legend entry, in a fixed order.
+ *
+ * [CameraKind.OTHER] is deliberately absent: "other / unspecified" is the
+ * bucket for nodes whose tagging said nothing useful about the device, and a
+ * count of them would invite reading it as a fifth category of surveillance
+ * rather than as the residue it is. Those points are still drawn on the map in
+ * their own grey.
+ */
+private val MAP_COUNT_KINDS = listOf(
+    CameraKind.ALPR,
+    CameraKind.CAMERA,
+    CameraKind.GUNSHOT,
+    CameraKind.SPEED,
+    CameraKind.RED_LIGHT,
+)
+
+/**
  * The Map screen's own top chrome.
  *
  * Carries the proximity alert that the old shared banner used to: the same
@@ -1536,7 +1555,7 @@ private fun MapTopChrome(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
         ) {
-            for (kind in listOf(CameraKind.ALPR, CameraKind.CAMERA, CameraKind.GUNSHOT)) {
+            for (kind in MAP_COUNT_KINDS) {
                 val count = perKind[kind] ?: 0
                 CountChip(
                     label = "$count ${kind.shortLabel}",
@@ -1584,6 +1603,8 @@ private fun MapBottomChrome(
             LegendEntry("Plate reader", lensColorOf(CameraKind.ALPR))
             LegendEntry("Camera", lensColorOf(CameraKind.CAMERA))
             LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
+            LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
+            LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
         }
         Spacer(modifier = Modifier.height(7.dp))
         Text(

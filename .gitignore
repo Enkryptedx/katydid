@@ -16,6 +16,7 @@ local.properties
 
 # Harvester tile cache (resumable scratch, not source)
 tools/build-camera-dataset/.cache/
+tools/build-enforcement-dataset/.cache/
 __pycache__/
 *.pyc
 
