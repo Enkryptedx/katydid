@@ -12,10 +12,8 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        // 27 and 28 went out on the design-pass-rest branch, now merged into
-        // the default. This continues from there rather than reusing a code.
-        versionCode = 29
-        versionName = "0.9.10"
+        versionCode = 30
+        versionName = "0.9.11"
     }
 
     buildTypes {

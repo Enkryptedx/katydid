@@ -53,6 +53,9 @@ import com.katydid.app.design.VerdictBand
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
 import com.katydid.app.design.nightVision
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Whether a radio can actually produce results right now.
@@ -183,6 +186,13 @@ fun NearbyDevicesPanel(
     /** Night mode: the whole screen drawn through the red low-glare filter. */
     stealth: Boolean = false,
     onToggleStealth: () -> Unit = {},
+    /** True when the user has claimed this device or snoozed it. */
+    suppressed: (String) -> Boolean = { false },
+    /** Bumped when the owner's list changes, so the verdict recomputes. */
+    mineRevision: Int = 0,
+    myDeviceEntries: List<MyDeviceEntry> = emptyList(),
+    onUnmarkMine: (String) -> Unit = {},
+    onForgetAllMine: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -191,9 +201,19 @@ fun NearbyDevicesPanel(
     // throttled list refresh cannot collapse what the user just opened.
     val expandedCards = remember { mutableStateMapOf<String, Boolean>() }
 
+    // Flagged, minus the user's own gear and anything snoozed.
+    //
+    // The devices are NOT removed from the list - they are still detected,
+    // still shown and still carry their match. Only the verdict ignores them,
+    // because "I know about this one" and "this is not surveillance" are
+    // different claims and the app should only ever make the first.
+    val liveFlagged = remember(flagged, mineRevision) {
+        flagged.filterNot { suppressed(it.key) }
+    }
+
     val verdict = when {
         followingFlaggedCount > 0 -> Verdict.ALERT
-        flagged.isNotEmpty() -> Verdict.WORTH_A_LOOK
+        liveFlagged.isNotEmpty() -> Verdict.WORTH_A_LOOK
         else -> Verdict.CLEAR
     }
 
@@ -268,8 +288,8 @@ fun NearbyDevicesPanel(
             item {
                 VerdictBand(
                     verdict = verdict,
-                    headline = verdictHeadline(verdict, flagged.size, followingFlaggedCount),
-                    subline = verdictSubline(verdict, flagged.size, scanning),
+                    headline = verdictHeadline(verdict, liveFlagged.size, followingFlaggedCount),
+                    subline = verdictSubline(verdict, liveFlagged.size, scanning),
                     onClick = if (verdict == Verdict.ALERT) onOpenFollowing else null,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -308,6 +328,9 @@ fun NearbyDevicesPanel(
                 ScanDeviceCard(
                     device = device,
                     expanded = expandedCards[device.key] == true,
+                    // Recomputed through mineRevision so a mark made on the
+                    // Locate screen is reflected the moment the user comes back.
+                    suppressedNow = mineRevision.let { suppressed(device.key) },
                     onToggle = {
                         expandedCards[device.key] = expandedCards[device.key] != true
                     },
@@ -318,6 +341,19 @@ fun NearbyDevicesPanel(
 
             if (devices.isEmpty()) {
                 item { EmptyNote(emptyMessageFor(tab, bluetoothState, wifiState)) }
+            }
+
+            // The owner's own gear, so a mark is never a thing the user cannot
+            // find again and undo. Only rendered when there is something in it.
+            if (myDeviceEntries.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    MyDevicesCard(
+                        entries = myDeviceEntries,
+                        onUnmark = onUnmarkMine,
+                        onForgetAll = onForgetAllMine,
+                    )
+                }
             }
 
             // The honest limits. Not in the design mock, and kept anyway: every
@@ -488,6 +524,163 @@ private fun HowThisWorksRow(
     }
 }
 
+/**
+ * "My devices" — the owner's own gear, listed so a mark is always findable
+ * and undoable.
+ *
+ * This exists because a suppression the user cannot see is indistinguishable
+ * from a detector that has quietly stopped working. Every entry shows when it
+ * was marked, which is also how a stale one becomes visible: a separated Apple
+ * Find My tag rotates its address about every 24 hours, so an entry older than
+ * that has probably stopped matching and the device will flag again under a
+ * new id.
+ */
+@Composable
+private fun MyDevicesCard(
+    entries: List<MyDeviceEntry>,
+    onUnmark: (String) -> Unit,
+    onForgetAll: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var confirmingForget by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(15.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = "My devices · ${entries.size}",
+                color = KatydidColors.Green,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (expanded) "Hide" else "Show",
+                color = KatydidColors.TextDimmer,
+                fontFamily = Inter,
+                fontSize = 11.sp,
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Stored on this phone only, encrypted, never sent anywhere. " +
+                        "These are excluded from alerts but still detected and still listed.",
+                    color = KatydidColors.TextMuted,
+                    fontFamily = Inter,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+                for (entry in entries) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.label,
+                                color = KatydidColors.TextPrimary,
+                                fontFamily = Inter,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "marked ${markedWhen(entry.markedAtMs)}",
+                                color = KatydidColors.TextFaint,
+                                fontFamily = Inter,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(KatydidColors.CardBorder)
+                                .clickable { onUnmark(entry.id) }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "Un-mark",
+                                color = KatydidColors.TextPrimary,
+                                fontFamily = SpaceGrotesk,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+                if (confirmingForget) {
+                    Text(
+                        text = "This removes every entry and destroys the key that sealed " +
+                            "them. Tap “Confirm forget all” again to do it.",
+                        color = KatydidColors.Amber,
+                        fontFamily = Inter,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(KatydidColors.CardBorder.copy(alpha = 0.5f))
+                        .clickable {
+                            if (confirmingForget) {
+                                confirmingForget = false
+                                onForgetAll()
+                            } else {
+                                confirmingForget = true
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                ) {
+                    Text(
+                        text = if (confirmingForget) "Confirm forget all" else "Forget all",
+                        color = if (confirmingForget) {
+                            KatydidColors.Red
+                        } else {
+                            KatydidColors.TextMuted
+                        },
+                        fontFamily = SpaceGrotesk,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** "today", "yesterday", or a plain date once it is older than that. */
+private fun markedWhen(atMs: Long): String {
+    val ageMs = System.currentTimeMillis() - atMs
+    val hours = ageMs / 3_600_000L
+    return when {
+        hours < 1 -> "just now"
+        hours < 24 -> "${hours}h ago"
+        hours < 48 -> "yesterday"
+        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(atMs))
+    }
+}
+
 @Composable
 private fun LimitLine(text: String) {
     Row {
@@ -579,10 +772,14 @@ private fun EmptyNote(text: String) {
 private fun ScanDeviceCard(
     device: DetectedDevice,
     expanded: Boolean,
+    suppressedNow: Boolean,
     onToggle: () -> Unit,
     onLocate: () -> Unit,
 ) {
     val visual = visualFor(device)
+    // Still flagged. The row keeps saying what the signature said; only the
+    // chip changes, so a user who marked something by mistake can still see
+    // that it matched a surveillance signature.
     val flagged = device.match?.surveillance == true
     val radioWord = if (device.kind == RadioKind.BLUETOOTH) "Bluetooth" else "Wi-Fi"
     val subline = listOfNotNull(radioWord, device.name).joinToString(" · ")
@@ -594,9 +791,13 @@ private fun ScanDeviceCard(
             name = device.match?.label ?: unknownLabelFor(device.kind),
             subline = subline,
             proximityWord = proximityWord(device.closeness),
-            chipLabel = if (flagged) "Worth a look" else null,
-            chipTone = ChipTone.AMBER,
-            signalLevel = if (flagged) null else barsToLevel(device.bars),
+            chipLabel = when {
+                suppressedNow -> "Mine"
+                flagged -> "Worth a look"
+                else -> null
+            },
+            chipTone = if (suppressedNow) ChipTone.GREEN else ChipTone.AMBER,
+            signalLevel = if (flagged || suppressedNow) null else barsToLevel(device.bars),
             onClick = onToggle,
         )
 

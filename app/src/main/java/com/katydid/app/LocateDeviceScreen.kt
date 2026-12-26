@@ -85,6 +85,13 @@ fun LocateDeviceScreen(
     reading: LocateReading?,
     vibrator: Vibrator?,
     onClose: () -> Unit,
+    /** True when this device is already on the owner's list. */
+    isMine: Boolean = false,
+    /** Expiry of an active snooze, or null when not snoozed. */
+    snoozedUntilMs: Long? = null,
+    onMarkMine: () -> Unit = {},
+    onUnmarkMine: () -> Unit = {},
+    onSnooze: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // On by default: the whole point of the haptic is that it works with the
@@ -204,34 +211,60 @@ fun LocateDeviceScreen(
                 KatydidPrimaryButton(
                     label = "Watch under Following me",
                     icon = R.drawable.ic_nav_following,
-                    // Not wired: see the note below. Disabled through
-                    // `clickable(enabled = ...)` rather than only greyed, so it
-                    // is not offered to a screen reader as actionable and does
-                    // not animate a press that goes nowhere.
+                    // Still not wired, deliberately: it is a separate feature.
+                    // Disabled through `clickable(enabled = ...)` rather than
+                    // only greyed, so it is not offered to a screen reader as
+                    // actionable and does not animate a press going nowhere.
                     enabled = false,
                     onClick = { },
                 )
                 Spacer(modifier = Modifier.size(9.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
+                    val snoozeMinutes = snoozedUntilMs
+                        ?.let { ((it - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0) }
                     KatydidGhostButton(
-                        label = "Snooze 1 hour",
-                        enabled = false,
-                        onClick = { },
+                        label = when {
+                            isMine -> "Snooze n/a"
+                            snoozeMinutes != null -> "Snoozed · ${snoozeMinutes}m"
+                            else -> "Snooze 1 hour"
+                        },
+                        tone = if (snoozeMinutes != null) {
+                            KatydidColors.Green
+                        } else {
+                            KatydidColors.TextPrimary
+                        },
+                        // A device already claimed as the user's own is
+                        // suppressed permanently, so a snooze on top of it
+                        // would be a control that changes nothing.
+                        enabled = !isMine && snoozeMinutes == null,
+                        onClick = onSnooze,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(modifier = Modifier.size(9.dp))
                     KatydidGhostButton(
-                        label = "This one's mine",
-                        enabled = false,
-                        onClick = { },
+                        label = if (isMine) "Mine · tap to undo" else "This one's mine",
+                        tone = if (isMine) KatydidColors.Green else KatydidColors.TextPrimary,
+                        onClick = if (isMine) onUnmarkMine else onMarkMine,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    text = "These three are drawn but not wired yet — each needs " +
-                        "behaviour this build does not have, and “This one's mine” " +
-                        "needs somewhere to remember it.",
+                    text = when {
+                        isMine ->
+                            "Marked as yours, so it no longer counts toward any alert. " +
+                                "It is still detected and still listed — only the verdict " +
+                                "ignores it. Remove it here or under “My devices” on Scan."
+
+                        snoozedUntilMs != null ->
+                            "Quiet for the rest of the hour, then it can flag again. " +
+                                "Still detected and still listed in the meantime."
+
+                        else ->
+                            "“This one's mine” stores this device on this phone only, " +
+                                "encrypted, and never sends it anywhere. “Watch under " +
+                                "Following me” is a separate feature and is not wired yet."
+                    },
                     color = KatydidColors.TextFaint,
                     fontFamily = Inter,
                     fontWeight = FontWeight.Normal,
