@@ -249,6 +249,18 @@ fun KatydidScreen() {
 
     // All four kinds visible until the user says otherwise.
     var enabledKinds by remember { mutableStateOf(CameraKind.entries.toSet()) }
+
+    /**
+     * Signature families currently switched on.
+     *
+     * Starts from [SignatureCategory.DEFAULT_ENABLED] rather than "everything",
+     * so a family Katydid cannot honestly detect - the Bluetooth-Classic card
+     * skimmers - starts off instead of presenting a detector that can only ever
+     * stay silent.
+     */
+    var enabledCategories by remember {
+        mutableStateOf(SignatureCategory.DEFAULT_ENABLED)
+    }
     var filtersOpen by remember { mutableStateOf(false) }
 
     // Which of the three areas is showing, and a counter bumped on each
@@ -690,7 +702,16 @@ fun KatydidScreen() {
 
             if (view == MainView.NEARBY) {
                 NearbyDevicesPanel(
-                    flagged = radio.flagged,
+                    // Only families the user has switched on may drive the
+                    // verdict. The devices themselves are NOT removed from the
+                    // lists below - they are still detected, still listed and
+                    // still carry their match and its evidence. Switching a
+                    // family off says "stop surfacing this as a finding", not
+                    // "pretend the radio heard nothing", which is the same
+                    // distinction the camera filters draw on the map.
+                    flagged = remember(radio.flagged, enabledCategories) {
+                        radio.flagged.filter { it.match?.category in enabledCategories }
+                    },
                     bluetooth = radio.bluetooth,
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
@@ -735,6 +756,20 @@ fun KatydidScreen() {
                     onRenameDevice = { id, name -> myDevices.rename(id, name) },
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
+                    enabledCategories = enabledCategories,
+                    onToggleCategory = { category ->
+                        // An unavailable family can never be switched on: the
+                        // scan genuinely cannot see it, and a toggle that flips
+                        // but changes nothing is worse than one that explains
+                        // itself.
+                        if (!category.isUnavailable) {
+                            enabledCategories = if (category in enabledCategories) {
+                                enabledCategories - category
+                            } else {
+                                enabledCategories + category
+                            }
+                        }
+                    },
                     disclaimerExpanded = disclaimerExpanded,
                     onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,

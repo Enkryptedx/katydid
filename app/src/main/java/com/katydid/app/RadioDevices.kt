@@ -99,7 +99,33 @@ data class SignatureMatch(
      * that was written to be read, not parsed.
      */
     val trackerType: TrackerType? = null,
-)
+    /**
+     * Which signature family this match belongs to.
+     *
+     * Drives the per-family toggle and whether the match may alert at all -
+     * see [SignatureCategory.alerts]. Null only for matches that are named but
+     * never flagged (an ordinary Apple handoff beacon), which belong to no
+     * family because they are not surveillance of anything.
+     */
+    val category: SignatureCategory? = null,
+    /**
+     * How much weight the evidence deserves.
+     *
+     * Declared next to the evidence rather than inferred from the label, for
+     * the same reason [trackerType] is: the library is the only place that
+     * knows what the match actually rests on.
+     */
+    val tier: ConfidenceTier = ConfidenceTier.MODERATE,
+) {
+    /**
+     * Whether this match may raise the radio alert.
+     *
+     * Both conditions must hold: the match is the kind of thing the app exists
+     * to surface, AND its family is one of the few that alerts. A body camera
+     * alerts; a shop's label printer is listed in silence.
+     */
+    val mayAlert: Boolean get() = surveillance && (category?.alerts ?: true)
+}
 
 /**
  * One device heard on one radio.
@@ -188,7 +214,10 @@ class RadioDeviceStore {
         } else {
             device.copy(order = existing.order, firstRssi = existing.firstRssi)
         }
-        val worthAlerting = device.match?.surveillance == true
+        // mayAlert, not surveillance: a match in an informational family -
+        // a shop's label printer, a neighbour's doorbell - is listed and named
+        // but must never buzz. See SignatureCategory.alerts.
+        val worthAlerting = device.match?.mayAlert == true
         if (!worthAlerting) return false
         if (!markAlerted(device.key)) return false
 
@@ -266,7 +295,7 @@ class RadioDeviceStore {
      * this list is ordered by closeness without re-sorting as readings drift.
      */
     fun flagged(): List<DetectedDevice> = devices.values
-        .filter { it.match?.surveillance == true }
+        .filter { it.match?.mayAlert == true }
         .sortedWith(FLAGGED_ORDER)
 
     fun clear() {
@@ -280,7 +309,7 @@ class RadioDeviceStore {
 
     private companion object {
         val STABLE_ORDER = compareByDescending<DetectedDevice> {
-            it.match?.surveillance == true
+            it.match?.mayAlert == true
         }
             .thenByDescending { it.match != null }
             .thenBy { it.order }

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -226,6 +228,9 @@ fun NearbyDevicesPanel(
     onRenameDevice: (String, String?) -> Unit = { _, _ -> },
     onUnmarkMine: (String) -> Unit = {},
     onForgetAllMine: () -> Unit = {},
+    /** Signature families currently switched on. */
+    enabledCategories: Set<SignatureCategory> = SignatureCategory.DEFAULT_ENABLED,
+    onToggleCategory: (SignatureCategory) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -410,6 +415,14 @@ fun NearbyDevicesPanel(
             }
 
             item {
+                Spacer(modifier = Modifier.height(6.dp))
+                SignatureCategoryPanel(
+                    enabled = enabledCategories,
+                    onToggle = onToggleCategory,
+                )
+            }
+
+            item {
                 Spacer(modifier = Modifier.height(18.dp))
                 Text(
                     text = "Passive · receive-only · your location never leaves this phone",
@@ -512,6 +525,103 @@ private fun emptyMessageFor(
  * lives in composition for the session and is never written anywhere; the app
  * persists no preference of its own.
  */
+/**
+ * One switch per signature family.
+ *
+ * Every family is listed, including the ones Katydid cannot currently detect.
+ * A category quietly missing from this list would read as "nothing like that is
+ * out there", which is the opposite of true - so an unavailable family shows
+ * its switch, switched off, with the reason underneath it.
+ */
+@Composable
+private fun SignatureCategoryPanel(
+    enabled: Set<SignatureCategory>,
+    onToggle: (SignatureCategory) -> Unit,
+) {
+    val shape = RoundedCornerShape(15.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = "What to look for",
+            color = KatydidColors.TextPrimary,
+            fontFamily = SpaceGrotesk,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.5.sp,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Matching a signature says what a device looks like, never " +
+                "what it is doing. Each family says how much its evidence is worth.",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        for (category in SignatureCategory.SELECTABLE) {
+            val on = category in enabled
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // An unavailable family cannot be switched on, so it is not
+                    // offered as tappable - the note says why rather than a
+                    // tap appearing to work and changing nothing.
+                    .clickable(enabled = !category.isUnavailable) { onToggle(category) }
+                    .padding(vertical = 3.dp),
+            ) {
+                Checkbox(
+                    checked = on && !category.isUnavailable,
+                    onCheckedChange = { onToggle(category) },
+                    enabled = !category.isUnavailable,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = KatydidColors.TextPrimary,
+                        uncheckedColor = KatydidColors.TextFaint,
+                        checkmarkColor = KatydidColors.BackgroundBase,
+                    ),
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = category.label,
+                        color = if (category.isUnavailable) {
+                            KatydidColors.TextFaint
+                        } else {
+                            KatydidColors.TextPrimary
+                        },
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                    )
+                    // Why it is off, or that it is listed but never buzzes.
+                    val note = category.unavailableNote
+                        ?: if (!category.alerts) {
+                            "Listed and counted, never buzzes — informational."
+                        } else {
+                            null
+                        }
+                    note?.let {
+                        Text(
+                            text = it,
+                            color = KatydidColors.TextFaint,
+                            fontFamily = Inter,
+                            fontSize = 9.5.sp,
+                            lineHeight = 13.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HowThisWorksRow(
     expanded: Boolean,
@@ -1141,9 +1251,33 @@ private fun ScanDeviceCard(
                 )
                 device.channel?.let { DetailLine("Channel", it.toString()) }
                 device.match?.let { match ->
+                    // The exact identifier that matched, verbatim. This is the
+                    // line that lets the user judge the match instead of
+                    // trusting the label over it.
                     DetailLine("Matched on", match.evidence)
+                    match.category?.let { category ->
+                        DetailLine("Category", category.label)
+                    }
+                    // Tier first, then what the tier actually means. "Weak"
+                    // alone invites the user to supply their own reading, and
+                    // the reading they supply is usually the alarming one.
+                    DetailLine(
+                        label = "Confidence",
+                        value = "${match.tier.label} — ${match.tier.caption}",
+                    )
+                    if (match.category?.alerts == false) {
+                        DetailLine(
+                            label = "Alerting",
+                            value = "Listed, never buzzes — this category is " +
+                                "informational",
+                        )
+                    }
                     if (match.bestEffort) {
-                        DetailLine("Confidence", "Best-effort — a guess, not proof")
+                        DetailLine(
+                            label = "Caveat",
+                            value = "That is what it looks like, not what it is " +
+                                "doing — best-effort, a guess, not proof",
+                        )
                     }
                 }
                 if (device.match == null) {

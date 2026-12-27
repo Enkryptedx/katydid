@@ -104,25 +104,30 @@ object Signatures {
         "feed" to SignatureMatch(
             "Tracker", "Tile service UUID 0xFEED", true,
             trackerType = TrackerType.TILE,
+            category = SignatureCategory.TRACKER, tier = ConfidenceTier.STRONG,
         ),
         "feec" to SignatureMatch(
             "Tracker", "Tile service UUID 0xFEEC", true,
             trackerType = TrackerType.TILE,
+            category = SignatureCategory.TRACKER, tier = ConfidenceTier.STRONG,
         ),
         // Samsung's SmartTag family advertises under these two.
         "fd5a" to SignatureMatch(
             "Tracker", "Samsung SmartTag service UUID 0xFD5A", true,
             trackerType = TrackerType.SMARTTAG,
+            category = SignatureCategory.TRACKER, tier = ConfidenceTier.STRONG,
         ),
         "fd59" to SignatureMatch(
             "Tracker", "Samsung service UUID 0xFD59", true, bestEffort = true,
             trackerType = TrackerType.SMARTTAG,
+            category = SignatureCategory.TRACKER, tier = ConfidenceTier.MODERATE,
         ),
         // Chipolo's assigned UUID. Chipolo's Find My models advertise as Apple
         // Find My instead, and are caught by the manufacturer-data rule.
         "fe33" to SignatureMatch(
             "Tracker", "Chipolo service UUID 0xFE33", true, bestEffort = true,
             trackerType = TrackerType.CHIPOLO,
+            category = SignatureCategory.TRACKER, tier = ConfidenceTier.MODERATE,
         ),
         // Google's Find My Device network beacon. Same best-effort caveat as
         // Apple's: rotating identifiers, encrypted payload.
@@ -137,8 +142,149 @@ object Signatures {
             evidence = "Eddystone / Find My Device beacon (0xFEAA)",
             surveillance = true,
             bestEffort = true,
+            category = SignatureCategory.TRACKER,
+            tier = ConfidenceTier.WEAK,
         ),
     )
+
+    /**
+     * Bluetooth SIG company identifiers for the six signature families added
+     * alongside trackers, keyed by the manufacturer-data company ID.
+     *
+     * Every ID here comes out of the **Bluetooth SIG's own assigned-numbers
+     * list**, cross-checked against the Nordic mirror of that list, and is
+     * emitted into [SignatureTables] by
+     * `tools/build-signature-tables/build_signature_tables.py`. None of it is
+     * recalled from memory and none of it is derived from any GPL-licensed
+     * project - Katydid is Apache-2.0 and copying a GPL table would relicense
+     * this tree.
+     *
+     * **A company ID names the registrant, not the product.** That is the whole
+     * reason [ConfidenceTier] exists: Zebra registered 0x01F1 and puts it on
+     * warehouse label printers far more often than on citation printers, and
+     * Meta's Reality Labs ID covers Quest headsets as well as camera glasses.
+     * The tier on each entry is the honest read of how far the identifier gets
+     * you, and the evidence string names the exact number matched so the user
+     * can judge it themselves.
+     */
+    private val COMPANY_SIGNATURES: Map<Int, SignatureMatch> = buildMap {
+        // ---- Body cameras -------------------------------------------------
+        // Axon Enterprise is the renamed TASER International; the SIG entry is
+        // still filed under the old name. Axon's entire product line is
+        // body cameras, dashcams, TASERs and their docks, so the identifier
+        // genuinely does narrow to "public-safety recording gear".
+        for ((id, registrant) in SignatureTables.SIG_AXON) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Body camera (Axon)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant " +
+                        "(Axon Enterprise, formerly TASER)",
+                    surveillance = true,
+                    category = SignatureCategory.BODY_CAMERA,
+                    tier = ConfidenceTier.STRONG,
+                ),
+            )
+        }
+
+        // ---- Public-safety vendor gear ------------------------------------
+        // Weak on purpose. The same ID covers the commercial two-way radios
+        // carried by construction crews, event staff and hotel porters.
+        for ((id, registrant) in SignatureTables.SIG_MOTOROLA_SOLUTIONS) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Public-safety vendor radio (Motorola Solutions)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant. " +
+                        "The same ID is used on commercial two-way radios.",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.PUBLIC_SAFETY,
+                    tier = ConfidenceTier.WEAK,
+                ),
+            )
+        }
+
+        // ---- Mobile printers ----------------------------------------------
+        for ((id, registrant) in SignatureTables.SIG_ZEBRA + SignatureTables.SIG_BROTHER) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Mobile printer ($registrant)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant. " +
+                        "Far more often a label or receipt printer than a citation printer.",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.MOBILE_PRINTER,
+                    tier = ConfidenceTier.WEAK,
+                ),
+            )
+        }
+
+        // ---- Recording glasses ---------------------------------------------
+        // Vuzix is the one strong case: the company makes smart glasses and
+        // essentially nothing else.
+        for ((id, registrant) in SignatureTables.SIG_VUZIX) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Recording glasses (Vuzix)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant",
+                    surveillance = true,
+                    category = SignatureCategory.RECORDING_GLASSES,
+                    tier = ConfidenceTier.STRONG,
+                ),
+            )
+        }
+        for ((id, registrant) in SignatureTables.SIG_META) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Meta device (glasses or headset)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant. " +
+                        "Covers Quest headsets as well as Ray-Ban camera glasses.",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.RECORDING_GLASSES,
+                    tier = ConfidenceTier.MODERATE,
+                ),
+            )
+        }
+        for ((id, registrant) in SignatureTables.SIG_SNAP) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Possible recording glasses (Snap)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant. " +
+                        "Registered to the app company; its only hardware is Spectacles.",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.RECORDING_GLASSES,
+                    tier = ConfidenceTier.MODERATE,
+                ),
+            )
+        }
+
+        // ---- Home / network cameras ----------------------------------------
+        // Tuya especially: it supplies the radio module inside thousands of
+        // unrelated own-brand products, so this can only ever be a hint.
+        for ((id, registrant) in SignatureTables.SIG_HOME_CAMERA) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Home camera or smart-home device",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} — $registrant",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.HOME_CAMERA,
+                    tier = ConfidenceTier.WEAK,
+                ),
+            )
+        }
+    }
+
+    private fun hex4(value: Int): String =
+        value.toString(16).uppercase(Locale.US).padStart(4, '0')
 
     /**
      * Advertised-name patterns.
@@ -158,11 +304,17 @@ object Signatures {
             label = "Possible body camera (Axon)",
             evidence = "advertised name contains \"AXON\"",
             surveillance = true,
+            category = SignatureCategory.BODY_CAMERA,
+            // A name is self-reported, so it never rates STRONG however
+            // specific it looks - the company ID rule above is the strong one.
+            tier = ConfidenceTier.MODERATE,
         ),
         Regex("\\bTASER\\b", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Possible body camera (Axon/TASER)",
             evidence = "advertised name contains \"TASER\"",
             surveillance = true,
+            category = SignatureCategory.BODY_CAMERA,
+            tier = ConfidenceTier.MODERATE,
         ),
         // Generic body-worn camera naming, seen across several vendors.
         Regex("body.?cam|\\bBWC\\b", RegexOption.IGNORE_CASE) to SignatureMatch(
@@ -170,6 +322,8 @@ object Signatures {
             evidence = "advertised name looks like a body-worn camera",
             surveillance = true,
             bestEffort = true,
+            category = SignatureCategory.BODY_CAMERA,
+            tier = ConfidenceTier.WEAK,
         ),
         // Recording glasses.
         Regex("ray.?ban|\\bmeta view\\b|\\bstories\\b", RegexOption.IGNORE_CASE) to SignatureMatch(
@@ -177,13 +331,49 @@ object Signatures {
             evidence = "advertised name matches Meta smart glasses",
             surveillance = true,
             bestEffort = true,
+            category = SignatureCategory.RECORDING_GLASSES,
+            tier = ConfidenceTier.MODERATE,
         ),
         Regex("spectacles", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Possible recording glasses (Snap)",
             evidence = "advertised name contains \"Spectacles\"",
             surveillance = true,
             bestEffort = true,
+            category = SignatureCategory.RECORDING_GLASSES,
+            tier = ConfidenceTier.MODERATE,
         ),
+        Regex("\\bvuzix\\b|\\bblade\\s*\\d", RegexOption.IGNORE_CASE) to SignatureMatch(
+            label = "Possible recording glasses (Vuzix)",
+            evidence = "advertised name matches Vuzix smart glasses",
+            surveillance = true,
+            bestEffort = true,
+            category = SignatureCategory.RECORDING_GLASSES,
+            tier = ConfidenceTier.MODERATE,
+        ),
+        // Mobile printers. Named from the model prefixes Zebra and Brother
+        // put in the advertisement; both are weak, because the overwhelming
+        // majority of these in the wild are retail and warehouse printers.
+        //
+        // Deliberately NOT matching a bare "ZQ" or "RJ": two letters collide
+        // with everything. The digits are required.
+        Regex("\\bZQ\\d{3}\\b|\\bZD\\d{3}\\b|\\bZT\\d{3}\\b", RegexOption.IGNORE_CASE) to
+            SignatureMatch(
+                label = "Mobile printer (Zebra)",
+                evidence = "advertised name matches a Zebra printer model code",
+                surveillance = true,
+                bestEffort = true,
+                category = SignatureCategory.MOBILE_PRINTER,
+                tier = ConfidenceTier.WEAK,
+            ),
+        Regex("\\bRJ-?\\d{3,4}\\b|\\bQL-?\\d{3,4}\\b|\\bPJ-?\\d{3,4}\\b", RegexOption.IGNORE_CASE) to
+            SignatureMatch(
+                label = "Mobile printer (Brother)",
+                evidence = "advertised name matches a Brother mobile printer model code",
+                surveillance = true,
+                bestEffort = true,
+                category = SignatureCategory.MOBILE_PRINTER,
+                tier = ConfidenceTier.WEAK,
+            ),
         // Trackers that put their product name in the advertisement.
         //
         // None of these four carry a trackerType, even though they name the
@@ -271,7 +461,16 @@ object Signatures {
                 evidence = "Tile company ID 0x0157 in manufacturer data",
                 surveillance = true,
                 trackerType = TrackerType.TILE,
+                category = SignatureCategory.TRACKER,
+                tier = ConfidenceTier.STRONG,
             )
+        }
+
+        // The six families added on top of trackers, all keyed by company ID.
+        // Checked after Apple and Tile so the tracker rules - which read the
+        // payload, not just the key - always get first refusal.
+        for (index in 0 until data.size()) {
+            COMPANY_SIGNATURES[data.keyAt(index)]?.let { return it }
         }
 
         return null
@@ -412,6 +611,93 @@ object Signatures {
      * and appears in no scan result. This rule only catches cameras running
      * their own AP or setup hotspot.
      */
+    /**
+     * IEEE OUI prefixes for the new families, flattened once at class init.
+     *
+     * Checked BEFORE [WifiOuiTable], because these are the more specific
+     * claims: a prefix registered to Axon Enterprise should read as a body
+     * camera, not fall through to the generic camera-vendor rule.
+     *
+     * Every prefix comes from the IEEE MA-L registry via
+     * `tools/build-signature-tables/build_signature_tables.py`. An OUI names
+     * who made the radio and nothing more, which is why the strongest tier here
+     * is reserved for vendors with a single-purpose product line.
+     */
+    private val OUI_SIGNATURES: Map<String, SignatureMatch> = buildMap {
+        fun add(
+            prefixes: Set<String>,
+            label: String,
+            vendor: String,
+            category: SignatureCategory,
+            tier: ConfidenceTier,
+            caveat: String = "",
+        ) {
+            for (prefix in prefixes) {
+                put(
+                    prefix,
+                    SignatureMatch(
+                        label = label,
+                        evidence = "BSSID prefix $prefix is registered to $vendor " +
+                            "(IEEE OUI)$caveat",
+                        surveillance = true,
+                        // An OUI is never proof of a product, so every one of
+                        // these hedges in the UI.
+                        bestEffort = true,
+                        category = category,
+                        tier = tier,
+                    ),
+                )
+            }
+        }
+
+        add(
+            SignatureTables.OUI_AXON, "Body camera (Axon)", "Axon Enterprise",
+            SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
+        )
+        add(
+            SignatureTables.OUI_BODYCAM_OTHER, "Body / in-car camera",
+            "a body and in-car video vendor (Digital Ally / WatchGuard Video)",
+            SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
+        )
+        add(
+            SignatureTables.OUI_MOTOROLA_SOLUTIONS, "Public-safety vendor gear",
+            "Motorola Solutions", SignatureCategory.PUBLIC_SAFETY, ConfidenceTier.WEAK,
+            caveat = ". The same prefixes cover commercial two-way radios.",
+        )
+        add(
+            SignatureTables.OUI_HARRIS, "Public-safety vendor gear", "Harris Corporation",
+            SignatureCategory.PUBLIC_SAFETY, ConfidenceTier.WEAK,
+            caveat = ". Pre-2019 registration; Harris also made broadcast and " +
+                "avionics equipment, and there is no L3Harris registration at all.",
+        )
+        add(
+            SignatureTables.OUI_ZEBRA, "Mobile printer (Zebra)", "Zebra Technologies",
+            SignatureCategory.MOBILE_PRINTER, ConfidenceTier.WEAK,
+            caveat = ". Far more often a label or receipt printer.",
+        )
+        add(
+            SignatureTables.OUI_BROTHER, "Mobile printer (Brother)", "Brother Industries",
+            SignatureCategory.MOBILE_PRINTER, ConfidenceTier.WEAK,
+            caveat = ". Far more often an office or label printer.",
+        )
+        add(
+            SignatureTables.OUI_VUZIX, "Recording glasses (Vuzix)", "Vuzix",
+            SignatureCategory.RECORDING_GLASSES, ConfidenceTier.STRONG,
+        )
+        add(
+            SignatureTables.OUI_META, "Meta device (glasses or headset)", "Meta Platforms",
+            SignatureCategory.RECORDING_GLASSES, ConfidenceTier.MODERATE,
+            caveat = ". Covers Quest headsets as well as Ray-Ban camera glasses.",
+        )
+        add(
+            SignatureTables.OUI_HOME_CAMERA, "Home camera or smart-home device",
+            "a consumer camera vendor (Ring / Wyze / Amcrest / Tuya)",
+            SignatureCategory.HOME_CAMERA, ConfidenceTier.WEAK,
+            caveat = ". Tuya in particular supplies modules for thousands of " +
+                "unrelated own-brand products.",
+        )
+    }
+
     fun matchWifi(ssid: String?, bssid: String?): SignatureMatch? {
         val prefix = bssid
             ?.replace(":", "")
@@ -420,6 +706,9 @@ object Signatures {
             ?.substring(0, 6)
 
         if (prefix != null) {
+            // More specific families first; see OUI_SIGNATURES.
+            OUI_SIGNATURES[prefix]?.let { return it }
+
             WifiOuiTable.BY_PREFIX[prefix]?.let { vendor ->
                 val generic = vendor in GENERIC_IOT_VENDORS
                 return SignatureMatch(
@@ -432,6 +721,8 @@ object Signatures {
                     surveillance = true,
                     // An OUI names the maker of the radio, not the product.
                     bestEffort = true,
+                    category = SignatureCategory.HOME_CAMERA,
+                    tier = if (generic) ConfidenceTier.WEAK else ConfidenceTier.MODERATE,
                 )
             }
         }
@@ -446,6 +737,8 @@ object Signatures {
                         surveillance = true,
                         // A name is self-reported and proves nothing.
                         bestEffort = true,
+                        category = SignatureCategory.HOME_CAMERA,
+                        tier = ConfidenceTier.WEAK,
                     )
                 }
             }

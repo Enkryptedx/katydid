@@ -20,6 +20,7 @@ local.properties
 tools/build-camera-dataset/.cache/
 tools/build-enforcement-dataset/.cache/
 tools/build-traffic-camera-dataset/.cache/
+tools/build-signature-tables/.cache/
 __pycache__/
 *.pyc
 
