@@ -240,6 +240,15 @@ fun KatydidScreen() {
     // Map view state: what is drawn, how many are in view, what is tapped.
     var bounds by remember { mutableStateOf<MapBounds?>(null) }
     var clusters by remember { mutableStateOf<List<CameraCluster>>(emptyList()) }
+    /**
+     * Whether the user has dismissed the "no street detail saved here" hint.
+     *
+     * Session-scoped on purpose: it is advice about the area currently in view,
+     * so it should come back for a genuinely new session rather than being
+     * suppressed forever by one tap.
+     */
+    var saveHintDismissed by remember { mutableStateOf(false) }
+
     var inViewCount by remember { mutableStateOf<Int?>(null) }
     // Per-kind in-view counts, so the filter panel can say "0 in view" for a
     // kind the user's area simply does not have.
@@ -249,6 +258,18 @@ fun KatydidScreen() {
 
     // All four kinds visible until the user says otherwise.
     var enabledKinds by remember { mutableStateOf(CameraKind.entries.toSet()) }
+
+    /**
+     * Signature families currently switched on.
+     *
+     * Starts from [SignatureCategory.DEFAULT_ENABLED] rather than "everything",
+     * so a family Katydid cannot honestly detect - the Bluetooth-Classic card
+     * skimmers - starts off instead of presenting a detector that can only ever
+     * stay silent.
+     */
+    var enabledCategories by remember {
+        mutableStateOf(SignatureCategory.DEFAULT_ENABLED)
+    }
     var filtersOpen by remember { mutableStateOf(false) }
 
     // Which of the three areas is showing, and a counter bumped on each
@@ -460,10 +481,39 @@ fun KatydidScreen() {
     // Radios run for as long as the app is in the foreground, on any tab, so
     // a new detection can buzz while the user is looking at the map. They stop
     // when the app leaves the foreground.
+    /**
+     * True while a Deep scan's Bluetooth Classic inquiry has the radio.
+     *
+     * Declared before [rememberRadioScan] because it is an input to it: the
+     * live LE scan is suspended for the duration rather than competing with the
+     * inquiry for one antenna.
+     */
+    var deepScanPaused by remember { mutableStateOf(false) }
+    val deepScan = rememberDeepScan { paused -> deepScanPaused = paused }
+
+    /**
+     * The "which one is mine" wizard.
+     *
+     * Built entirely out of the live BLE scan's own advertisements, so unlike
+     * Deep scan it must NOT pause anything - pausing would blind it.
+     */
+    val identify = rememberIdentify()
+    var identifyOpen by remember { mutableStateOf(false) }
+
+    /**
+     * Drones heard broadcasting ASTM F3411 Remote ID.
+     *
+     * Needs no new scan and no new permission: Remote ID rides in ordinary BLE
+     * advertisements the existing scan already receives, so this is parsing of
+     * bytes already in hand.
+     */
+    val droneWatch = rememberDroneWatch()
+
     val radio = rememberRadioScan(
         locationGranted = locationGranted,
         permissionTick = radioPermissionTick,
         locateKey = locateTarget?.key,
+        paused = deepScanPaused,
         // Silent while the Locate meter is open: that screen is already
         // tapping out a pulse the user is actively navigating by, and a second
         // pattern on top of it would be read as part of the meter. The
@@ -475,7 +525,14 @@ fun KatydidScreen() {
         // The one and only path from a radio to the disk, and it is gated twice
         // over: by the user's opt-in, and by the signature carrying a
         // TrackerType at all.
-        onSighting = followMe::onSighting,
+        // Two consumers of the same stream. The follow log is unchanged; the
+        // identify wizard is a no-op unless one of its phases is running, so
+        // this costs a branch per advertisement when it is closed.
+        onSighting = { device ->
+            followMe.onSighting(device)
+            identify.offer(device)
+            droneWatch.offer(device)
+        },
     )
 
     // The middle of the current viewport - which is what "this area" means.
@@ -666,12 +723,24 @@ fun KatydidScreen() {
             )
 
             // Replaces the silent network fetch an online map would do here.
-            if (needsSave && selectedCamera == null && !offlineOpen && !offline.saving) {
+            //
+            // Docked immediately above the OpenStreetMap attribution rather
+            // than floating at 84dp, where it sat in the middle of the map
+            // covering pins and - now that the filter panel lists seven
+            // categories and hangs further down - the filter menu as well. The
+            // attribution strip is BottomStart with 4dp padding, so 30dp clears
+            // it without leaving a gap. Also dismissible, because an advisory
+            // that cannot be got rid of is a permanent obstruction on the one
+            // screen the user came to look at.
+            if (needsSave && selectedCamera == null && !offlineOpen &&
+                !offline.saving && !saveHintDismissed
+            ) {
                 SaveThisAreaPrompt(
                     onClick = { offlineOpen = true },
+                    onDismiss = { saveHintDismissed = true },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = 16.dp, end = 16.dp, bottom = 84.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
                 )
             }
 
@@ -690,7 +759,16 @@ fun KatydidScreen() {
 
             if (view == MainView.NEARBY) {
                 NearbyDevicesPanel(
-                    flagged = radio.flagged,
+                    // Only families the user has switched on may drive the
+                    // verdict. The devices themselves are NOT removed from the
+                    // lists below - they are still detected, still listed and
+                    // still carry their match and its evidence. Switching a
+                    // family off says "stop surfacing this as a finding", not
+                    // "pretend the radio heard nothing", which is the same
+                    // distinction the camera filters draw on the map.
+                    flagged = remember(radio.flagged, enabledCategories) {
+                        radio.flagged.filter { it.match?.category in enabledCategories }
+                    },
                     bluetooth = radio.bluetooth,
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
@@ -735,6 +813,27 @@ fun KatydidScreen() {
                     onRenameDevice = { id, name -> myDevices.rename(id, name) },
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
+                    deepScan = deepScan,
+                    droneWatch = droneWatch.takeIf {
+                        SignatureCategory.DRONE_REMOTE_ID in enabledCategories
+                    },
+                    userLatitude = userLocation?.latitude,
+                    userLongitude = userLocation?.longitude,
+                    onIdentify = { identifyOpen = true },
+                    enabledCategories = enabledCategories,
+                    onToggleCategory = { category ->
+                        // An unavailable family can never be switched on: the
+                        // scan genuinely cannot see it, and a toggle that flips
+                        // but changes nothing is worse than one that explains
+                        // itself.
+                        if (!category.isUnavailable) {
+                            enabledCategories = if (category in enabledCategories) {
+                                enabledCategories - category
+                            } else {
+                                enabledCategories + category
+                            }
+                        }
+                    },
                     disclaimerExpanded = disclaimerExpanded,
                     onDisclaimerToggle = { expanded -> disclaimerExpanded = expanded },
                     onGrantRequest = requestRadioPermissions,
@@ -817,6 +916,33 @@ fun KatydidScreen() {
         // lands on exactly the list the user left - and the radios never stop,
         // because they are driven from this screen's scope rather than from
         // whichever view happens to be on top.
+        if (identifyOpen) {
+            IdentifyDeviceScreen(
+                state = identify,
+                onClose = {
+                    identifyOpen = false
+                    identify.reset()
+                },
+                onAdopt = { device ->
+                    // Reuse the existing naming flow wholesale: claiming the
+                    // device is what creates the renameable entry, and the
+                    // Locate screen then shows whatever the user calls it.
+                    myDevices.mark(
+                        device.key,
+                        device.match?.label ?: unknownLabelFor(device.kind),
+                    )
+                    identifyOpen = false
+                    identify.reset()
+                    // Straight into the hot/cold meter for the device just
+                    // identified, which is the whole point of having found it.
+                    locateTarget = LocateTarget.of(device)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(7f),
+            )
+        }
+
         locateTarget?.let { target ->
             LocateDeviceScreen(
                 target = target,
@@ -1250,6 +1376,7 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
     CameraKind.GUNSHOT -> Tuning.LensGunshot
     CameraKind.SPEED -> Tuning.LensSpeed
     CameraKind.RED_LIGHT -> Tuning.LensRedLight
+    CameraKind.TRAFFIC -> Tuning.LensTraffic
     CameraKind.OTHER -> Tuning.LensOther
 }
 
@@ -1554,6 +1681,7 @@ private val MAP_COUNT_KINDS = listOf(
     CameraKind.GUNSHOT,
     CameraKind.SPEED,
     CameraKind.RED_LIGHT,
+    CameraKind.TRAFFIC,
 )
 
 /**
@@ -1595,7 +1723,12 @@ private fun MapTopChrome(
             ),
         )
         Spacer(modifier = Modifier.height(12.dp))
-        ScreenTitle(title = "What's mapped near you", subtitle = "")
+        // "in view", not "near you". The chips below are counted over the map's
+        // current bounds by CameraIndex.clusterInBounds, so a "near you" title
+        // above them was a straight contradiction: it invited reading a count of
+        // what is on screen as a count of what is around the user, and the two
+        // are completely different numbers at any zoom wider than a street.
+        ScreenTitle(title = "What's mapped in view", subtitle = "")
         Spacer(modifier = Modifier.height(10.dp))
 
         // Horizontally scrollable so a long label can never clip a count. The
@@ -1656,10 +1789,16 @@ private fun MapBottomChrome(
             LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
             LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
             LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
+            // "Road monitoring" rather than a bare "Traffic", because "Traffic"
+            // beside "Speed" and "Red-light" reads as a third kind of
+            // enforcement. The word that separates it is what it does.
+            LegendEntry("Road monitoring", lensColorOf(CameraKind.TRAFFIC))
         }
         Spacer(modifier = Modifier.height(7.dp))
         Text(
-            text = "Shows mapped surveillance only — not every camera is here yet.",
+            text = "Shows mapped surveillance only — not every camera is here yet. " +
+                "Traffic / road-monitoring cameras come from OpenStreetMap, whose coverage of " +
+                "them is partial — some real ones are not mapped.",
             color = KatydidColors.TextFaint,
             fontFamily = Inter,
             fontWeight = FontWeight.Normal,

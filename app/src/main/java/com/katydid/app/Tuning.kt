@@ -85,6 +85,75 @@ object Tuning {
     val LensSpeed = Color(0xFF8B5CF6)
     val LensRedLight = Color(0xFFA3E635)
 
+    /**
+     * Traffic / road-monitoring cameras.
+     *
+     * A muted, desaturated slate. The brief it has to satisfy is narrow:
+     * **"noted, lowest concern" - not "safe".**
+     *
+     * This started as a green (`0xFF34C759`), chosen by hue distance because it
+     * sat in the one wide gap in the palette. Charlie rejected it, and he was
+     * right: green is already load-bearing in Katydid's language. It is the
+     * clear banner, it is "this one's mine", it is the calm end of every
+     * reading the app gives. A green pin on a road camera would not have read
+     * as "a camera that does not raise an alert" - it would have read as
+     * "nothing to note here", which is a claim this app has no business making
+     * about a government camera pointed at a public road. Hue distance was the
+     * wrong metric; what the colour *says* outranks where it sits on the wheel.
+     *
+     * A neutral is the honest answer. Road-monitoring cameras are the
+     * least-alarming category of real surveillance in the dataset, and a
+     * desaturated slate is what "real, logged, bottom of the list" looks like
+     * without either alarming or reassuring.
+     *
+     * Kept clear of the one neutral already in the palette, because they share
+     * the map, the legend and the filter panel:
+     *
+     * - [LensOther] (`0xFFB9C2CC`), the "other / unspecified" slate, is hue
+     *   ~212 / sat ~14% / **lightness ~76%**. This is hue ~210 / sat ~25% /
+     *   **lightness ~48%**. Nearly the same hue family on purpose - both are
+     *   deliberately unexcited - but separated by ~28 points of lightness and
+     *   ~11 of saturation. Between two near-neutrals, lightness is the only
+     *   axis that actually separates them; hue distance would be measuring
+     *   noise, since neither has much hue to compare.
+     * - [LocateCold] (`0xFF3E7FA6`) is a similar lightness but roughly twice
+     *   the saturation, and it is a meter gradient that never appears as a pin.
+     * - [LocationDotFill] (`0xFF1D7FF2`), the "you are here" blue, is far
+     *   brighter and fully saturated, and carries its own halo and shape.
+     *
+     * It stays legible against [MarkerLensCore] (`0xFF0F172A`, lightness ~11%),
+     * which is the dark core drawn inside it, and the white [MarkerHalo] frames
+     * it on light and dark tiles alike.
+     */
+    val LensTraffic = Color(0xFF5B7A99)
+
+    /**
+     * Drones broadcasting Remote ID, and the operator location they report.
+     *
+     * Non-alarm by design, like the traffic slate: a drone announcing itself
+     * over an open public standard is the *opposite* of covert, and the pin
+     * should read as "something is up there and it said so" rather than as a
+     * threat.
+     *
+     * Picked by what was actually left. Measured against every pin colour
+     * already shipped - orange [LensAlpr] (~38), lime [LensRedLight] (~82),
+     * cyan [LensCamera] (~188), the two near-neutral slates [LensTraffic]
+     * (~210) and [LensOther] (~212), violet [LensSpeed] (~258) and pink
+     * [LensGunshot] (~330) - the one genuinely free band is the magenta region
+     * around 290.
+     *
+     * Nearest neighbours, stated rather than hidden, because this palette is
+     * now crowded and "clearly different" is Charlie's call:
+     *
+     * - [LensSpeed] violet, ~33 degrees. This is far more saturated and reads
+     *   pink-purple against violet's blue-purple.
+     * - [LensGunshot] pink, ~39 degrees, and that pink is softer and lighter.
+     * - Clear of both slates and of the blue "you are here" dot by ~80 degrees,
+     *   which matters most: the operator pin is drawn on the same map as the
+     *   user's own position and the two must never be confused.
+     */
+    val LensDrone = Color(0xFFE040FB)
+
     /** Ring drawn around the camera whose info popup is open. */
     val MarkerSelected = Color(0xFFFFFFFF)
     const val MARKER_SELECTED_RING_DP = 11.0f
@@ -267,6 +336,87 @@ object Tuning {
      */
     val LOCATE_TICK_PATTERN = longArrayOf(0L, 16L)
     val LOCATE_TICK_AMPLITUDES = intArrayOf(0, 85)
+
+    // ---- "Identify my device": movement correlation ----
+    //
+    // Solves "which of these identical Apple Find My rows is mine" by asking
+    // the user to move the device and watching which signal follows the move.
+    // Bluetooth only: the platform throttles WiFi scans to roughly one per 30s,
+    // so a WiFi device cannot produce enough samples inside a two-phase move to
+    // correlate anything - the UI says so rather than quietly excluding it.
+
+    /** Phase 1: device held against the phone. */
+    const val IDENTIFY_HOLD_MS = 6_000L
+
+    /** Phase 2: device carried away. Longer, because walking takes longer. */
+    const val IDENTIFY_AWAY_MS = 9_000L
+
+    /**
+     * How strong a signal must get while held against the phone to be a
+     * candidate at all.
+     *
+     * A device touching the phone is typically well above this; the threshold
+     * exists to throw out everything across the room before the drop is even
+     * considered, which is what stops a distant device's noise from winning on
+     * a lucky fade.
+     */
+    const val IDENTIFY_HOLD_MIN_DBM = -60
+
+    /**
+     * How far the smoothed signal must fall between phase 1 and phase 2.
+     *
+     * Walking a tag across an average room costs far more than this. It is set
+     * well above the few-dB wobble a stationary device shows so that "it
+     * dropped" means the move, not the noise.
+     */
+    const val IDENTIFY_MIN_DROP_DB = 12
+
+    /**
+     * How far the best candidate's drop must exceed the runner-up's before
+     * Katydid will name one device.
+     *
+     * This is the anti-guess rule and the most important number here. Two
+     * devices that both fell by a similar amount are not distinguishable by
+     * this method - the honest output is "couldn't single one out", not a coin
+     * flip presented as an identification.
+     */
+    const val IDENTIFY_MARGIN_DB = 6
+
+    /**
+     * Minimum advertisements needed in EACH phase before a device may be
+     * judged.
+     *
+     * A device heard twice has no trend, and picking it would be reading noise.
+     * Anything below this is reported as "not heard enough to judge".
+     */
+    const val IDENTIFY_MIN_SAMPLES = 4
+
+    // ---- Deep scan: one-shot Bluetooth Classic inquiry ----
+    //
+    // On demand only. A Classic inquiry is noisy, higher-power, and degrades
+    // the concurrent LE scan, which is exactly why it is not the default scan
+    // mode - see ClassicBluetoothScanner.
+
+    /**
+     * Backstop for one inquiry.
+     *
+     * A Classic inquiry is ~12 seconds of the platform's own choosing;
+     * `ACTION_DISCOVERY_FINISHED` is the normal end. This is only the guard for
+     * the broadcast never arriving - radio switched off mid-inquiry, or the
+     * platform dropping it - so the UI cannot sit on a spinner forever. Set
+     * comfortably above the real inquiry length so it never pre-empts a
+     * healthy scan and report a short result as complete.
+     */
+    const val DEEP_SCAN_TIMEOUT_MS = 20_000L
+
+    /**
+     * Nominal inquiry length, used only to drive the progress indicator.
+     *
+     * The platform does not publish progress, so the bar is an honest estimate
+     * of elapsed-against-expected rather than a measurement. It is capped short
+     * of full so it never claims to be finished while the radio is still going.
+     */
+    const val DEEP_SCAN_NOMINAL_MS = 12_000L
 
     // ---- Stage 5: passive radio detection ----
     /**
@@ -540,6 +690,101 @@ object Tuning {
      * timeout turns into a permanent lie.
      */
     const val LOCATE_STALE_WIFI_MS = 45_000L
+
+    // ---- Find direction (sweep): compass + body shielding ----
+    // See SweepDirection.kt for why a turn through a full circle contains
+    // direction information that the radio on its own does not. Every value
+    // below is a starting point: the feel of this feature can only be settled
+    // by walking around a real tag, so each one is named and sits here alone.
+
+    /**
+     * Heading buckets the circle is divided into.
+     *
+     * Sixteen gives 22.5-degree buckets: fine enough that the 1-2-1 smoothing
+     * in [SweepRecorder] has neighbours worth averaging, coarse enough that a
+     * normal-speed turn drops several readings in each one. Raising this makes
+     * every bucket emptier rather than the answer sharper, because the limit
+     * here is the width of the body's radio shadow, not the bucket width.
+     */
+    const val SWEEP_BINS = 16
+
+    /**
+     * Fraction of the buckets that must have a reading before a direction is
+     * claimed at all.
+     *
+     * Not 1.0: insisting on every bucket means one awkward bucket - a pause, a
+     * dropped advertisement - throws away an otherwise good sweep, and the user
+     * is asked to turn in circles again for nothing. Three quarters of the
+     * circle still contains the front/back contrast the method rests on.
+     */
+    const val SWEEP_MIN_COVERAGE = 0.75f
+
+    /**
+     * Smoothed strength the peak bucket must reach before any direction is
+     * reported, in dBm.
+     *
+     * Below this the few dB a human torso removes from a 2.4 GHz signal is
+     * inside the radio's own noise, so a peak is a coin flip with a compass
+     * attached. This is the gate behind the "get closer and sweep again"
+     * refusal, and it is deliberately well above the meter's -100 dBm floor.
+     */
+    const val SWEEP_MIN_PEAK_DBM = -85.0
+
+    /**
+     * How far the peak bucket must stand above the median bucket, in dB,
+     * before the sweep is allowed to name a direction.
+     *
+     * This is the single most important honesty constant in the feature. Body
+     * shielding at 2.4 GHz is typically 5-15 dB front to back, while multipath
+     * swings the same signal 10-20 dB on its own, so a threshold set too low
+     * turns room echoes into confident arrows. Four dB is a deliberately
+     * cautious opening value: expect it to need raising rather than lowering
+     * once it has been walked around, and prefer a "can't tell" to a guess.
+     */
+    const val SWEEP_MIN_CONTRAST_DB = 4.0
+
+    /**
+     * How often a reading is folded into a heading bucket during a sweep.
+     *
+     * Faster than the Locate meter's own republish rate would add nothing: the
+     * value being binned is the smoother's output, which only moves as fast as
+     * [LOCATE_REFRESH_MS] publishes it.
+     */
+    const val SWEEP_SAMPLE_MS = 200L
+
+    /**
+     * Total readings a sweep needs before it may conclude anything.
+     *
+     * Separate from coverage: a user who whips round in two seconds can touch
+     * every bucket while leaving one or two readings in each, which is not
+     * enough for a bucket mean to be a mean of anything.
+     */
+    const val SWEEP_MIN_SAMPLES = 24
+
+    /**
+     * Hard stop on one sweep.
+     *
+     * A user who has not covered the circle in this long is not going to, and
+     * a recording session with no end reads as the app having hung. The
+     * timeout evaluates with whatever was collected, which normally means the
+     * honest "didn't get all the way round".
+     */
+    const val SWEEP_TIMEOUT_MS = 75_000L
+
+    /**
+     * Low-pass weight on the compass heading, per sensor sample.
+     *
+     * Only removes hand-shake from the arrow. Set low enough that the arrow
+     * does not lag a real turn, since the user is judging the arrow against the
+     * room while moving.
+     */
+    const val SWEEP_HEADING_ALPHA = 0.18
+
+    // ---- Find direction colours ----
+    /** The bearing arrow. Distinct from the meter's hot/cold ramp on purpose. */
+    val SweepArrow = Color(0xFF6FE3C4)
+    val SweepDial = Color(0xFF16201C)
+    val SweepDialEdge = Color(0x2EFFFFFF)
 
     // ---- Locate meter colours: hot (close) to cold (far) ----
     val LocateHot = Color(0xFFFF4B3A)

@@ -499,14 +499,17 @@ private fun SecondaryButton(label: String, onClick: () -> Unit, modifier: Modifi
  * the upscaled coarse base, and asks.
  */
 @Composable
-fun SaveThisAreaPrompt(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SaveThisAreaPrompt(
+    onClick: () -> Unit,
+    onDismiss: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(PanelBackground)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Box(
             modifier = Modifier
@@ -515,7 +518,15 @@ fun SaveThisAreaPrompt(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 .background(Accent),
         )
         Spacer(Modifier.width(8.dp))
-        Column {
+        // The tap target for "save this area" is the text block only, so the
+        // dismiss control next to it cannot be swallowed by the row's own
+        // clickable - which is what would happen if the whole Row stayed
+        // tappable and the X sat inside it.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onClick() },
+        ) {
             Text(
                 text = "No street detail saved here",
                 color = Color.White,
@@ -528,5 +539,17 @@ fun SaveThisAreaPrompt(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 fontSize = 10.sp,
             )
         }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "\u2715",
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 13.sp,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable { onDismiss() }
+                // Finger-sized target: the glyph itself is far too small to hit
+                // reliably, and a miss would save an area by accident.
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }

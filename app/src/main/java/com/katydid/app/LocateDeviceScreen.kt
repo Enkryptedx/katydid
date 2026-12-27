@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -37,6 +40,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +54,7 @@ import androidx.compose.foundation.border
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import android.os.SystemClock
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextAlign
 import com.katydid.app.design.Inter
 import com.katydid.app.design.KatydidColors
@@ -181,8 +189,14 @@ fun LocateDeviceScreen(
                 Spacer(modifier = Modifier.size(12.dp))
 
                 Text(
-                    text = "Katydid can tell you it's close — not which direction. " +
-                        "Walk a few steps and watch this move.",
+                    text = if (target.kind == RadioKind.BLUETOOTH) {
+                        "The meter tells you it's close, not which way to face. " +
+                            "Walk a few steps and watch it move — or sweep below for a " +
+                            "rough direction."
+                    } else {
+                        "Katydid can tell you it's close — not which direction. " +
+                            "Walk a few steps and watch this move."
+                    },
                     color = KatydidColors.TextMuted,
                     fontFamily = Inter,
                     fontWeight = FontWeight.Normal,
@@ -190,6 +204,17 @@ fun LocateDeviceScreen(
                     lineHeight = 18.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                )
+
+                Spacer(modifier = Modifier.size(16.dp))
+
+                // Direction finding sits directly under the meter, because the
+                // two answer different halves of the same question and a user
+                // who is hunting wants both in one glance.
+                SweepSection(
+                    target = target,
+                    reading = reading,
+                    stale = stale,
                 )
 
                 Spacer(modifier = Modifier.size(18.dp))
@@ -479,8 +504,14 @@ private fun HonestyNote(target: LocateTarget, reading: LocateReading?) {
                 "read closer than a weak nearby one.",
         )
         NoteLine(
-            "There is no direction here. A phone radio measures strength, not bearing, " +
-                "so Katydid will never point or place this device on the map.",
+            if (target.kind == RadioKind.BLUETOOTH) {
+                "The radio itself gives no direction — it measures strength, not bearing. " +
+                    "“Find direction” works only because your body blocks the signal as you " +
+                    "turn, so it is a general direction and never a map position."
+            } else {
+                "There is no direction here. A phone radio measures strength, not bearing, " +
+                    "so Katydid will never point or place this device on the map."
+            },
         )
         NoteLine("Still listen-only. Locating reads the same public broadcasts; it never connects or pairs.")
         NoteLine("Nothing is saved. This reading is live only and is gone when you leave.")
@@ -620,5 +651,465 @@ fun locateColorFor(level: Float): Color {
         lerp(Tuning.LocateCold, Tuning.LocateWarm, clamped / 0.5f)
     } else {
         lerp(Tuning.LocateWarm, Tuning.LocateHot, (clamped - 0.5f) / 0.5f)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Find direction (sweep)
+// ---------------------------------------------------------------------------
+
+/**
+ * The direction-finding block that sits under the meter.
+ *
+ * Owns the whole sweep lifecycle, because a sweep is a property of this one
+ * visit to this one device: leaving the screen must end it, and
+ * [SweepPhase.IDLE] is the only state it may be resumed from. Keeping it in
+ * composition here rather than hoisting it means that happens by construction.
+ *
+ * See [SweepDirection] for why a turn through a full circle contains direction
+ * information that the radio on its own does not, and why most outcomes are
+ * refusals.
+ */
+@Composable
+private fun SweepSection(
+    target: LocateTarget,
+    reading: LocateReading?,
+    stale: Boolean,
+) {
+    // WiFi is scanned on the platform's throttle - roughly one reading every
+    // 30 seconds - so a full turn would collect two or three samples spread
+    // across the circle. There is no sweep to be had, and offering a disabled
+    // button with no explanation would just read as a broken feature.
+    if (target.kind == RadioKind.WIFI) {
+        SweepUnavailableCard()
+        return
+    }
+
+    var phase by remember { mutableStateOf(SweepPhase.IDLE) }
+    var result by remember { mutableStateOf<SweepResult?>(null) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var collected by remember { mutableIntStateOf(0) }
+    val recorder = remember { SweepRecorder() }
+
+    // The compass is only powered while it is being used. Registering a 50 Hz
+    // sensor stream for the whole Locate session - which already holds a
+    // continuous BLE scan open - would cost battery for a feature used in
+    // ten-second bursts. RESULT keeps it alive because the arrow has to keep
+    // pointing at the same place in the room while the user turns.
+    val compassActive = phase == SweepPhase.SWEEPING || phase == SweepPhase.RESULT
+    val compass by rememberCompass(active = compassActive)
+
+    val liveReading by rememberUpdatedState(reading)
+    val liveStale by rememberUpdatedState(stale)
+    val liveHeading by rememberUpdatedState(compass.headingDeg)
+
+    LaunchedEffect(phase) {
+        if (phase != SweepPhase.SWEEPING) return@LaunchedEffect
+        val startedAt = SystemClock.elapsedRealtime()
+        recorder.reset(startedAt)
+        progress = 0f
+        collected = 0
+
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            val heading = liveHeading
+            val current = liveReading
+
+            // Three reasons to drop a tick, all of them the same mistake if
+            // ignored: binning a strength that does not belong to the heading
+            // it would be filed under. A stale reading predates the turn, and
+            // a missing heading means the phone is flat or the compass is out.
+            if (heading != null && current != null && !liveStale) {
+                recorder.offer(heading, current.smoothedRssi.toDouble())
+                progress = recorder.progress
+                collected = recorder.samples
+            }
+
+            if (recorder.sweptEnough() || now - startedAt >= Tuning.SWEEP_TIMEOUT_MS) {
+                result = recorder.evaluate()
+                phase = SweepPhase.RESULT
+                return@LaunchedEffect
+            }
+            delay(Tuning.SWEEP_SAMPLE_MS)
+        }
+    }
+
+    when (phase) {
+        SweepPhase.IDLE -> SweepIdleCard(
+            // Nothing to sweep with until the device has actually been heard.
+            enabled = reading != null && !stale,
+            quiet = reading == null || stale,
+            onStart = { phase = SweepPhase.INSTRUCTIONS },
+        )
+
+        SweepPhase.INSTRUCTIONS -> SweepInstructionCard(
+            onBegin = { phase = SweepPhase.SWEEPING },
+            onCancel = { phase = SweepPhase.IDLE },
+        )
+
+        SweepPhase.SWEEPING -> SweepRecordingCard(
+            progress = progress,
+            samples = collected,
+            compass = compass,
+            signalQuiet = reading == null || stale,
+            onCancel = {
+                recorder.reset()
+                phase = SweepPhase.IDLE
+            },
+        )
+
+        SweepPhase.RESULT -> SweepResultCard(
+            result = result,
+            liveHeading = compass.headingDeg,
+            needsCalibration = compass.needsCalibration,
+            onAgain = { phase = SweepPhase.SWEEPING },
+            onDone = {
+                recorder.reset()
+                result = null
+                phase = SweepPhase.IDLE
+            },
+        )
+    }
+}
+
+/** Shared frame so every sweep state reads as one block rather than four cards. */
+@Composable
+private fun SweepFrame(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape)
+            .padding(horizontal = 13.dp, vertical = 12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun SweepHeading(text: String) {
+    Text(
+        text = text,
+        color = KatydidColors.TextPrimary,
+        fontFamily = SpaceGrotesk,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+    )
+}
+
+@Composable
+private fun SweepBody(text: String, tone: Color = KatydidColors.TextMuted) {
+    Text(
+        text = text,
+        color = tone,
+        fontFamily = Inter,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+    )
+}
+
+/**
+ * WiFi targets: say why there is no sweep, rather than hiding the feature.
+ *
+ * A user who saw "Sweep for direction" on a Bluetooth tag and then cannot find
+ * it on a WiFi camera will assume the app is broken. The reason is concrete
+ * and worth one sentence.
+ */
+@Composable
+private fun SweepUnavailableCard() {
+    SweepFrame {
+        SweepHeading("Find direction: not available for WiFi")
+        Spacer(modifier = Modifier.size(5.dp))
+        SweepBody(
+            "Direction finding needs many signal readings taken while you turn, and " +
+                "Android limits WiFi scans to about one every 30 seconds — a full circle " +
+                "would collect two or three. Use the hot/cold meter above instead: walk a " +
+                "few steps, see whether it warms.",
+        )
+    }
+}
+
+@Composable
+private fun SweepIdleCard(enabled: Boolean, quiet: Boolean, onStart: () -> Unit) {
+    SweepFrame {
+        SweepHeading("Find direction")
+        Spacer(modifier = Modifier.size(5.dp))
+        SweepBody(
+            "Turn in a full circle with the phone against your chest. Your body blocks " +
+                "the signal behind you, so the direction it reads strongest is roughly " +
+                "where the device is. A general direction — not a bearing.",
+        )
+        Spacer(modifier = Modifier.size(10.dp))
+        KatydidPrimaryButton(
+            label = "Sweep for direction",
+            icon = R.drawable.ic_tag,
+            enabled = enabled,
+            onClick = onStart,
+        )
+        if (quiet) {
+            Spacer(modifier = Modifier.size(6.dp))
+            SweepBody(
+                "Waiting to hear the device before a sweep can start.",
+                tone = KatydidColors.TextFaint,
+            )
+        }
+    }
+}
+
+/** The posture instruction. The whole method depends on getting this right. */
+@Composable
+private fun SweepInstructionCard(onBegin: () -> Unit, onCancel: () -> Unit) {
+    SweepFrame {
+        SweepHeading("Hold the phone flat against your chest")
+        Spacer(modifier = Modifier.size(5.dp))
+        SweepBody(
+            "Screen facing out, phone upright. Then turn slowly through a full circle — " +
+                "about ten seconds all the way round. Keep the phone still against you " +
+                "and let your body do the turning.",
+        )
+        Spacer(modifier = Modifier.size(7.dp))
+        SweepBody(
+            "Your body is the instrument here: it shades the signal coming from behind " +
+                "you, and that shadow is what gives the direction away.",
+            tone = KatydidColors.TextFaint,
+        )
+        Spacer(modifier = Modifier.size(10.dp))
+        KatydidPrimaryButton(
+            label = "Start turning",
+            icon = R.drawable.ic_trend_up,
+            onClick = onBegin,
+        )
+        Spacer(modifier = Modifier.size(7.dp))
+        KatydidGhostButton(label = "Cancel", onClick = onCancel)
+    }
+}
+
+/** Live progress through the turn, plus whatever is currently going wrong. */
+@Composable
+private fun SweepRecordingCard(
+    progress: Float,
+    samples: Int,
+    compass: CompassReading,
+    signalQuiet: Boolean,
+    onCancel: () -> Unit,
+) {
+    val animated by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 220),
+        label = "sweepProgress",
+    )
+    SweepFrame {
+        SweepHeading("Keep turning…")
+        Spacer(modifier = Modifier.size(5.dp))
+        SweepBody(
+            "Slowly, all the way round. Phone flat against your chest.",
+        )
+        Spacer(modifier = Modifier.size(10.dp))
+
+        // Coverage of the circle, not degrees turned: covering the circle is
+        // what the maths needs, and a bar fed from rotation would fill up for
+        // someone rocking back and forth and then produce a refusal.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Tuning.LocateTrack),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animated)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Tuning.SweepArrow),
+            )
+        }
+        Spacer(modifier = Modifier.size(7.dp))
+        Text(
+            text = "${(animated * 100f).roundToInt()}% of the circle covered · " +
+                "$samples readings",
+            color = KatydidColors.TextMuted,
+            fontFamily = Inter,
+            fontSize = 11.sp,
+        )
+
+        // Each of these stops readings being collected, so saying nothing
+        // would leave the user turning in circles against a bar that is not
+        // moving and no reason why.
+        val problem = when {
+            compass.unavailable ->
+                "This phone has no usable compass, so a sweep can't be measured."
+            compass.tooFlat ->
+                "Hold the phone upright against your chest — it's too flat to read a " +
+                    "heading right now."
+            compass.needsCalibration ->
+                "The compass needs calibrating: wave the phone in a figure-of-eight, and " +
+                    "keep clear of magnets, speakers and steel."
+            signalQuiet ->
+                "Paused — the device has gone quiet. Readings resume when it advertises again."
+            else -> null
+        }
+        problem?.let {
+            Spacer(modifier = Modifier.size(8.dp))
+            Text(
+                text = it,
+                color = Tuning.AmberBanner,
+                fontFamily = Inter,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF1C1710))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.size(10.dp))
+        KatydidGhostButton(label = "Stop sweep", onClick = onCancel)
+    }
+}
+
+/**
+ * The answer, or the refusal.
+ *
+ * The arrow is drawn only for [SweepVerdict.DIRECTION]. Every other verdict
+ * gets words and no graphic at all, because an arrow is the thing users
+ * believe and drawing a greyed-out one next to "can't tell" would be read as a
+ * direction anyway.
+ */
+@Composable
+private fun SweepResultCard(
+    result: SweepResult?,
+    liveHeading: Float?,
+    needsCalibration: Boolean,
+    onAgain: () -> Unit,
+    onDone: () -> Unit,
+) {
+    SweepFrame {
+        SweepHeading(sweepHeadline(result))
+        Spacer(modifier = Modifier.size(5.dp))
+        SweepBody(sweepDetail(result))
+
+        if (result?.hasDirection == true && result.bearingDeg != null) {
+            Spacer(modifier = Modifier.size(12.dp))
+            BearingDial(
+                bearingDeg = result.bearingDeg,
+                liveHeading = liveHeading,
+                point = result.point,
+            )
+            Spacer(modifier = Modifier.size(10.dp))
+            SweepBody(
+                "This is a general direction, not a bearing in degrees. It works best up " +
+                    "close with a clear line of sight — walls, metal and reflections, and a " +
+                    "tag that advertises slowly, all smear it.",
+                tone = KatydidColors.TextFaint,
+            )
+            if (needsCalibration) {
+                Spacer(modifier = Modifier.size(7.dp))
+                SweepBody(
+                    "Treat it with extra suspicion: the phone reports its compass as " +
+                        "low-accuracy right now.",
+                    tone = Tuning.AmberBanner,
+                )
+            }
+        }
+
+        result?.let {
+            Spacer(modifier = Modifier.size(9.dp))
+            Text(
+                // The evidence behind the verdict, in the same spirit as the
+                // dBm figure under the meter: the user has entered a hunting
+                // mode and the numbers help them judge whether to trust it.
+                text = "${it.samples} readings · " +
+                    "${(it.coverage * 100f).roundToInt()}% of the circle · " +
+                    "peak stood ${"%.1f".format(it.contrastDb)} dB above typical" +
+                    (it.peakRssi?.let { peak -> " · strongest $peak dBm" } ?: ""),
+                color = Color.White.copy(alpha = 0.32f),
+                fontFamily = Inter,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+            )
+        }
+
+        Spacer(modifier = Modifier.size(11.dp))
+        KatydidPrimaryButton(
+            label = "Sweep again",
+            icon = R.drawable.ic_trend_up,
+            onClick = onAgain,
+        )
+        Spacer(modifier = Modifier.size(7.dp))
+        KatydidGhostButton(label = "Done", onClick = onDone)
+    }
+}
+
+/**
+ * The bearing arrow, drawn against the live compass.
+ *
+ * The arrow is rotated by `bearing - liveHeading`, so it keeps pointing at the
+ * same place in the *room* as the user turns rather than staying frozen on the
+ * screen. That is the only presentation that is actually usable while walking,
+ * and it is also the honest one: the thing being remembered is a direction in
+ * the world, not a direction on the glass.
+ *
+ * When the compass drops out the arrow is parked pointing up and the compass
+ * word carries the answer on its own, which is why the word is always drawn.
+ */
+@Composable
+private fun BearingDial(bearingDeg: Float, liveHeading: Float?, point: CompassPoint?) {
+    val relative = if (liveHeading == null) 0f else shortestTurnDeg(liveHeading, bearingDeg)
+    val animated by animateFloatAsState(
+        targetValue = relative,
+        animationSpec = tween(durationMillis = 180),
+        label = "sweepBearing",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Canvas(modifier = Modifier.size(132.dp)) {
+            val radius = size.minDimension / 2f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(color = Tuning.SweepDial, radius = radius, center = center)
+            drawCircle(
+                color = Tuning.SweepDialEdge,
+                radius = radius,
+                center = center,
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
+
+            rotate(degrees = animated, pivot = center) {
+                val tip = Offset(center.x, center.y - radius * 0.68f)
+                val tail = Offset(center.x, center.y + radius * 0.42f)
+                drawLine(
+                    color = Tuning.SweepArrow,
+                    start = tail,
+                    end = tip,
+                    strokeWidth = 5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                val head = Path().apply {
+                    moveTo(tip.x, tip.y - 7.dp.toPx())
+                    lineTo(tip.x - 11.dp.toPx(), tip.y + 11.dp.toPx())
+                    lineTo(tip.x + 11.dp.toPx(), tip.y + 11.dp.toPx())
+                    close()
+                }
+                drawPath(path = head, color = Tuning.SweepArrow)
+            }
+        }
+
+        // The word, not the number. Sits in the dial so the two are read as one
+        // claim rather than as a precise arrow with a label attached.
+        Text(
+            text = point?.label ?: "?",
+            color = KatydidColors.TextPrimary,
+            fontFamily = SpaceGrotesk,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            modifier = Modifier.padding(top = 46.dp),
+        )
     }
 }

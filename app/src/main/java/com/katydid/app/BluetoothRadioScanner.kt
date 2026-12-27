@@ -2,12 +2,14 @@ package com.katydid.app
 
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.util.Locale
 
 /**
  * Passive Bluetooth LE listener.
@@ -124,7 +126,29 @@ class BluetoothRadioScanner(private val context: Context) {
             channel = null,
             match = Signatures.matchBluetooth(record, advertised),
             lastSeenElapsed = SystemClock.elapsedRealtime(),
+            // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
+            // here because the ScanRecord does not survive into the device list.
+            remoteId = parseRemoteId(record),
         )
         main.post { onDevice(device) }
+    }
+
+    /**
+     * Pulls ASTM Remote ID out of the advertisement's service data.
+     *
+     * Keyed on the 16-bit UUID ASTM International holds for Remote ID, widened
+     * to the Bluetooth base form that [ScanRecord.getServiceData] uses. Returns
+     * empty for every advertisement that is not a drone, which is almost all of
+     * them, so the cost on the hot path is one map read.
+     */
+    private fun parseRemoteId(record: ScanRecord?): List<RemoteIdMessage> {
+        val services = record?.serviceData ?: return emptyList()
+        for ((parcelUuid, value) in services) {
+            val uuid = parcelUuid.uuid.toString().lowercase(Locale.US)
+            if (!uuid.endsWith("-0000-1000-8000-00805f9b34fb")) continue
+            if (uuid.substring(4, 8) != DroneRemoteId.SERVICE_UUID_16) continue
+            return DroneRemoteId.parseServiceData(value)
+        }
+        return emptyList()
     }
 }

@@ -23,7 +23,7 @@ import kotlin.math.floor
 import kotlin.math.max
 
 /**
- * The four buckets the user can switch on and off.
+ * The buckets the user can switch on and off.
  *
  * OpenStreetMap's `surveillance:type` is free text and the harvested dataset
  * carries well over thirty distinct spellings (`ALPR`, `alpr`, `ALRP`,
@@ -42,6 +42,14 @@ enum class CameraKind(
      * the alert that fires for a plate reader. They are map points for now;
      * proximity comes later with travel mode.
      *
+     * False for [TRAFFIC] as well, and for a stronger reason: a road-authority
+     * traffic-flow camera is not surveillance of the user in any sense they
+     * need warning about. It counts cars and feeds a public webcam page.
+     * There are roughly ten thousand of them mapped in the US, overwhelmingly
+     * on exactly the highways someone is driving when they would least welcome
+     * a buzz, so letting them alert would be the single fastest way to make the
+     * alert worthless.
+     *
      * [CameraIndex.nearestMeters] is the one place this is enforced, so the
      * banner, the verdict and the haptic all inherit it from a single rule.
      */
@@ -52,6 +60,29 @@ enum class CameraKind(
     GUNSHOT("Gunshot detector", "gunshot detectors"),
     SPEED("Speed camera", "speed cameras", alerts = false),
     RED_LIGHT("Red-light camera", "red-light cameras", alerts = false),
+
+    /**
+     * Traffic / road-monitoring cameras, kept pointedly separate from both the
+     * plate readers and the two enforcement families.
+     *
+     * The label is long on purpose. "Traffic camera" on its own is exactly the
+     * phrase a driver uses for a speed camera, so the word "monitoring" is
+     * doing real work: it is the difference between a camera that counts cars
+     * and a camera that issues a ticket or records a plate. Most of these are
+     * the former, and the honest thing is to say which we mean rather than let
+     * the user supply the scarier reading.
+     *
+     * What this bucket is NOT: the harvester excludes every node whose
+     * `surveillance:type` names a plate reader, and every node carrying
+     * enforcement tagging, before it will emit one of these. 93% of the
+     * traffic-zone nodes in the US are plate readers; they stay [ALPR].
+     */
+    // "road-monitoring" rather than "DOT": about 9% of these are Canadian
+    // municipal cameras (Montreal, Ottawa), and a US state Department of
+    // Transportation is the wrong name for a Ville de Montreal camera. The
+    // category describes what the camera watches, which is true everywhere,
+    // instead of who is presumed to own it.
+    TRAFFIC("Traffic / road-monitoring camera", "traffic cams", alerts = false),
     OTHER("Other / unspecified", "other"),
 }
 
@@ -112,6 +143,25 @@ fun classifyCameraType(type: String?): CameraKind {
     // contain the word "camera" and would otherwise be swallowed by it.
     if (value.contains("red_light_camera")) return CameraKind.RED_LIGHT
     if (value.contains("speed_camera")) return CameraKind.SPEED
+    // The reserved string the traffic harvester emits, and ONLY that.
+    //
+    // Reserving the full `traffic_monitoring_camera` rather than matching a bare
+    // "traffic" is the same discipline as the two rules above, and it was
+    // measured over the shipped file the same way: 110 existing entries carry
+    // something traffic-ish (`traffic` x102, `traffic_detection` x7,
+    // `traffic camera` x1), and a looser rule would have moved every one of
+    // them out of the bucket it has always been in. Against this exact string,
+    // zero existing entries reclassify - verified across all 197,354 rows by
+    // `build_traffic_camera_dataset.py --verify-no-reclassify`.
+    //
+    // Those 110 stay [CameraKind.CAMERA], which is the right answer: their tag
+    // says the device watches traffic, but nothing in it rules out a plate
+    // reader, and promoting them into a category that never alerts on the
+    // strength of one ambiguous word would be a guess with a safety cost.
+    //
+    // Tested before the generic camera rule below, because the string contains
+    // the word "camera" and would otherwise be swallowed by it.
+    if (value.contains("traffic_monitoring_camera")) return CameraKind.TRAFFIC
     if (value.contains("camera") || value.contains("webcam") ||
         value.contains("ptz") || value.contains("pan tilt zoom") ||
         value.contains("red_light") || value.contains("traffic")
@@ -520,8 +570,36 @@ class CameraDatasetRepository(private val context: Context) {
     private val cacheFile: File
         get() = File(context.filesDir, Tuning.DATASET_FILENAME)
 
+    /**
+     * Which URL the cached copy came from.
+     *
+     * A sidecar rather than a preference, so it cannot drift away from the file
+     * it describes: both live in `filesDir` and are written together.
+     */
+    private val sourceFile: File
+        get() = File(context.filesDir, "${Tuning.DATASET_FILENAME}.src")
+
+    /**
+     * True when the cached copy was fetched from a different URL than the one
+     * this build points at.
+     *
+     * **This is the fix for "the new dataset never arrives".** Cache staleness
+     * used to be age alone, so a build that changed [Tuning.DATASET_URL] - a
+     * branch-pointed test build, or the repoint after a dataset merge - would
+     * load the previous build's cached file and keep it for up to
+     * [Tuning.DATASET_MAX_AGE_MS]. Reinstalling does not clear `filesDir`, so
+     * the app sat on data from the old URL and every count derived from the new
+     * rows honestly read zero. The symptom looked like a broken counter; the
+     * cause was that the rows were never downloaded.
+     */
+    private val sourceChanged: Boolean
+        get() = runCatching {
+            !sourceFile.exists() || sourceFile.readText().trim() != Tuning.DATASET_URL
+        }.getOrDefault(true)
+
     val isStale: Boolean
         get() = updatedAt == 0L ||
+            sourceChanged ||
             System.currentTimeMillis() - updatedAt > Tuning.DATASET_MAX_AGE_MS
 
     /**
@@ -573,6 +651,9 @@ class CameraDatasetRepository(private val context: Context) {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
+            // Written only after the parse succeeded and the file is in place,
+            // so a failed download can never claim to be this URL's copy.
+            runCatching { sourceFile.writeText(Tuning.DATASET_URL) }
             parsed
         }.onSuccess { parsed ->
             index = parsed

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +44,7 @@ import com.katydid.app.design.HonestRadar
 import com.katydid.app.design.Inter
 import com.katydid.app.design.KatydidBottomNav
 import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidPrimaryButton
 import com.katydid.app.design.KatydidStatusBar
 import com.katydid.app.design.RadarBlip
 import com.katydid.app.design.RadarCaption
@@ -226,6 +229,32 @@ fun NearbyDevicesPanel(
     onRenameDevice: (String, String?) -> Unit = { _, _ -> },
     onUnmarkMine: (String) -> Unit = {},
     onForgetAllMine: () -> Unit = {},
+    /** Signature families currently switched on. */
+    enabledCategories: Set<SignatureCategory> = SignatureCategory.DEFAULT_ENABLED,
+    onToggleCategory: (SignatureCategory) -> Unit = {},
+    /**
+     * On-demand Bluetooth Classic check. Null hides the card entirely, so a
+     * caller that has not wired the scanner cannot show a dead button.
+     */
+    deepScan: DeepScanState? = null,
+    /**
+     * Opens the "which one is mine" wizard. Null hides the entry.
+     *
+     * Lives on this screen rather than on the Locate screen because this is
+     * where the problem is visible - a dozen rows that all say the same thing.
+     * The Locate screen needs a target, and the entire purpose of the wizard is
+     * to work out which target that should be; it hands off into Locate once it
+     * has an answer.
+     */
+    onIdentify: (() -> Unit)? = null,
+    /**
+     * Drones heard broadcasting Remote ID. Null when the family is switched
+     * off, which hides the card entirely.
+     */
+    droneWatch: DroneWatchState? = null,
+    /** The user's own position, for the drone card's distance lines. */
+    userLatitude: Double? = null,
+    userLongitude: Double? = null,
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -410,6 +439,45 @@ fun NearbyDevicesPanel(
             }
 
             item {
+                Spacer(modifier = Modifier.height(6.dp))
+                SignatureCategoryPanel(
+                    enabled = enabledCategories,
+                    onToggle = onToggleCategory,
+                )
+            }
+
+            onIdentify?.let { identify ->
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    IdentifyEntryCard(onClick = identify)
+                }
+            }
+
+            // Shown even with an empty list, on purpose: the empty state is
+            // exactly where "no drone detected" would otherwise be misread as
+            // "the sky is clear", so the card carries that sentence always.
+            droneWatch?.let { watch ->
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DronePanel(
+                        state = watch,
+                        userLatitude = userLatitude,
+                        userLongitude = userLongitude,
+                    )
+                }
+            }
+
+            // Below the family list on purpose: Deep scan is the answer to the
+            // one family in that list the live scan cannot reach, so it reads
+            // as the follow-on to seeing "Card skimmer - not in the live scan".
+            deepScan?.let { scan ->
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DeepScanPanel(state = scan)
+                }
+            }
+
+            item {
                 Spacer(modifier = Modifier.height(18.dp))
                 Text(
                     text = "Passive · receive-only · your location never leaves this phone",
@@ -512,6 +580,148 @@ private fun emptyMessageFor(
  * lives in composition for the session and is never written anywhere; the app
  * persists no preference of its own.
  */
+/**
+ * Entry to the "which one is mine" wizard.
+ *
+ * Phrased as the question the user actually has. "Identify my device" alone
+ * reads like a settings item; the parenthetical is what makes it obviously the
+ * answer to a list full of identical rows.
+ */
+@Composable
+private fun IdentifyEntryCard(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(15.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+    ) {
+        Text(
+            text = "Identify my device (which one is mine?)",
+            color = KatydidColors.TextPrimary,
+            fontFamily = SpaceGrotesk,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = "When several rows look identical, hold your device against the " +
+                "phone and then carry it away — Katydid finds the signal that " +
+                "followed the move. Best-effort, and it will say so rather than " +
+                "guess.",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        KatydidPrimaryButton(
+            label = "Identify my device",
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * One switch per signature family.
+ *
+ * Every family is listed, including the ones Katydid cannot currently detect.
+ * A category quietly missing from this list would read as "nothing like that is
+ * out there", which is the opposite of true - so an unavailable family shows
+ * its switch, switched off, with the reason underneath it.
+ */
+@Composable
+private fun SignatureCategoryPanel(
+    enabled: Set<SignatureCategory>,
+    onToggle: (SignatureCategory) -> Unit,
+) {
+    val shape = RoundedCornerShape(15.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = "What to look for",
+            color = KatydidColors.TextPrimary,
+            fontFamily = SpaceGrotesk,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.5.sp,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Matching a signature says what a device looks like, never " +
+                "what it is doing. Each family says how much its evidence is worth.",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        for (category in SignatureCategory.SELECTABLE) {
+            val on = category in enabled
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // An unavailable family cannot be switched on, so it is not
+                    // offered as tappable - the note says why rather than a
+                    // tap appearing to work and changing nothing.
+                    .clickable(enabled = !category.isUnavailable) { onToggle(category) }
+                    .padding(vertical = 3.dp),
+            ) {
+                Checkbox(
+                    checked = on && !category.isUnavailable,
+                    onCheckedChange = { onToggle(category) },
+                    enabled = !category.isUnavailable,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = KatydidColors.TextPrimary,
+                        uncheckedColor = KatydidColors.TextFaint,
+                        checkmarkColor = KatydidColors.BackgroundBase,
+                    ),
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = category.label,
+                        color = if (category.isUnavailable) {
+                            KatydidColors.TextFaint
+                        } else {
+                            KatydidColors.TextPrimary
+                        },
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                    )
+                    // Why it is off, or that it is listed but never buzzes.
+                    val note = category.unavailableNote
+                        ?: if (!category.alerts) {
+                            "Listed and counted, never buzzes — informational."
+                        } else {
+                            null
+                        }
+                    note?.let {
+                        Text(
+                            text = it,
+                            color = KatydidColors.TextFaint,
+                            fontFamily = Inter,
+                            fontSize = 9.5.sp,
+                            lineHeight = 13.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HowThisWorksRow(
     expanded: Boolean,
@@ -1141,9 +1351,33 @@ private fun ScanDeviceCard(
                 )
                 device.channel?.let { DetailLine("Channel", it.toString()) }
                 device.match?.let { match ->
+                    // The exact identifier that matched, verbatim. This is the
+                    // line that lets the user judge the match instead of
+                    // trusting the label over it.
                     DetailLine("Matched on", match.evidence)
+                    match.category?.let { category ->
+                        DetailLine("Category", category.label)
+                    }
+                    // Tier first, then what the tier actually means. "Weak"
+                    // alone invites the user to supply their own reading, and
+                    // the reading they supply is usually the alarming one.
+                    DetailLine(
+                        label = "Confidence",
+                        value = "${match.tier.label} — ${match.tier.caption}",
+                    )
+                    if (match.category?.alerts == false) {
+                        DetailLine(
+                            label = "Alerting",
+                            value = "Listed, never buzzes — this category is " +
+                                "informational",
+                        )
+                    }
                     if (match.bestEffort) {
-                        DetailLine("Confidence", "Best-effort — a guess, not proof")
+                        DetailLine(
+                            label = "Caveat",
+                            value = "That is what it looks like, not what it is " +
+                                "doing — best-effort, a guess, not proof",
+                        )
                     }
                 }
                 if (device.match == null) {
