@@ -109,6 +109,17 @@ fun rememberRadioScan(
     locateKey: String?,
     onSurveillanceDetected: () -> Unit,
     onSighting: (DetectedDevice) -> Unit,
+    /**
+     * Suspends the live scan while something else needs the radio.
+     *
+     * Set while a Deep scan's Bluetooth Classic inquiry is running. A Classic
+     * inquiry and an LE scan share one radio, and running both degrades each -
+     * so the deliberate one-shot inquiry gets the radio to itself rather than
+     * quietly returning worse results for both. The scan resumes when this
+     * goes false; nothing is torn down and the in-memory table survives, so
+     * pausing is not the same as backgrounding.
+     */
+    paused: Boolean = false,
 ): RadioScanState {
     val context = LocalContext.current
     val state = remember { RadioScanState() }
@@ -164,7 +175,7 @@ fun rememberRadioScan(
         permissionTick = permissionTick,
     )
 
-    val running = foreground
+    val running = foreground && !paused
 
     // Going to the background drops the whole in-memory table, so nothing is
     // held while the app is away. Coming back is a fresh look at the area, and

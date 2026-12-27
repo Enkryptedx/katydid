@@ -472,10 +472,21 @@ fun KatydidScreen() {
     // Radios run for as long as the app is in the foreground, on any tab, so
     // a new detection can buzz while the user is looking at the map. They stop
     // when the app leaves the foreground.
+    /**
+     * True while a Deep scan's Bluetooth Classic inquiry has the radio.
+     *
+     * Declared before [rememberRadioScan] because it is an input to it: the
+     * live LE scan is suspended for the duration rather than competing with the
+     * inquiry for one antenna.
+     */
+    var deepScanPaused by remember { mutableStateOf(false) }
+    val deepScan = rememberDeepScan { paused -> deepScanPaused = paused }
+
     val radio = rememberRadioScan(
         locationGranted = locationGranted,
         permissionTick = radioPermissionTick,
         locateKey = locateTarget?.key,
+        paused = deepScanPaused,
         // Silent while the Locate meter is open: that screen is already
         // tapping out a pulse the user is actively navigating by, and a second
         // pattern on top of it would be read as part of the meter. The
@@ -756,6 +767,7 @@ fun KatydidScreen() {
                     onRenameDevice = { id, name -> myDevices.rename(id, name) },
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
+                    deepScan = deepScan,
                     enabledCategories = enabledCategories,
                     onToggleCategory = { category ->
                         // An unavailable family can never be switched on: the

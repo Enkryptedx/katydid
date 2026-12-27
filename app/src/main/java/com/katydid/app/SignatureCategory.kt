@@ -190,7 +190,21 @@ enum class SignatureCategory(
     /**
      * Bluetooth card skimmers.
      *
-     * **Ships switched off, because Katydid physically cannot see these.**
+     * **Off in the live scan, and reachable only in Deep scan.**
+     *
+     * The live scan is BLE, and the paragraphs below are still exactly true of
+     * it: an LE scan can never return a Classic-only device, so leaving this
+     * family on in the live list would be a permanently silent detector.
+     *
+     * Deep scan is the radio layer that reaches them - one deliberate
+     * [android.bluetooth.BluetoothAdapter.startDiscovery] inquiry per tap, run
+     * with the live BLE scan paused. This family is enabled **inside** that
+     * mode and nowhere else, which is why the toggle here stays off and
+     * unavailable: it describes what the *continuous* scan can honestly claim.
+     *
+     * See [ClassicBluetoothScanner] for the one remaining limit - the Serial
+     * Port Profile UUID is still not checked, because confirming it needs an
+     * SDP query, which is a connection this app promises never to make.
      *
      * The well-documented skimmer modules - HC-05, HC-06, HC-03, RN42, BT04-A -
      * are Bluetooth **Classic** (BR/EDR) serial modules, and the Serial Port
@@ -215,9 +229,9 @@ enum class SignatureCategory(
         shortLabel = "skimmers",
         alerts = true,
         enabledByDefault = false,
-        unavailableNote = "Off: skimmer modules (HC-05/06, RN42) are Bluetooth " +
-            "Classic, which this app's BLE-only scan cannot see at all. " +
-            "Leaving it on would be a detector that is always silent.",
+        unavailableNote = "Not in the live scan: skimmer modules (HC-05/06, " +
+            "RN42) are Bluetooth Classic, which the continuous BLE scan cannot " +
+            "see at all. Use Deep scan to check for them on demand.",
     ),
 
     /**

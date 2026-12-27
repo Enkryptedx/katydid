@@ -1,5 +1,6 @@
 package com.katydid.app
 
+import android.bluetooth.BluetoothClass
 import android.bluetooth.le.ScanRecord
 import java.util.Locale
 
@@ -558,6 +559,101 @@ object Signatures {
         val lower = uuid.lowercase(Locale.US)
         if (!lower.endsWith("-0000-1000-8000-00805f9b34fb")) return null
         return lower.substring(4, 8)
+    }
+
+    // ---------------------------------------------------------------------
+    // Bluetooth Classic (BR/EDR) - deep scan only
+    // ---------------------------------------------------------------------
+
+    /**
+     * Serial-module names associated with Bluetooth card skimmers.
+     *
+     * ## These are hobby parts, and that is the whole point
+     *
+     * Every module here is a commodity Bluetooth-to-serial bridge sold for a
+     * few dollars and used in a vast number of legitimate projects - robots,
+     * sensor loggers, model railways, student electronics. Published skimmer
+     * research (notably the USENIX Security work characterising Bluetooth
+     * skimmers found in filling-station pumps) documents these same modules
+     * because they are the cheapest way to get serial data off a stolen
+     * magnetic-stripe read, not because the module is itself incriminating.
+     *
+     * So a match here means **"something nearby is using a module that
+     * skimmers commonly use"**. It does not mean a skimmer is present, and the
+     * label, tier and UI copy all say so. The tier never exceeds MODERATE for
+     * this family, no matter how exact the module name is.
+     *
+     * Names are the only thing matchable here. Confirming the Serial Port
+     * Profile (UUID 0x1101) would need an SDP query, which is a connection in
+     * all but name - see ClassicBluetoothScanner.
+     */
+    private val SKIMMER_NAME_PATTERNS: List<Pair<Regex, String>> = listOf(
+        // The HC family. Hyphen optional because firmware and clones differ.
+        Regex("\\bHC-?0[3456]\\b", RegexOption.IGNORE_CASE) to "HC-03/04/05/06",
+        // Microchip/Roving Networks RN-42.
+        Regex("\\bRN-?42\\b", RegexOption.IGNORE_CASE) to "RN-42",
+        // BT04 and the -A variant.
+        Regex("\\bBT-?04(-?A)?\\b", RegexOption.IGNORE_CASE) to "BT04-A",
+        // "linvor" is the long-standing default name flashed onto HC-06 clones
+        // and is widely documented as such.
+        Regex("\\blinvor\\b", RegexOption.IGNORE_CASE) to "linvor (HC-06 clone default)",
+        // JDY-3x series, another commodity SPP bridge.
+        Regex("\\bJDY-?3\\d\\b", RegexOption.IGNORE_CASE) to "JDY-3x",
+        // A recurring factory default on SPP modules.
+        Regex("\\bSPP-?CA\\b", RegexOption.IGNORE_CASE) to "SPP-CA",
+    )
+
+    /**
+     * Matches one device heard during a Classic inquiry.
+     *
+     * [deviceClass] is read for *context only* and never creates a match on its
+     * own: the Class of Device on these modules is routinely "Uncategorized",
+     * which is also what a large share of ordinary Bluetooth hardware reports.
+     * Matching on it would flag half a car park.
+     */
+    fun matchClassic(name: String?, deviceClass: BluetoothClass?): SignatureMatch? {
+        val trimmed = name?.trim()
+        if (trimmed.isNullOrEmpty()) return null
+
+        for ((pattern, module) in SKIMMER_NAME_PATTERNS) {
+            if (!pattern.containsMatchIn(trimmed)) continue
+            val context = describeClass(deviceClass)
+            return SignatureMatch(
+                // Deliberately describes the MODULE, not a verdict. "Card
+                // skimmer" as a label would be a claim this cannot support.
+                label = "Device using a skimmer-common module",
+                evidence = "advertised Classic name matches $module, a generic " +
+                    "Bluetooth serial module commonly used in skimmers " +
+                    "(and in ordinary hobby electronics)$context",
+                surveillance = true,
+                bestEffort = true,
+                category = SignatureCategory.CARD_SKIMMER,
+                // Never STRONG. The module is commodity hardware; an exact
+                // name match still cannot distinguish a skimmer from a
+                // student's robot.
+                tier = ConfidenceTier.MODERATE,
+            )
+        }
+        return null
+    }
+
+    /** Human-readable Class of Device, appended to the evidence as context. */
+    private fun describeClass(deviceClass: BluetoothClass?): String {
+        val major = deviceClass?.majorDeviceClass ?: return ""
+        val name = when (major) {
+            BluetoothClass.Device.Major.UNCATEGORIZED -> "uncategorized"
+            BluetoothClass.Device.Major.PHONE -> "phone"
+            BluetoothClass.Device.Major.COMPUTER -> "computer"
+            BluetoothClass.Device.Major.AUDIO_VIDEO -> "audio/video"
+            BluetoothClass.Device.Major.PERIPHERAL -> "peripheral"
+            BluetoothClass.Device.Major.WEARABLE -> "wearable"
+            BluetoothClass.Device.Major.IMAGING -> "imaging"
+            BluetoothClass.Device.Major.HEALTH -> "health"
+            BluetoothClass.Device.Major.TOY -> "toy"
+            BluetoothClass.Device.Major.NETWORKING -> "networking"
+            else -> null
+        } ?: return ""
+        return ". Reported device class: $name"
     }
 
     // ---------------------------------------------------------------------

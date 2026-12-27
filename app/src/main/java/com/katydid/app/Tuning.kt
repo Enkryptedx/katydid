@@ -310,6 +310,33 @@ object Tuning {
     val LOCATE_TICK_PATTERN = longArrayOf(0L, 16L)
     val LOCATE_TICK_AMPLITUDES = intArrayOf(0, 85)
 
+    // ---- Deep scan: one-shot Bluetooth Classic inquiry ----
+    //
+    // On demand only. A Classic inquiry is noisy, higher-power, and degrades
+    // the concurrent LE scan, which is exactly why it is not the default scan
+    // mode - see ClassicBluetoothScanner.
+
+    /**
+     * Backstop for one inquiry.
+     *
+     * A Classic inquiry is ~12 seconds of the platform's own choosing;
+     * `ACTION_DISCOVERY_FINISHED` is the normal end. This is only the guard for
+     * the broadcast never arriving - radio switched off mid-inquiry, or the
+     * platform dropping it - so the UI cannot sit on a spinner forever. Set
+     * comfortably above the real inquiry length so it never pre-empts a
+     * healthy scan and report a short result as complete.
+     */
+    const val DEEP_SCAN_TIMEOUT_MS = 20_000L
+
+    /**
+     * Nominal inquiry length, used only to drive the progress indicator.
+     *
+     * The platform does not publish progress, so the bar is an honest estimate
+     * of elapsed-against-expected rather than a measurement. It is capped short
+     * of full so it never claims to be finished while the radio is still going.
+     */
+    const val DEEP_SCAN_NOMINAL_MS = 12_000L
+
     // ---- Stage 5: passive radio detection ----
     /**
      * Duty cycle. Scanning is a radio cost and a battery cost, so it runs in

@@ -231,6 +231,11 @@ fun NearbyDevicesPanel(
     /** Signature families currently switched on. */
     enabledCategories: Set<SignatureCategory> = SignatureCategory.DEFAULT_ENABLED,
     onToggleCategory: (SignatureCategory) -> Unit = {},
+    /**
+     * On-demand Bluetooth Classic check. Null hides the card entirely, so a
+     * caller that has not wired the scanner cannot show a dead button.
+     */
+    deepScan: DeepScanState? = null,
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -420,6 +425,16 @@ fun NearbyDevicesPanel(
                     enabled = enabledCategories,
                     onToggle = onToggleCategory,
                 )
+            }
+
+            // Below the family list on purpose: Deep scan is the answer to the
+            // one family in that list the live scan cannot reach, so it reads
+            // as the follow-on to seeing "Card skimmer - not in the live scan".
+            deepScan?.let { scan ->
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DeepScanPanel(state = scan)
+                }
             }
 
             item {
