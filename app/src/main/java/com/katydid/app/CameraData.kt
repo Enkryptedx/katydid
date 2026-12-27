@@ -42,9 +42,9 @@ enum class CameraKind(
      * the alert that fires for a plate reader. They are map points for now;
      * proximity comes later with travel mode.
      *
-     * False for [TRAFFIC] as well, and for a stronger reason: a DOT
+     * False for [TRAFFIC] as well, and for a stronger reason: a road-authority
      * traffic-flow camera is not surveillance of the user in any sense they
-     * need warning about. It counts cars and feeds a public 511 webcam page.
+     * need warning about. It counts cars and feeds a public webcam page.
      * There are roughly ten thousand of them mapped in the US, overwhelmingly
      * on exactly the highways someone is driving when they would least welcome
      * a buzz, so letting them alert would be the single fastest way to make the
@@ -62,7 +62,7 @@ enum class CameraKind(
     RED_LIGHT("Red-light camera", "red-light cameras", alerts = false),
 
     /**
-     * Traffic / DOT monitoring cameras, kept pointedly separate from both the
+     * Traffic / road-monitoring cameras, kept pointedly separate from both the
      * plate readers and the two enforcement families.
      *
      * The label is long on purpose. "Traffic camera" on its own is exactly the
@@ -77,7 +77,12 @@ enum class CameraKind(
      * enforcement tagging, before it will emit one of these. 93% of the
      * traffic-zone nodes in the US are plate readers; they stay [ALPR].
      */
-    TRAFFIC("Traffic / DOT camera \u2014 monitoring", "traffic cams", alerts = false),
+    // "road-monitoring" rather than "DOT": about 9% of these are Canadian
+    // municipal cameras (Montreal, Ottawa), and a US state Department of
+    // Transportation is the wrong name for a Ville de Montreal camera. The
+    // category describes what the camera watches, which is true everywhere,
+    // instead of who is presumed to own it.
+    TRAFFIC("Traffic / road-monitoring camera", "traffic cams", alerts = false),
     OTHER("Other / unspecified", "other"),
 }
 
@@ -140,7 +145,7 @@ fun classifyCameraType(type: String?): CameraKind {
     if (value.contains("speed_camera")) return CameraKind.SPEED
     // The reserved string the traffic harvester emits, and ONLY that.
     //
-    // Reserving the full `traffic_dot_camera` rather than matching a bare
+    // Reserving the full `traffic_monitoring_camera` rather than matching a bare
     // "traffic" is the same discipline as the two rules above, and it was
     // measured over the shipped file the same way: 110 existing entries carry
     // something traffic-ish (`traffic` x102, `traffic_detection` x7,
@@ -156,7 +161,7 @@ fun classifyCameraType(type: String?): CameraKind {
     //
     // Tested before the generic camera rule below, because the string contains
     // the word "camera" and would otherwise be swallowed by it.
-    if (value.contains("traffic_dot_camera")) return CameraKind.TRAFFIC
+    if (value.contains("traffic_monitoring_camera")) return CameraKind.TRAFFIC
     if (value.contains("camera") || value.contains("webcam") ||
         value.contains("ptz") || value.contains("pan tilt zoom") ||
         value.contains("red_light") || value.contains("traffic")

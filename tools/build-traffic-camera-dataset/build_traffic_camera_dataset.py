@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Harvest OpenStreetMap traffic / DOT **monitoring** cameras across the US.
+"""Harvest OpenStreetMap traffic / road-**monitoring** cameras across the US.
 
 THIS RUNS AT BUILD TIME, ON A DEVELOPER MACHINE. It is never executed by the
 app, exactly like the two harvesters next door. The app only ever downloads the
@@ -10,7 +10,7 @@ What this harvests, and what it deliberately refuses
 ----------------------------------------------------
 
 The target is the traffic-flow camera a driver passes on a highway or at a
-junction: a DOT / 511 / city-traffic monitoring camera. It is NOT a plate
+junction: a state-DOT / 511 / city-traffic monitoring camera. It is NOT a plate
 reader and NOT an enforcement camera, and the whole value of the category is
 that it stays separate from both.
 
@@ -66,7 +66,7 @@ alone is what makes this safe: a pole carrying both an ALPR and a traffic
 camera is two rows in the file, and only the traffic one is touched.
 
 Output: by default it MERGES into ``data/cameras-us.json``, emitting the one
-reserved type string ``traffic_dot_camera``. That exact string is what the
+reserved type string ``traffic_monitoring_camera``. That exact string is what the
 app's ``classifyCameraType()`` matches, and it is chosen so that no
 pre-existing entry in the file can be reclassified by adding the rule - see
 ``--verify-no-reclassify``.
@@ -157,8 +157,22 @@ CAMERAS_PATH = os.path.join(REPO_ROOT, "data", "cameras-us.json")
 
 # The reserved type string. The app matches this EXACTLY (as a lowercase
 # substring) and tests it before its generic "camera" rule, so a node typed
-# `traffic_dot_camera` does not fall into the plain-camera bucket.
-TYPE_TRAFFIC = "traffic_dot_camera"
+# `traffic_monitoring_camera` does not fall into the plain-camera bucket.
+#
+# Named "monitoring" rather than "dot" because ~9% of the harvest is Canadian
+# municipal cameras, for which a US Department of Transportation is simply the
+# wrong owner. It also shows in the app's tap popup, like `speed_camera` does,
+# so a US-only word here would reach the screen.
+TYPE_TRAFFIC = "traffic_monitoring_camera"
+
+# Type strings this tool has emitted in the past.
+#
+# The merge drops its own previous rows by matching TYPE_TRAFFIC, so a rename
+# would quietly stop recognising the old ones and append a second pin on top of
+# every camera from the last run. `traffic_dot_camera` shipped briefly before
+# the category was renamed to drop the US-only "DOT"; it is listed here so the
+# merge stays repeatable across that rename.
+LEGACY_TRAFFIC_TYPES = ("traffic_dot_camera",)
 
 # Type strings owned by the other two harvesters. A node carrying one of these
 # is already represented in its own category and must never gain a second,
@@ -497,7 +511,7 @@ def camera_type(tags: dict) -> str | None:
 
 
 def classify(tags: dict) -> str | None:
-    """Whether this node is a traffic / DOT monitoring camera.
+    """Whether this node is a traffic / road-monitoring camera.
 
     Returns [TYPE_TRAFFIC] or None to drop. The order here is load-bearing and
     the exclusions come first; see the module docstring for the DC control run
@@ -540,7 +554,7 @@ def classify(tags: dict) -> str | None:
     #     The override is load-bearing and measured: ~50 traffic-zone nodes are
     #     typed `sensor`, `weather`, `NIRS` or `Road Conditions` while ALSO
     #     carrying `camera:type` / `camera:mount`. Somebody mapped a lens on
-    #     them, and a DOT road-weather or road-condition camera is a real
+    #     them, and a road-weather or road-condition camera is a real
     #     roadside camera - so camera evidence wins over a loose type word.
     #     A bare `sensor` with no camera tag stays dropped.
     if not looks_like_a_camera(tags, stype, surveillance):
@@ -642,7 +656,7 @@ def app_classify(type_value, *, with_traffic_rule: bool) -> str:
         )
     ):
         return "GUNSHOT"
-    if with_traffic_rule and "traffic_dot_camera" in value:
+    if with_traffic_rule and "traffic_monitoring_camera" in value:
         return "TRAFFIC"
     if "red_light_camera" in value:
         return "RED_LIGHT"
@@ -843,7 +857,11 @@ def main() -> int:
         # Drop any previous run's traffic entries so a re-run replaces rather
         # than duplicates them. Only the one reserved string is touched; every
         # other entry is passed through, which is what makes this repeatable.
-        kept = [e for e in existing if e.get("type") != TYPE_TRAFFIC]
+        kept = [
+            e
+            for e in existing
+            if e.get("type") != TYPE_TRAFFIC and e.get("type") not in LEGACY_TRAFFIC_TYPES
+        ]
         removed_stale = before - len(kept)
 
         # RELABEL, don't append. Drop the surveillance harvester's own row for

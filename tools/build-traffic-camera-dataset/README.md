@@ -1,8 +1,15 @@
 # build-traffic-camera-dataset
 
-Harvests **traffic / DOT monitoring cameras** across the United States from
+Harvests **traffic / road-monitoring cameras** across the United States from
 OpenStreetMap and merges them into `data/cameras-us.json` under the reserved
-type string `traffic_dot_camera`.
+type string `traffic_monitoring_camera`.
+
+> The category is named "road-monitoring", not "DOT". About 9% of the harvest is
+> Canadian municipal cameras (see *the box is not only the United States*
+> below), and a US state Department of Transportation is the wrong owner for a
+> *Ville de Montréal* camera. The reserved type string also reaches the screen —
+> the app's tap popup shows the raw type, as it already does for `speed_camera`
+> — so a US-only word there would have been visible to users outside the US.
 
 **This runs at build time, on a developer machine. The app never executes it.**
 The app downloads one static file from a URL that is identical for every user,
@@ -10,8 +17,8 @@ so no user coordinate is ever sent anywhere.
 
 ## What counts as a traffic camera here
 
-The target is the camera a driver passes on a highway or at a junction: a DOT /
-511 / city-traffic **monitoring** camera. It is not a plate reader and not an
+The target is the camera a driver passes on a highway or at a junction: a state
+DOT / 511 / city-traffic **monitoring** camera. It is not a plate reader and not an
 enforcement camera, and keeping it apart from both is the entire point of the
 category.
 
@@ -136,7 +143,8 @@ been several rows. The count is still printed, because "this pole also carries a
 plate reader" is real information, but nothing is filtered on it.
 
 The merge is repeatable: a re-run first drops every existing
-`traffic_dot_camera` row, so running it twice replaces rather than duplicates.
+`traffic_monitoring_camera` row, so running it twice replaces rather than
+duplicates.
 
 ## Re-running it
 
@@ -179,7 +187,7 @@ implying completeness.
 Rows merged into the shared minified array, sorted by latitude then longitude:
 
 ```json
-{"lat":38.89517,"lon":-77.02142,"type":"traffic_dot_camera"}
+{"lat":38.89517,"lon":-77.02142,"type":"traffic_monitoring_camera"}
 ```
 
 Coordinates are rounded to 5 decimal places (~1.1 m) and deduplicated on
@@ -198,7 +206,7 @@ position, exactly like the other two harvesters.
 | Tiles queried | 77 (0 failed, 5 subdivided) |
 | Elapsed | ~29 min |
 
-Top operators, as the honesty check on the "DOT" half of the label:
+Top operators, as the honesty check on who actually runs these:
 
 | Operator | Cameras |
 | --- | --- |
@@ -213,17 +221,19 @@ Top operators, as the honesty check on the "DOT" half of the label:
 | Caltrans | 124 |
 | Texas DOT | 123 |
 
-**Two thirds carry no operator tag at all**, so "DOT" is an accurate
-description of the category's intent and of its largest identifiable operators,
-not a verified property of every pin.
+**Two thirds carry no operator tag at all.** That is the main reason the
+category is named for what the camera *watches* rather than for who owns it:
+ownership is unknown for most of these pins, while "it monitors a road" is true
+of every one of them.
 
 ### Known: the box is not only the United States
 
 The CONUS bounding box reaches 49.6°N, which includes southern Canada, so the
 run picks up roughly **940 Canadian municipal cameras** (Montréal 427, Ottawa
 384, MTO 77 and others) — about 9% of the category. They are genuine traffic
-monitoring cameras and useful to anyone driving near the border, but "DOT" is
-the wrong word for a *Ville de Montréal* camera.
+monitoring cameras and useful to anyone driving near the border, but "DOT" was
+the wrong word for a *Ville de Montréal* camera — which is why the label now
+reads "road-monitoring" instead.
 
 This is inherited, not new: the same bounding box is used by
 `build-camera-dataset`, and the already-shipped file carries ~4,800 rows in the
@@ -238,7 +248,7 @@ would be inconsistent with the other two harvesters.
 **The regenerated dataset and the app's classifier rule must land in the same
 commit.** `Tuning.DATASET_URL` points at the default branch, so the data file
 reaches every installed build ahead of any app change. Merging the data alone
-would hand existing installs rows typed `traffic_dot_camera` that their older
+would hand existing installs rows typed `traffic_monitoring_camera` that their older
 `classifyCameraType()` sorts into the generic camera bucket — the new pins would
 appear in cyan, in the wrong category, with no toggle. The pins appear correctly
 on merge, and the two halves cannot land separately.

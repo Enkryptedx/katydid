@@ -1658,15 +1658,15 @@ private fun MapBottomChrome(
             LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
             LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
             LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
-            // Spelled "Traffic / DOT" rather than "Traffic", because a bare
-            // "Traffic" beside "Speed" and "Red-light" reads as a third kind of
-            // enforcement. The two words that separate it are the operator.
-            LegendEntry("Traffic / DOT", lensColorOf(CameraKind.TRAFFIC))
+            // "Road monitoring" rather than a bare "Traffic", because "Traffic"
+            // beside "Speed" and "Red-light" reads as a third kind of
+            // enforcement. The word that separates it is what it does.
+            LegendEntry("Road monitoring", lensColorOf(CameraKind.TRAFFIC))
         }
         Spacer(modifier = Modifier.height(7.dp))
         Text(
             text = "Shows mapped surveillance only — not every camera is here yet. " +
-                "Traffic / DOT cameras come from OpenStreetMap, whose coverage of " +
+                "Traffic / road-monitoring cameras come from OpenStreetMap, whose coverage of " +
                 "them is partial — some real ones are not mapped.",
             color = KatydidColors.TextFaint,
             fontFamily = Inter,

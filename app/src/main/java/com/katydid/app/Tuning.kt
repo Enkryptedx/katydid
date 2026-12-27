@@ -86,7 +86,7 @@ object Tuning {
     val LensRedLight = Color(0xFFA3E635)
 
     /**
-     * Traffic / DOT monitoring cameras.
+     * Traffic / road-monitoring cameras.
      *
      * A muted, desaturated slate. The brief it has to satisfy is narrow:
      * **"noted, lowest concern" - not "safe".**
@@ -101,7 +101,7 @@ object Tuning {
      * about a government camera pointed at a public road. Hue distance was the
      * wrong metric; what the colour *says* outranks where it sits on the wheel.
      *
-     * A neutral is the honest answer. Traffic/DOT cameras are the
+     * A neutral is the honest answer. Road-monitoring cameras are the
      * least-alarming category of real surveillance in the dataset, and a
      * desaturated slate is what "real, logged, bottom of the list" looks like
      * without either alarming or reassuring.
