@@ -168,7 +168,20 @@ data class MyDeviceEntry(
     /** What the device was called when marked, for the user's own list. */
     val label: String,
     val markedAtMs: Long,
-)
+    /**
+     * The user's own name for it, e.g. "My wallet". Null when unnamed.
+     *
+     * Kept separate from [label] rather than overwriting it: [label] is what
+     * the radio called the device and is still the honest answer to "what did
+     * Katydid actually detect", while this is what the *user* calls it. Losing
+     * the detected label would make an un-naming irreversible and would hide
+     * the signature match behind a nickname.
+     */
+    val name: String? = null,
+) {
+    /** What to show the user: their name if they gave one, else the label. */
+    val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: label
+}
 
 /** A temporary suppression that expires on its own. */
 data class SnoozeEntry(
@@ -257,6 +270,29 @@ class MyDevicesStore(context: Context) {
         }
     }
 
+    /** The user's name for a device, or null when unmarked or unnamed. */
+    fun nameOf(id: String): String? = synchronized(lock) {
+        ensureLoaded()
+        devices[id]?.name?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Set or clear the user's name for a device already on the list.
+     *
+     * Deliberately does nothing for an unmarked device: a name is a property
+     * of a claimed device, and allowing one without a claim would create a
+     * second, invisible store of identifiers that nothing in the UI lists or
+     * can remove.
+     */
+    fun rename(id: String, name: String?) {
+        synchronized(lock) {
+            ensureLoaded()
+            val existing = devices[id] ?: return
+            devices[id] = existing.copy(name = name?.trim()?.takeIf { it.isNotEmpty() })
+            persist()
+        }
+    }
+
     fun snooze(id: String, forMs: Long = Tuning.SNOOZE_MS, nowMs: Long = System.currentTimeMillis()) {
         synchronized(lock) {
             ensureLoaded()
@@ -314,6 +350,10 @@ class MyDevicesStore(context: Context) {
                     id = id,
                     label = item.optString("label").ifEmpty { id },
                     markedAtMs = item.optLong("markedAt"),
+                    // Absent in a v1 file, which loads as an unnamed entry
+                    // rather than failing - the schema only ever gained a
+                    // field, so there is nothing to migrate.
+                    name = item.optString("name").takeIf { it.isNotEmpty() },
                 )
             }
             val snoozeArray = root.optJSONArray("snoozes") ?: JSONArray()
@@ -343,7 +383,8 @@ class MyDevicesStore(context: Context) {
                 JSONObject()
                     .put("id", entry.id)
                     .put("label", entry.label)
-                    .put("markedAt", entry.markedAtMs),
+                    .put("markedAt", entry.markedAtMs)
+                    .apply { entry.name?.let { put("name", it) } },
             )
         }
         root.put("devices", deviceArray)
@@ -398,6 +439,13 @@ class MyDevicesState(private val store: MyDevicesStore) {
         private set
 
     fun isMine(id: String): Boolean = store.isMine(id)
+
+    fun nameOf(id: String): String? = store.nameOf(id)
+
+    fun rename(id: String, name: String?) {
+        store.rename(id, name)
+        refresh()
+    }
 
     fun snoozedUntil(id: String): Long? = store.snoozedUntil(id)
 

@@ -494,6 +494,24 @@ fun DeviceRow(
     chipLabel: String? = null,
     chipTone: ChipTone = ChipTone.AMBER,
     signalLevel: Int? = null,
+    /**
+     * Colour for the proximity word and the signal bars.
+     *
+     * Its own parameter, not borrowed from [accent] or [chipTone], because
+     * distance and state are independent facts. The proximity word used to
+     * take the chip's colour, which meant a flagged device rendered "Very
+     * close" in amber - distance wearing the costume of a warning. See
+     * KatydidColors.ProximityFar/Nearby/VeryClose for the scale.
+     */
+    proximityTone: Color = KatydidColors.TextMuted,
+    /**
+     * The card outline, which is where row STATE lives.
+     *
+     * Type colour is on the icon and the left bar; state is the border and the
+     * chip. Keeping them on separate parts of the row is what lets a violet
+     * tracker read as green-because-mine without the two facts fighting.
+     */
+    borderTone: Color = KatydidColors.CardBorder,
     onClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(15.dp)
@@ -503,7 +521,7 @@ fun DeviceRow(
             .fillMaxWidth()
             .clip(shape)
             .background(KatydidColors.CardSurface)
-            .border(1.dp, KatydidColors.CardBorder, shape)
+            .border(1.dp, borderTone, shape)
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(end = 12.dp),
     ) {
@@ -556,7 +574,7 @@ fun DeviceRow(
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = proximityWord,
-                color = if (chipLabel != null) chipTone.foreground else KatydidColors.TextMuted,
+                color = proximityTone,
                 fontFamily = SpaceGrotesk,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 12.sp,
@@ -567,7 +585,7 @@ fun DeviceRow(
                 StatusChip(label = chipLabel, tone = chipTone)
             } else if (signalLevel != null) {
                 Spacer(modifier = Modifier.height(6.dp))
-                SignalBars(level = signalLevel, tone = accent)
+                SignalBars(level = signalLevel, tone = proximityTone)
             }
         }
     }

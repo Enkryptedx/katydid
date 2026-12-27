@@ -86,6 +86,8 @@ fun LocateDeviceScreen(
     reading: LocateReading?,
     vibrator: Vibrator?,
     onClose: () -> Unit,
+    /** The user's own name for this device, when they have given one. */
+    displayName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     // On by default: the whole point of the haptic is that it works with the
@@ -143,7 +145,7 @@ fun LocateDeviceScreen(
 
                 // What it is. Kept at the top and never moved, so the screen
                 // still says what it is hunting for once the signal drops out.
-                TargetIdentityCard(target = target)
+                TargetIdentityCard(target = target, displayName = displayName)
 
                 Spacer(modifier = Modifier.size(18.dp))
 
@@ -334,7 +336,7 @@ private fun LocateTopBar(onClose: () -> Unit) {
 
 /** What we are hunting: the label, the short id, and whether it is flagged. */
 @Composable
-private fun TargetIdentityCard(target: LocateTarget) {
+private fun TargetIdentityCard(target: LocateTarget, displayName: String? = null) {
     val shape = RoundedCornerShape(15.dp)
     val accent = if (target.flagged) KatydidColors.Amber else KatydidColors.TextDimmer
     Row(
@@ -361,7 +363,7 @@ private fun TargetIdentityCard(target: LocateTarget) {
         Spacer(modifier = Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = target.label,
+                text = displayName ?: target.label,
                 color = KatydidColors.TextPrimary,
                 fontFamily = Inter,
                 fontWeight = FontWeight.SemiBold,
@@ -370,7 +372,14 @@ private fun TargetIdentityCard(target: LocateTarget) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "ID ${target.shortId}",
+                // When the user named it, keep the detected label visible here
+                // rather than replacing it - the name says what it is to them,
+                // the label still says what Katydid actually heard.
+                text = if (displayName != null) {
+                    "${target.label} \u00b7 ID ${target.shortId}"
+                } else {
+                    "ID ${target.shortId}"
+                },
                 color = KatydidColors.TextMuted,
                 fontFamily = Inter,
                 fontWeight = FontWeight.Normal,
