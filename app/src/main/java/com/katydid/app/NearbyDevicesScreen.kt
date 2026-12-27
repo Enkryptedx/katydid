@@ -44,6 +44,7 @@ import com.katydid.app.design.HonestRadar
 import com.katydid.app.design.Inter
 import com.katydid.app.design.KatydidBottomNav
 import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidPrimaryButton
 import com.katydid.app.design.KatydidStatusBar
 import com.katydid.app.design.RadarBlip
 import com.katydid.app.design.RadarCaption
@@ -236,6 +237,16 @@ fun NearbyDevicesPanel(
      * caller that has not wired the scanner cannot show a dead button.
      */
     deepScan: DeepScanState? = null,
+    /**
+     * Opens the "which one is mine" wizard. Null hides the entry.
+     *
+     * Lives on this screen rather than on the Locate screen because this is
+     * where the problem is visible - a dozen rows that all say the same thing.
+     * The Locate screen needs a target, and the entire purpose of the wizard is
+     * to work out which target that should be; it hands off into Locate once it
+     * has an answer.
+     */
+    onIdentify: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -427,6 +438,13 @@ fun NearbyDevicesPanel(
                 )
             }
 
+            onIdentify?.let { identify ->
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    IdentifyEntryCard(onClick = identify)
+                }
+            }
+
             // Below the family list on purpose: Deep scan is the answer to the
             // one family in that list the live scan cannot reach, so it reads
             // as the follow-on to seeing "Card skimmer - not in the live scan".
@@ -540,6 +558,51 @@ private fun emptyMessageFor(
  * lives in composition for the session and is never written anywhere; the app
  * persists no preference of its own.
  */
+/**
+ * Entry to the "which one is mine" wizard.
+ *
+ * Phrased as the question the user actually has. "Identify my device" alone
+ * reads like a settings item; the parenthetical is what makes it obviously the
+ * answer to a list full of identical rows.
+ */
+@Composable
+private fun IdentifyEntryCard(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(15.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(KatydidColors.CardSurface)
+            .border(1.dp, KatydidColors.CardBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+    ) {
+        Text(
+            text = "Identify my device (which one is mine?)",
+            color = KatydidColors.TextPrimary,
+            fontFamily = SpaceGrotesk,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = "When several rows look identical, hold your device against the " +
+                "phone and then carry it away — Katydid finds the signal that " +
+                "followed the move. Best-effort, and it will say so rather than " +
+                "guess.",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        KatydidPrimaryButton(
+            label = "Identify my device",
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
 /**
  * One switch per signature family.
  *

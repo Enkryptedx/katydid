@@ -482,6 +482,15 @@ fun KatydidScreen() {
     var deepScanPaused by remember { mutableStateOf(false) }
     val deepScan = rememberDeepScan { paused -> deepScanPaused = paused }
 
+    /**
+     * The "which one is mine" wizard.
+     *
+     * Built entirely out of the live BLE scan's own advertisements, so unlike
+     * Deep scan it must NOT pause anything - pausing would blind it.
+     */
+    val identify = rememberIdentify()
+    var identifyOpen by remember { mutableStateOf(false) }
+
     val radio = rememberRadioScan(
         locationGranted = locationGranted,
         permissionTick = radioPermissionTick,
@@ -498,7 +507,13 @@ fun KatydidScreen() {
         // The one and only path from a radio to the disk, and it is gated twice
         // over: by the user's opt-in, and by the signature carrying a
         // TrackerType at all.
-        onSighting = followMe::onSighting,
+        // Two consumers of the same stream. The follow log is unchanged; the
+        // identify wizard is a no-op unless one of its phases is running, so
+        // this costs a branch per advertisement when it is closed.
+        onSighting = { device ->
+            followMe.onSighting(device)
+            identify.offer(device)
+        },
     )
 
     // The middle of the current viewport - which is what "this area" means.
@@ -768,6 +783,7 @@ fun KatydidScreen() {
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
                     deepScan = deepScan,
+                    onIdentify = { identifyOpen = true },
                     enabledCategories = enabledCategories,
                     onToggleCategory = { category ->
                         // An unavailable family can never be switched on: the
@@ -864,6 +880,33 @@ fun KatydidScreen() {
         // lands on exactly the list the user left - and the radios never stop,
         // because they are driven from this screen's scope rather than from
         // whichever view happens to be on top.
+        if (identifyOpen) {
+            IdentifyDeviceScreen(
+                state = identify,
+                onClose = {
+                    identifyOpen = false
+                    identify.reset()
+                },
+                onAdopt = { device ->
+                    // Reuse the existing naming flow wholesale: claiming the
+                    // device is what creates the renameable entry, and the
+                    // Locate screen then shows whatever the user calls it.
+                    myDevices.mark(
+                        device.key,
+                        device.match?.label ?: unknownLabelFor(device.kind),
+                    )
+                    identifyOpen = false
+                    identify.reset()
+                    // Straight into the hot/cold meter for the device just
+                    // identified, which is the whole point of having found it.
+                    locateTarget = LocateTarget.of(device)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(7f),
+            )
+        }
+
         locateTarget?.let { target ->
             LocateDeviceScreen(
                 target = target,

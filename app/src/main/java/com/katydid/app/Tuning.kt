@@ -310,6 +310,60 @@ object Tuning {
     val LOCATE_TICK_PATTERN = longArrayOf(0L, 16L)
     val LOCATE_TICK_AMPLITUDES = intArrayOf(0, 85)
 
+    // ---- "Identify my device": movement correlation ----
+    //
+    // Solves "which of these identical Apple Find My rows is mine" by asking
+    // the user to move the device and watching which signal follows the move.
+    // Bluetooth only: the platform throttles WiFi scans to roughly one per 30s,
+    // so a WiFi device cannot produce enough samples inside a two-phase move to
+    // correlate anything - the UI says so rather than quietly excluding it.
+
+    /** Phase 1: device held against the phone. */
+    const val IDENTIFY_HOLD_MS = 6_000L
+
+    /** Phase 2: device carried away. Longer, because walking takes longer. */
+    const val IDENTIFY_AWAY_MS = 9_000L
+
+    /**
+     * How strong a signal must get while held against the phone to be a
+     * candidate at all.
+     *
+     * A device touching the phone is typically well above this; the threshold
+     * exists to throw out everything across the room before the drop is even
+     * considered, which is what stops a distant device's noise from winning on
+     * a lucky fade.
+     */
+    const val IDENTIFY_HOLD_MIN_DBM = -60
+
+    /**
+     * How far the smoothed signal must fall between phase 1 and phase 2.
+     *
+     * Walking a tag across an average room costs far more than this. It is set
+     * well above the few-dB wobble a stationary device shows so that "it
+     * dropped" means the move, not the noise.
+     */
+    const val IDENTIFY_MIN_DROP_DB = 12
+
+    /**
+     * How far the best candidate's drop must exceed the runner-up's before
+     * Katydid will name one device.
+     *
+     * This is the anti-guess rule and the most important number here. Two
+     * devices that both fell by a similar amount are not distinguishable by
+     * this method - the honest output is "couldn't single one out", not a coin
+     * flip presented as an identification.
+     */
+    const val IDENTIFY_MARGIN_DB = 6
+
+    /**
+     * Minimum advertisements needed in EACH phase before a device may be
+     * judged.
+     *
+     * A device heard twice has no trend, and picking it would be reading noise.
+     * Anything below this is reported as "not heard enough to judge".
+     */
+    const val IDENTIFY_MIN_SAMPLES = 4
+
     // ---- Deep scan: one-shot Bluetooth Classic inquiry ----
     //
     // On demand only. A Classic inquiry is noisy, higher-power, and degrades
