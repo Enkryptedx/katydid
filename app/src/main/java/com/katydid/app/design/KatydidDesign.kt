@@ -82,6 +82,42 @@ object KatydidColors {
     val CategoryCamera = Color(0xFF5AA9FF)
     val CategoryGunshot = Color(0xFFFF79C6)
 
+    // --- Device type, for the Scan list -------------------------------------
+    //
+    // A device row now carries two independent facts, and they must not borrow
+    // each other's colours:
+    //
+    //   WHAT it is   -> these, on the icon and the 4dp left bar
+    //   WHAT STATE   -> Green/Amber/Red, on the chip and the card border
+    //
+    // So every hue here deliberately avoids the green/amber/red wedges. The
+    // old tracker colour was CategoryPlateReader, an orange close enough to
+    // Amber that a tracker row looked flagged whether or not it was; it is a
+    // violet here for exactly that reason.
+
+    val TypeCamera = Color(0xFF5AA9FF)
+    val TypeTracker = Color(0xFFC084FC)
+    val TypeWifi = Color(0xFF22D3EE)
+    val TypePhone = Color(0xFF818CF8)
+    val TypeFindMy = Color(0xFFF472B6)
+    val TypeUnknown = Color(0xFF6F827A)
+
+    // --- Proximity, as its own scale ----------------------------------------
+    //
+    // Distance gets a scale of its own so "Very close" can never read as a
+    // threat. Deliberately a **cool, desaturated ramp from dim to bright**
+    // rather than another hue: lightness is the one visual channel none of the
+    // state colours use, so a bright ice-blue "Very close" cannot be confused
+    // with an amber warning no matter how briefly it is glanced at.
+    //
+    // Far is dim because a distant thing should recede; very close is bright
+    // because it is the row worth looking at first - the emphasis is about
+    // attention, not alarm.
+
+    val ProximityFar = Color(0xFF5A6B78)
+    val ProximityNearby = Color(0xFF8FB0C4)
+    val ProximityVeryClose = Color(0xFFDCF0FF)
+
     // --- Text ---------------------------------------------------------------
 
     val TextPrimary = Color(0xFFE8F1EC)

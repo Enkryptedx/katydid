@@ -732,6 +732,7 @@ fun KatydidScreen() {
                         )
                     },
                     onSnoozeDevice = { key -> myDevices.snooze(key) },
+                    onRenameDevice = { id, name -> myDevices.rename(id, name) },
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
                     disclaimerExpanded = disclaimerExpanded,
@@ -774,6 +775,7 @@ fun KatydidScreen() {
                     // Deleting the record only resets the count; claiming it is
                     // what stops it counting toward the verdict at all.
                     isMine = { id -> myDevices.isMine(id) },
+                    nameOf = { id -> myDevices.nameOf(id) },
                     mineRevision = myDevices.revision,
                     onMarkMine = { tracker ->
                         myDevices.mark(tracker.id, tracker.type.label)
@@ -821,6 +823,9 @@ fun KatydidScreen() {
                 reading = radio.locateReading,
                 vibrator = vibrator,
                 onClose = { locateTarget = null },
+                // The user's own name for it, so the screen they are walking
+                // behind calls the device what they call it.
+                displayName = myDevices.revision.let { myDevices.nameOf(target.key) },
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(6f),

@@ -54,6 +54,14 @@ import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
 import com.katydid.app.design.KatydidGhostButton
 import com.katydid.app.design.nightVision
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import com.katydid.app.design.SectionLabel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,20 +116,39 @@ private fun visualFor(device: DetectedDevice): DeviceVisual {
     }
     return when {
         label.contains("camera") || label.contains("glasses") ->
-            DeviceVisual(KatydidColors.CategoryCamera, R.drawable.ic_dev_camera)
+            DeviceVisual(KatydidColors.TypeCamera, R.drawable.ic_dev_camera)
+
+        device.match?.trackerType == TrackerType.APPLE_FIND_MY ->
+            DeviceVisual(KatydidColors.TypeFindMy, R.drawable.ic_tag)
 
         device.match?.trackerType != null || label.contains("tracker") || label.contains("tag") ->
-            DeviceVisual(KatydidColors.CategoryPlateReader, radioIcon)
+            DeviceVisual(KatydidColors.TypeTracker, R.drawable.ic_tag)
 
-        device.match?.surveillance == true ->
-            DeviceVisual(KatydidColors.Amber, radioIcon)
+        label.contains("phone") || label.contains("watch") ||
+            label.contains("earbud") || label.contains("buds") ->
+            DeviceVisual(KatydidColors.TypePhone, radioIcon)
 
-        device.match != null ->
-            DeviceVisual(KatydidColors.TextDimmer, R.drawable.ic_dev_other)
+        device.kind == RadioKind.WIFI ->
+            DeviceVisual(KatydidColors.TypeWifi, R.drawable.ic_dev_wifi)
 
         else ->
-            DeviceVisual(KatydidColors.NavInactive, radioIcon)
+            DeviceVisual(KatydidColors.TypeUnknown, radioIcon)
     }
+}
+
+/**
+ * The proximity scale: dim and cool when far, bright when very close.
+ *
+ * Its own ramp, never a state colour. A row that says "Very close" in amber
+ * reads as a warning about being close, which is exactly backwards - most of
+ * what a scanner hears nearby is a laptop or a pair of earbuds. Lightness is
+ * the one channel the state colours do not use, so this cannot be mistaken
+ * for one however briefly it is glanced at.
+ */
+private fun proximityTone(closeness: Closeness): Color = when (closeness) {
+    Closeness.NEAR -> KatydidColors.ProximityVeryClose
+    Closeness.MEDIUM -> KatydidColors.ProximityNearby
+    Closeness.FAR -> KatydidColors.ProximityFar
 }
 
 /**
@@ -196,6 +223,8 @@ fun NearbyDevicesPanel(
     snoozedUntil: (String) -> Long? = { null },
     onMarkMine: (DetectedDevice) -> Unit = {},
     onSnoozeDevice: (String) -> Unit = {},
+    /** Set or clear the user's own name for a claimed device. */
+    onRenameDevice: (String, String?) -> Unit = { _, _ -> },
     onUnmarkMine: (String) -> Unit = {},
     onForgetAllMine: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -338,6 +367,9 @@ fun NearbyDevicesPanel(
                     suppressedNow = mineRevision.let { suppressed(device.key) },
                     isMine = mineRevision.let { myDeviceEntries.any { it.id == device.key } },
                     snoozedUntilMs = mineRevision.let { snoozedUntil(device.key) },
+                    customName = mineRevision.let {
+                        myDeviceEntries.firstOrNull { entry -> entry.id == device.key }?.name
+                    },
                     onToggle = {
                         expandedCards[device.key] = expandedCards[device.key] != true
                     },
@@ -345,6 +377,7 @@ fun NearbyDevicesPanel(
                     onMarkMine = { onMarkMine(device) },
                     onUnmarkMine = { onUnmarkMine(device.key) },
                     onSnooze = { onSnoozeDevice(device.key) },
+                    onRename = { name -> onRenameDevice(device.key, name) },
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -684,7 +717,7 @@ private fun MyDevicesCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = entry.label,
+                                text = entry.displayName,
                                 color = KatydidColors.TextPrimary,
                                 fontFamily = Inter,
                                 fontWeight = FontWeight.SemiBold,
@@ -758,6 +791,67 @@ private fun MyDevicesCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Name-your-device input.
+ *
+ * A `BasicTextField` in a hand-drawn `Box` rather than a Material `TextField`,
+ * because this app takes its theme from the platform and has no
+ * `MaterialTheme` in composition - a Material3 field falls back to the default
+ * light colour scheme and disappears against the dark screen.
+ *
+ * Commits on the keyboard's Done action and on losing focus, so a name typed
+ * and then dismissed is not silently thrown away. Blank clears the name rather
+ * than storing an empty string, which is why [onCommit] takes a nullable.
+ */
+@Composable
+private fun DeviceNameField(
+    current: String,
+    onCommit: (String?) -> Unit,
+) {
+    var text by remember(current) { mutableStateOf(current) }
+    val shape = RoundedCornerShape(12.dp)
+
+    Column {
+        SectionLabel("Your name for it")
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(KatydidColors.BackgroundBase)
+                .border(1.dp, KatydidColors.Green.copy(alpha = 0.45f), shape)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+        ) {
+            if (text.isEmpty()) {
+                Text(
+                    text = "e.g. My wallet",
+                    color = KatydidColors.TextFaint,
+                    fontFamily = Inter,
+                    fontSize = 13.sp,
+                )
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it.take(40) },
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = KatydidColors.TextPrimary,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                ),
+                cursorBrush = SolidColor(KatydidColors.Green),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onCommit(text) }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { state -> if (!state.isFocused) onCommit(text) },
+            )
         }
     }
 }
@@ -868,27 +962,45 @@ private fun ScanDeviceCard(
     suppressedNow: Boolean,
     isMine: Boolean,
     snoozedUntilMs: Long?,
+    /** The user's own name for this device, or null when unnamed. */
+    customName: String?,
     onToggle: () -> Unit,
     onLocate: () -> Unit,
     onMarkMine: () -> Unit,
     onUnmarkMine: () -> Unit,
     onSnooze: () -> Unit,
+    onRename: (String?) -> Unit,
 ) {
     val visual = visualFor(device)
     // Still flagged. The row keeps saying what the signature said; only the
     // chip changes, so a user who marked something by mistake can still see
     // that it matched a surveillance signature.
     val flagged = device.match?.surveillance == true
+    val detected = device.match?.label ?: unknownLabelFor(device.kind)
     val radioWord = if (device.kind == RadioKind.BLUETOOTH) "Bluetooth" else "Wi-Fi"
-    val subline = listOfNotNull(radioWord, device.name).joinToString(" · ")
+    // When the user has named it, the detected label moves into the sub-line
+    // rather than vanishing - the name answers "what is this to me", the label
+    // still answers "what did Katydid actually hear".
+    val subline = listOfNotNull(
+        radioWord,
+        if (customName != null) detected else device.name,
+    ).joinToString(" · ")
 
     Column {
         DeviceRow(
             accent = visual.accent,
             icon = visual.icon,
-            name = device.match?.label ?: unknownLabelFor(device.kind),
+            name = customName ?: detected,
             subline = subline,
             proximityWord = proximityWord(device.closeness),
+            // Type on the icon and the left bar, STATE on the chip and the
+            // border. A violet tracker the user owns reads green-because-mine
+            // without either fact overwriting the other.
+            borderTone = when {
+                suppressedNow -> KatydidColors.Green
+                flagged -> KatydidColors.Amber
+                else -> KatydidColors.CardBorder
+            },
             chipLabel = when {
                 suppressedNow -> "Mine"
                 flagged -> "Worth a look"
@@ -896,6 +1008,7 @@ private fun ScanDeviceCard(
             },
             chipTone = if (suppressedNow) ChipTone.GREEN else ChipTone.AMBER,
             signalLevel = if (flagged || suppressedNow) null else barsToLevel(device.bars),
+            proximityTone = proximityTone(device.closeness),
             onClick = onToggle,
         )
 
@@ -925,21 +1038,45 @@ private fun ScanDeviceCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 FindThisButton(accent = visual.accent, onClick = onLocate)
 
-                // Disowning a device belongs here, where the user is looking
-                // at the flag, rather than on Locate - someone who opened the
-                // hot/cold meter has already decided to go and find the thing.
+                // Offered on EVERY row, not just flagged ones. A user knows
+                // their own gear before the app has an opinion about it, and
+                // most of what a scanner hears is innocent - restricting the
+                // claim to flagged rows left the quiet majority (their own
+                // speaker, watch, printer) impossible to name or retire, so
+                // the list stayed a stranger's inventory rather than theirs.
                 //
-                // Offered for anything flagged, and for anything already
-                // suppressed so a mark made by mistake can be undone from the
-                // same place it was made.
-                if (flagged || suppressedNow) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OwnershipActions(
-                        isMine = isMine,
-                        snoozedUntilMs = snoozedUntilMs,
-                        onMarkMine = onMarkMine,
-                        onUnmarkMine = onUnmarkMine,
-                        onSnooze = onSnooze,
+                // On an unflagged row the mark just records "known"; on a
+                // flagged one it also drops the device from the verdict.
+                Spacer(modifier = Modifier.height(8.dp))
+                OwnershipActions(
+                    isMine = isMine,
+                    snoozedUntilMs = snoozedUntilMs,
+                    onMarkMine = onMarkMine,
+                    onUnmarkMine = onUnmarkMine,
+                    onSnooze = onSnooze,
+                    // Nothing to silence on a device that was never going to
+                    // speak, so the timed snooze stays on flaggable rows.
+                    showSnooze = flagged || snoozedUntilMs != null,
+                )
+
+                if (isMine) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    DeviceNameField(
+                        current = customName.orEmpty(),
+                        onCommit = onRename,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Names live on this phone only. Some Bluetooth devices " +
+                            "(Apple Find My tags especially) change their address about " +
+                            "once a day, and when that happens the name comes loose and " +
+                            "the device shows as unknown again \u2014 it just needs " +
+                            "re-marking. Katydid will not pretend otherwise.",
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
                     )
                 }
             }

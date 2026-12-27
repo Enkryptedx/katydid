@@ -98,6 +98,8 @@ fun FollowMePanel(
     locationFix: Boolean = false,
     /** The owner's whitelist, so a tracker can be claimed from its own card. */
     isMine: (String) -> Boolean = { false },
+    /** The user's own name for a claimed tracker, when they gave one. */
+    nameOf: (String) -> String? = { null },
     mineRevision: Int = 0,
     onMarkMine: (WatchedTracker) -> Unit = {},
     onUnmarkMine: (String) -> Unit = {},
@@ -146,6 +148,7 @@ fun FollowMePanel(
                 state = state,
                 locationFix = locationFix,
                 isMine = isMine,
+                nameOf = nameOf,
                 mineRevision = mineRevision,
                 onMarkMine = onMarkMine,
                 onUnmarkMine = onUnmarkMine,
@@ -384,6 +387,7 @@ private fun FollowMeWatchList(
     state: FollowMeState,
     locationFix: Boolean,
     isMine: (String) -> Boolean,
+    nameOf: (String) -> String?,
     mineRevision: Int,
     onMarkMine: (WatchedTracker) -> Unit,
     onUnmarkMine: (String) -> Unit,
@@ -473,6 +477,7 @@ private fun FollowMeWatchList(
                     showSelection = state.trackers.size > 1,
                     busy = state.busy,
                     isMine = mineRevision.let { isMine(tracker.id) },
+                    customName = mineRevision.let { nameOf(tracker.id) },
                     onSelect = { selectedId = tracker.id },
                     onForget = { onForget(tracker.id) },
                     onMarkMine = { onMarkMine(tracker) },
@@ -720,6 +725,7 @@ private fun TrackerSummaryCard(
     showSelection: Boolean,
     busy: Boolean,
     isMine: Boolean,
+    customName: String?,
     onSelect: () -> Unit,
     onForget: () -> Unit,
     onMarkMine: () -> Unit,
@@ -760,7 +766,7 @@ private fun TrackerSummaryCard(
             Spacer(modifier = Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = tracker.type.label,
+                    text = customName ?: tracker.type.label,
                     color = KatydidColors.TextPrimary,
                     fontFamily = Inter,
                     fontWeight = FontWeight.SemiBold,
@@ -769,7 +775,14 @@ private fun TrackerSummaryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "ID ${tracker.shortId}",
+                    // The detected family stays visible when a name replaces
+                    // it in the title - the name is what it is to the user,
+                    // the family is what Katydid actually matched.
+                    text = if (customName != null) {
+                        "${tracker.type.label} \u00b7 ID ${tracker.shortId}"
+                    } else {
+                        "ID ${tracker.shortId}"
+                    },
                     color = KatydidColors.TextMuted,
                     fontFamily = Inter,
                     fontSize = 12.sp,
