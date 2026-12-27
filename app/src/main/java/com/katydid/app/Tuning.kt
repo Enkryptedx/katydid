@@ -541,6 +541,101 @@ object Tuning {
      */
     const val LOCATE_STALE_WIFI_MS = 45_000L
 
+    // ---- Find direction (sweep): compass + body shielding ----
+    // See SweepDirection.kt for why a turn through a full circle contains
+    // direction information that the radio on its own does not. Every value
+    // below is a starting point: the feel of this feature can only be settled
+    // by walking around a real tag, so each one is named and sits here alone.
+
+    /**
+     * Heading buckets the circle is divided into.
+     *
+     * Sixteen gives 22.5-degree buckets: fine enough that the 1-2-1 smoothing
+     * in [SweepRecorder] has neighbours worth averaging, coarse enough that a
+     * normal-speed turn drops several readings in each one. Raising this makes
+     * every bucket emptier rather than the answer sharper, because the limit
+     * here is the width of the body's radio shadow, not the bucket width.
+     */
+    const val SWEEP_BINS = 16
+
+    /**
+     * Fraction of the buckets that must have a reading before a direction is
+     * claimed at all.
+     *
+     * Not 1.0: insisting on every bucket means one awkward bucket - a pause, a
+     * dropped advertisement - throws away an otherwise good sweep, and the user
+     * is asked to turn in circles again for nothing. Three quarters of the
+     * circle still contains the front/back contrast the method rests on.
+     */
+    const val SWEEP_MIN_COVERAGE = 0.75f
+
+    /**
+     * Smoothed strength the peak bucket must reach before any direction is
+     * reported, in dBm.
+     *
+     * Below this the few dB a human torso removes from a 2.4 GHz signal is
+     * inside the radio's own noise, so a peak is a coin flip with a compass
+     * attached. This is the gate behind the "get closer and sweep again"
+     * refusal, and it is deliberately well above the meter's -100 dBm floor.
+     */
+    const val SWEEP_MIN_PEAK_DBM = -85.0
+
+    /**
+     * How far the peak bucket must stand above the median bucket, in dB,
+     * before the sweep is allowed to name a direction.
+     *
+     * This is the single most important honesty constant in the feature. Body
+     * shielding at 2.4 GHz is typically 5-15 dB front to back, while multipath
+     * swings the same signal 10-20 dB on its own, so a threshold set too low
+     * turns room echoes into confident arrows. Four dB is a deliberately
+     * cautious opening value: expect it to need raising rather than lowering
+     * once it has been walked around, and prefer a "can't tell" to a guess.
+     */
+    const val SWEEP_MIN_CONTRAST_DB = 4.0
+
+    /**
+     * How often a reading is folded into a heading bucket during a sweep.
+     *
+     * Faster than the Locate meter's own republish rate would add nothing: the
+     * value being binned is the smoother's output, which only moves as fast as
+     * [LOCATE_REFRESH_MS] publishes it.
+     */
+    const val SWEEP_SAMPLE_MS = 200L
+
+    /**
+     * Total readings a sweep needs before it may conclude anything.
+     *
+     * Separate from coverage: a user who whips round in two seconds can touch
+     * every bucket while leaving one or two readings in each, which is not
+     * enough for a bucket mean to be a mean of anything.
+     */
+    const val SWEEP_MIN_SAMPLES = 24
+
+    /**
+     * Hard stop on one sweep.
+     *
+     * A user who has not covered the circle in this long is not going to, and
+     * a recording session with no end reads as the app having hung. The
+     * timeout evaluates with whatever was collected, which normally means the
+     * honest "didn't get all the way round".
+     */
+    const val SWEEP_TIMEOUT_MS = 75_000L
+
+    /**
+     * Low-pass weight on the compass heading, per sensor sample.
+     *
+     * Only removes hand-shake from the arrow. Set low enough that the arrow
+     * does not lag a real turn, since the user is judging the arrow against the
+     * room while moving.
+     */
+    const val SWEEP_HEADING_ALPHA = 0.18
+
+    // ---- Find direction colours ----
+    /** The bearing arrow. Distinct from the meter's hot/cold ramp on purpose. */
+    val SweepArrow = Color(0xFF6FE3C4)
+    val SweepDial = Color(0xFF16201C)
+    val SweepDialEdge = Color(0x2EFFFFFF)
+
     // ---- Locate meter colours: hot (close) to cold (far) ----
     val LocateHot = Color(0xFFFF4B3A)
     val LocateWarm = Color(0xFFFFA62B)
