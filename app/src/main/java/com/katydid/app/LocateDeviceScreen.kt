@@ -46,6 +46,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.foundation.border
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
+import android.os.SystemClock
 import androidx.compose.ui.text.style.TextAlign
 import com.katydid.app.design.Inter
 import com.katydid.app.design.KatydidColors
@@ -97,7 +98,10 @@ fun LocateDeviceScreen(
     // to the floor, so the meter never implies the device shot off into the
     // distance when in fact it just stopped advertising.
     val level = reading?.level ?: 0f
-    val stale = reading?.stale == true
+    // Judged against the radio that produced it: a WiFi target is scanned on
+    // the platform's own throttle, so the BLE timeout would call it lost for
+    // almost the whole gap between two perfectly good scans.
+    val stale = reading?.staleFor(target.kind) == true
     val animatedLevel by animateFloatAsState(
         targetValue = level,
         animationSpec = tween(durationMillis = 320),
@@ -109,6 +113,10 @@ fun LocateDeviceScreen(
         enabled = buzz,
         vibrator = vibrator,
         level = level,
+        // dBm, not the meter fill: the fill clamps at the ceiling, so a
+        // level-based gain check would go blind in the last few feet.
+        smoothedRssi = reading?.smoothedRssi,
+        trend = reading?.trend,
         quiet = stale || reading == null,
     )
 
@@ -238,7 +246,11 @@ fun LocateDeviceScreen(
 /** "Getting warmer" and friends, in the user's words rather than the enum's. */
 private fun trendLabel(reading: LocateReading?, stale: Boolean): String = when {
     reading == null -> "Listening…"
-    stale -> "Signal lost"
+    // The pill says what the app is doing, the headline says what it knows:
+    // "Searching…" over "Signal lost". Both saying "Signal lost" was just the
+    // same sentence twice, and it read as final when the radio is in fact
+    // still listening and will pick the device straight back up.
+    stale -> "Searching…"
     else -> when (reading.trend) {
         ProximityTrend.WARMER -> "Getting warmer"
         ProximityTrend.COLDER -> "Getting colder"
@@ -259,7 +271,13 @@ private fun trendTone(reading: LocateReading?, stale: Boolean): Color = when {
 
 /** Plain language in the middle of the ring. Never a number on its own. */
 private fun meterHeadline(reading: LocateReading?, stale: Boolean): String = when {
-    reading == null -> "Listening…"
+    reading == null -> "Searching…"
+    // A stale reading must stop making a claim about the present. This used
+    // to fall through and keep saying "Very close" from the last sample it
+    // saw, which is the single most misleading thing this screen could do:
+    // the user walks on believing the device is beside them when the truth is
+    // only that we have stopped hearing it.
+    stale -> "Signal lost"
     else -> when (reading.closeness) {
         Closeness.NEAR -> "Very close"
         Closeness.MEDIUM -> "Nearby"
@@ -502,24 +520,76 @@ private fun LocateHaptics(
     enabled: Boolean,
     vibrator: Vibrator?,
     level: Float,
+    smoothedRssi: Int?,
+    trend: ProximityTrend?,
     quiet: Boolean,
 ) {
     val liveLevel by rememberUpdatedState(level)
+    val liveRssi by rememberUpdatedState(smoothedRssi)
+    val liveTrend by rememberUpdatedState(trend)
     val liveQuiet by rememberUpdatedState(quiet)
 
     LaunchedEffect(enabled, vibrator) {
         if (!enabled || vibrator == null) return@LaunchedEffect
+
+        // When the current run of WARMER began, or 0 while not warming, plus
+        // the smoothed signal as it stood at that moment. The two are set and
+        // cleared together and mean nothing apart.
+        var warmingSince = 0L
+        var warmStartRssi = 0
+        var lastPulse = 0L
+
         while (true) {
-            val current = liveLevel
-            // A device we have stopped hearing must stop tapping out a signal
-            // it no longer has, and a reading at the floor of the meter is not
-            // worth a buzz either.
-            if (liveQuiet || current < Tuning.LOCATE_HAPTIC_MIN_LEVEL) {
-                delay(Tuning.LOCATE_HAPTIC_SLOWEST_MS)
-            } else {
-                Haptics.pulseLocateTick(vibrator)
-                delay(locateTickIntervalMs(current))
+            val now = SystemClock.elapsedRealtime()
+            val rssi = liveRssi
+
+            // The buzz means ONE thing: the smoothed signal is sustainedly
+            // strengthening. It used to be paced by absolute level alone,
+            // which meant standing still beside a strong device buzzed every
+            // 220 ms forever - the phone congratulating the user for not
+            // moving - and a single multipath reflection read as "warmer" and
+            // earned a pulse. Both are gone: no trend, no pulse.
+            val warming = !liveQuiet &&
+                liveTrend == ProximityTrend.WARMER &&
+                liveLevel >= Tuning.LOCATE_HAPTIC_MIN_LEVEL &&
+                rssi != null
+
+            if (!warming) {
+                // Every way a run can end lands here: COLDER, HOLDING,
+                // SETTLING, a stale or absent reading (both arrive as
+                // `quiet`), or the level dropping back under the gate. One
+                // reset point for all of them, so a run can never survive the
+                // condition that should have ended it and resume counting from
+                // a baseline it set minutes ago.
+                warmingSince = 0L
+                warmStartRssi = 0
+            } else if (warmingSince == 0L) {
+                warmingSince = now
+                warmStartRssi = rssi
             }
+
+            val sustained = warmingSince != 0L &&
+                now - warmingSince >= Tuning.LOCATE_HAPTIC_WARM_HOLD_MS
+
+            // The structural guard. Sustained WARMER only says the fast
+            // average has stayed above the slow one; both can be separated and
+            // *falling* at once, which is how a long wall reflection earned a
+            // "getting warmer" buzz while walking away from the tag. Requiring
+            // real net gain in dBm since this run began asks the question that
+            // actually matters - am I closer than when this started - and a
+            // reflection that leaves the user no nearer cannot answer yes.
+            val netWarmer = warmingSince != 0L && rssi != null &&
+                rssi - warmStartRssi >= Tuning.LOCATE_HAPTIC_WARM_GAIN_DB
+
+            // Pacing still gets faster as it gets hotter, but only ever while
+            // actually warming, and never below the hard floor.
+            val due = now - lastPulse >= locateTickIntervalMs(liveLevel)
+
+            if (sustained && netWarmer && due) {
+                Haptics.pulseLocateTick(vibrator)
+                lastPulse = now
+            }
+            delay(Tuning.LOCATE_HAPTIC_POLL_MS)
         }
     }
 

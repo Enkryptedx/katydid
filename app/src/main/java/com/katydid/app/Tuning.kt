@@ -376,10 +376,10 @@ object Tuning {
      * out, short enough that a step forward shows up while the foot is still
      * down.
      */
-    const val LOCATE_FAST_TAU_MS = 900.0
+    const val LOCATE_FAST_TAU_MS = 1_000.0
 
     /** Time constant of the slow baseline the trend is measured against. */
-    const val LOCATE_SLOW_TAU_MS = 4_500.0
+    const val LOCATE_SLOW_TAU_MS = 4_000.0
 
     /**
      * Cap on the gap one sample may be weighted by.
@@ -395,10 +395,10 @@ object Tuning {
      * called warmer or colder. Inside this band the honest answer is "holding",
      * and saying so beats a coin flip dressed up as a reading.
      */
-    const val LOCATE_TREND_DB = 1.5
+    const val LOCATE_TREND_DB = 2.5
 
     /** Readings needed before claiming any direction of travel at all. */
-    const val LOCATE_TREND_MIN_SAMPLES = 3
+    const val LOCATE_TREND_MIN_SAMPLES = 4
 
     /**
      * The usable RSSI span of the meter, in dBm. Clamped at both ends: below
@@ -406,7 +406,7 @@ object Tuning {
      * so stretching the bar past them would be inventing resolution.
      */
     const val LOCATE_METER_FLOOR_DBM = -100
-    const val LOCATE_METER_CEILING_DBM = -45
+    const val LOCATE_METER_CEILING_DBM = -35
 
     /**
      * Past this with no advertisement, the reading is called stale: the meter
@@ -460,7 +460,86 @@ object Tuning {
      * stops it entirely, so a device that has gone quiet does not keep
      * tapping out a signal it no longer has.
      */
-    const val LOCATE_HAPTIC_MIN_LEVEL = 0.06f
+    const val LOCATE_HAPTIC_MIN_LEVEL = 0.25f
+
+    /**
+     * How long the smoothed trend must stay WARMER before the phone buzzes.
+     *
+     * The fix for the meter's worst habit. Haptics used to be paced purely by
+     * absolute signal strength, so standing still beside a strong device
+     * buzzed every 220 ms indefinitely - the user was being congratulated for
+     * not moving. Worse, RSSI swings +/-10-20 dBm from multipath and body
+     * blocking alone, so a single reflection off a passing car read as
+     * "warmer" and earned a pulse.
+     *
+     * Requiring the trend to hold for this long means a pulse is always
+     * evidence of a sustained approach rather than one lucky sample: long
+     * enough that noise cannot fake it, short enough that the feedback still
+     * feels connected to walking.
+     *
+     * Tuned by walking around with a tag, in both directions:
+     *
+     * - 2.0 s measured as part of a ~20 s wait before the first buzz and felt
+     *   dead.
+     * - 1.2 s was snappy but let a wall reflection buzz "warmer" while
+     *   walking *away* from the tag - the spike held the full 1.2 s.
+     * - 1.5 s is the settled value.
+     *
+     * This is the **primary anti-jitter guard**, because the averages are fast
+     * (1 s / 4 s) and the trend threshold is only [LOCATE_TREND_DB]. It is the
+     * last of these numbers that should be cut again: a reflection off a wall
+     * comfortably lasts a second, which is exactly how the 1.2 s setting got
+     * caught out.
+     */
+    const val LOCATE_HAPTIC_WARM_HOLD_MS = 1_500L
+
+    /**
+     * Hard floor between pulses, whatever the pacing maths asks for.
+     *
+     * Rate limiting that cannot be overridden by a strong signal. Without it
+     * the "faster as it gets hotter" curve runs into a continuous rattle at
+     * close range, which stops being information and becomes noise the user
+     * silences by putting the phone away.
+     */
+    const val LOCATE_HAPTIC_MIN_GAP_MS = 450L
+
+    /** How often the haptic loop re-reads the trend. */
+    const val LOCATE_HAPTIC_POLL_MS = 150L
+
+    /**
+     * How much stronger the smoothed signal must be than when this warming run
+     * began, before a pulse is allowed.
+     *
+     * The structural guard, as opposed to the two thresholds either side of it.
+     * [LOCATE_TREND_DB] and [LOCATE_HAPTIC_WARM_HOLD_MS] both ask "is the fast
+     * average above the slow one, and has it stayed there?" - a comparison
+     * between two averages, which says nothing about where the run started. A
+     * long enough reflection satisfies both while the user is walking *away*,
+     * because the averages can be separated and falling at the same time. That
+     * is the exact false "getting warmer" this is here to stop.
+     *
+     * Measured in dBm against the smoothed value, deliberately not against the
+     * meter fill: the fill clamps at [LOCATE_METER_CEILING_DBM], so a
+     * level-based check would go blind in the last few feet - precisely where
+     * the user needs the pulse most.
+     *
+     * 2 dB is about what a pace and a half of real approach buys at room
+     * range, so a genuine walk-in clears it inside the hold window while a
+     * reflection that leaves the user no closer cannot clear it at all.
+     */
+    const val LOCATE_HAPTIC_WARM_GAIN_DB = 2
+
+    /**
+     * Signal-lost timeout for WiFi targets.
+     *
+     * Separate from [LOCATE_STALE_MS] because the two radios are not
+     * comparable: BLE advertises several times a second, while a WiFi scan is
+     * throttled by the platform to roughly [LOCATE_WIFI_SCAN_INTERVAL_MS]. A
+     * six-second timeout applied to WiFi would report "signal lost" for almost
+     * the entire gap between two perfectly good scans, which is how an honest
+     * timeout turns into a permanent lie.
+     */
+    const val LOCATE_STALE_WIFI_MS = 45_000L
 
     // ---- Locate meter colours: hot (close) to cold (far) ----
     val LocateHot = Color(0xFFFF4B3A)
