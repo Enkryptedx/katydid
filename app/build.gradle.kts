@@ -12,8 +12,8 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.9.19"
+        versionCode = 39
+        versionName = "0.9.20"
     }
 
     buildTypes {

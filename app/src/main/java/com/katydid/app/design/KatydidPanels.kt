@@ -307,6 +307,8 @@ fun OccasionRow(
     modifier: Modifier = Modifier,
     placed: Boolean = true,
     tone: Color = KatydidColors.Amber,
+    /** Tap to reveal the exact coordinates for this occasion. */
+    onClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Row(
@@ -315,6 +317,7 @@ fun OccasionRow(
             .fillMaxWidth()
             .clip(shape)
             .background(KatydidColors.CardSurface)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(horizontal = 13.dp, vertical = 11.dp),
     ) {
         Text(
@@ -336,15 +339,17 @@ fun OccasionRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = closeness,
-            color = if (placed) tone else KatydidColors.TextDimmer,
-            fontFamily = SpaceGrotesk,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            maxLines = 1,
-        )
+        if (closeness.isNotEmpty()) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = closeness,
+                color = if (placed) tone else KatydidColors.TextDimmer,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
     }
 }
 
