@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
-import com.katydid.app.design.SectionLabel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -587,6 +586,18 @@ fun OwnershipActions(
     onUnmarkMine: () -> Unit,
     onSnooze: () -> Unit,
     showSnooze: Boolean = true,
+    /**
+     * Rendered between the buttons and the explanation text.
+     *
+     * A slot rather than "whatever the caller appends after this composable",
+     * because the one thing that must follow the claim button is the name
+     * field, and appending it after the whole block put it *below* the
+     * explanation - where a user marked a device, opened the detail several
+     * times, and never found it. Content has to grow downward from the control
+     * the user just tapped; anything further down is a different part of the
+     * screen as far as attention is concerned.
+     */
+    belowActions: (@Composable () -> Unit)? = null,
 ) {
     val snoozeMinutes = snoozedUntilMs
         ?.let { ((it - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0) }
@@ -615,6 +626,10 @@ fun OwnershipActions(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+        if (belowActions != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            belowActions()
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -810,21 +825,67 @@ private fun MyDevicesCard(
 @Composable
 private fun DeviceNameField(
     current: String,
+    /**
+     * True while the device is claimed but still unnamed.
+     *
+     * This is the "naming is the obvious next step" nudge, and it is derived
+     * rather than remembered: claimed-and-unnamed *is* the state that wants
+     * prompting, so there is no transient "just marked" flag to get stuck on
+     * or to miss after a recomposition.
+     *
+     * Deliberately **not** an auto-focus. Raising the keyboard uninvited would
+     * cover the list the user is reading, and this is an app people use in
+     * public while looking over their shoulder - seizing their input to ask a
+     * cosmetic question is the wrong trade. A loud green field asks clearly
+     * enough without taking anything.
+     */
+    highlight: Boolean,
     onCommit: (String?) -> Unit,
 ) {
     var text by remember(current) { mutableStateOf(current) }
     val shape = RoundedCornerShape(12.dp)
 
     Column {
-        SectionLabel("Your name for it")
-        Spacer(modifier = Modifier.height(6.dp))
+        // Tied to the mine-green and set in the heading face, so it reads as
+        // part of claiming the device rather than as one more grey caption in
+        // a column of grey captions.
+        Text(
+            text = "YOUR NAME FOR IT",
+            color = KatydidColors.Green,
+            fontFamily = SpaceGrotesk,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            letterSpacing = 1.2.sp,
+        )
+        if (highlight) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Give it a name so you recognise it next time.",
+                color = KatydidColors.GreenDim,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Normal,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
+        Spacer(modifier = Modifier.height(7.dp))
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(KatydidColors.BackgroundBase)
-                .border(1.dp, KatydidColors.Green.copy(alpha = 0.45f), shape)
+                .background(
+                    if (highlight) {
+                        KatydidColors.GreenGlow.copy(alpha = 0.10f)
+                    } else {
+                        KatydidColors.BackgroundBase
+                    },
+                )
+                .border(
+                    if (highlight) 2.dp else 1.dp,
+                    KatydidColors.Green.copy(alpha = if (highlight) 0.85f else 0.45f),
+                    shape,
+                )
                 .padding(horizontal = 12.dp, vertical = 11.dp),
         ) {
             if (text.isEmpty()) {
@@ -1017,6 +1078,62 @@ private fun ScanDeviceCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp),
             ) {
+                // Ownership FIRST, above the technical readout.
+                //
+                // "What is this to me" belongs directly under the title, and
+                // the name field has to grow downward from the claim button
+                // the user just tapped. When this block sat at the bottom, a
+                // device was marked Mine and the detail opened several times
+                // without the name field ever being seen - it was below the
+                // button, below the explanation, past the fold.
+                //
+                // Offered on EVERY row, not just flagged ones: a user knows
+                // their own gear before the app has an opinion about it. On an
+                // unflagged row the mark just records "known"; on a flagged
+                // one it also drops the device from the verdict.
+                OwnershipActions(
+                    isMine = isMine,
+                    snoozedUntilMs = snoozedUntilMs,
+                    onMarkMine = onMarkMine,
+                    onUnmarkMine = onUnmarkMine,
+                    onSnooze = onSnooze,
+                    // Nothing to silence on a device that was never going to
+                    // speak, so the timed snooze stays on flaggable rows.
+                    showSnooze = flagged || snoozedUntilMs != null,
+                    belowActions = if (isMine) {
+                        {
+                            DeviceNameField(
+                                current = customName.orEmpty(),
+                                // Claimed but unnamed is exactly the state that
+                                // wants prompting, so the nudge is derived from
+                                // it rather than from a transient "just marked"
+                                // flag that could stick or be missed.
+                                highlight = customName.isNullOrBlank(),
+                                onCommit = onRename,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+
+                if (isMine) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Names live on this phone only. Some Bluetooth devices " +
+                            "(Apple Find My tags especially) change their address about " +
+                            "once a day, and when that happens the name comes loose and " +
+                            "the device shows as unknown again \u2014 it just needs " +
+                            "re-marking. Katydid will not pretend otherwise.",
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
                 DetailLine("Signal", "${device.rssi} dBm (approximate, not a distance)")
                 DetailLine(
                     label = if (device.kind == RadioKind.BLUETOOTH) "Address" else "BSSID",
@@ -1037,48 +1154,6 @@ private fun ScanDeviceCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 FindThisButton(accent = visual.accent, onClick = onLocate)
-
-                // Offered on EVERY row, not just flagged ones. A user knows
-                // their own gear before the app has an opinion about it, and
-                // most of what a scanner hears is innocent - restricting the
-                // claim to flagged rows left the quiet majority (their own
-                // speaker, watch, printer) impossible to name or retire, so
-                // the list stayed a stranger's inventory rather than theirs.
-                //
-                // On an unflagged row the mark just records "known"; on a
-                // flagged one it also drops the device from the verdict.
-                Spacer(modifier = Modifier.height(8.dp))
-                OwnershipActions(
-                    isMine = isMine,
-                    snoozedUntilMs = snoozedUntilMs,
-                    onMarkMine = onMarkMine,
-                    onUnmarkMine = onUnmarkMine,
-                    onSnooze = onSnooze,
-                    // Nothing to silence on a device that was never going to
-                    // speak, so the timed snooze stays on flaggable rows.
-                    showSnooze = flagged || snoozedUntilMs != null,
-                )
-
-                if (isMine) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    DeviceNameField(
-                        current = customName.orEmpty(),
-                        onCommit = onRename,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Names live on this phone only. Some Bluetooth devices " +
-                            "(Apple Find My tags especially) change their address about " +
-                            "once a day, and when that happens the name comes loose and " +
-                            "the device shows as unknown again \u2014 it just needs " +
-                            "re-marking. Katydid will not pretend otherwise.",
-                        color = KatydidColors.TextFaint,
-                        fontFamily = Inter,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 10.5.sp,
-                        lineHeight = 15.sp,
-                    )
-                }
             }
         }
     }
