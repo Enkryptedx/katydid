@@ -240,6 +240,15 @@ fun KatydidScreen() {
     // Map view state: what is drawn, how many are in view, what is tapped.
     var bounds by remember { mutableStateOf<MapBounds?>(null) }
     var clusters by remember { mutableStateOf<List<CameraCluster>>(emptyList()) }
+    /**
+     * Whether the user has dismissed the "no street detail saved here" hint.
+     *
+     * Session-scoped on purpose: it is advice about the area currently in view,
+     * so it should come back for a genuinely new session rather than being
+     * suppressed forever by one tap.
+     */
+    var saveHintDismissed by remember { mutableStateOf(false) }
+
     var inViewCount by remember { mutableStateOf<Int?>(null) }
     // Per-kind in-view counts, so the filter panel can say "0 in view" for a
     // kind the user's area simply does not have.
@@ -714,12 +723,24 @@ fun KatydidScreen() {
             )
 
             // Replaces the silent network fetch an online map would do here.
-            if (needsSave && selectedCamera == null && !offlineOpen && !offline.saving) {
+            //
+            // Docked immediately above the OpenStreetMap attribution rather
+            // than floating at 84dp, where it sat in the middle of the map
+            // covering pins and - now that the filter panel lists seven
+            // categories and hangs further down - the filter menu as well. The
+            // attribution strip is BottomStart with 4dp padding, so 30dp clears
+            // it without leaving a gap. Also dismissible, because an advisory
+            // that cannot be got rid of is a permanent obstruction on the one
+            // screen the user came to look at.
+            if (needsSave && selectedCamera == null && !offlineOpen &&
+                !offline.saving && !saveHintDismissed
+            ) {
                 SaveThisAreaPrompt(
                     onClick = { offlineOpen = true },
+                    onDismiss = { saveHintDismissed = true },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = 16.dp, end = 16.dp, bottom = 84.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
                 )
             }
 
@@ -1702,7 +1723,12 @@ private fun MapTopChrome(
             ),
         )
         Spacer(modifier = Modifier.height(12.dp))
-        ScreenTitle(title = "What's mapped near you", subtitle = "")
+        // "in view", not "near you". The chips below are counted over the map's
+        // current bounds by CameraIndex.clusterInBounds, so a "near you" title
+        // above them was a straight contradiction: it invited reading a count of
+        // what is on screen as a count of what is around the user, and the two
+        // are completely different numbers at any zoom wider than a street.
+        ScreenTitle(title = "What's mapped in view", subtitle = "")
         Spacer(modifier = Modifier.height(10.dp))
 
         // Horizontally scrollable so a long label can never clip a count. The

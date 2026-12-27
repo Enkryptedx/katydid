@@ -570,8 +570,36 @@ class CameraDatasetRepository(private val context: Context) {
     private val cacheFile: File
         get() = File(context.filesDir, Tuning.DATASET_FILENAME)
 
+    /**
+     * Which URL the cached copy came from.
+     *
+     * A sidecar rather than a preference, so it cannot drift away from the file
+     * it describes: both live in `filesDir` and are written together.
+     */
+    private val sourceFile: File
+        get() = File(context.filesDir, "${Tuning.DATASET_FILENAME}.src")
+
+    /**
+     * True when the cached copy was fetched from a different URL than the one
+     * this build points at.
+     *
+     * **This is the fix for "the new dataset never arrives".** Cache staleness
+     * used to be age alone, so a build that changed [Tuning.DATASET_URL] - a
+     * branch-pointed test build, or the repoint after a dataset merge - would
+     * load the previous build's cached file and keep it for up to
+     * [Tuning.DATASET_MAX_AGE_MS]. Reinstalling does not clear `filesDir`, so
+     * the app sat on data from the old URL and every count derived from the new
+     * rows honestly read zero. The symptom looked like a broken counter; the
+     * cause was that the rows were never downloaded.
+     */
+    private val sourceChanged: Boolean
+        get() = runCatching {
+            !sourceFile.exists() || sourceFile.readText().trim() != Tuning.DATASET_URL
+        }.getOrDefault(true)
+
     val isStale: Boolean
         get() = updatedAt == 0L ||
+            sourceChanged ||
             System.currentTimeMillis() - updatedAt > Tuning.DATASET_MAX_AGE_MS
 
     /**
@@ -623,6 +651,9 @@ class CameraDatasetRepository(private val context: Context) {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
+            // Written only after the parse succeeded and the file is in place,
+            // so a failed download can never claim to be this URL's copy.
+            runCatching { sourceFile.writeText(Tuning.DATASET_URL) }
             parsed
         }.onSuccess { parsed ->
             index = parsed
