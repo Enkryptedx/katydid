@@ -50,7 +50,7 @@ object DebugTestTracker {
      * exactly as a real one would - the UI only ever shows the last two
      * octets, and a fake like "TE:ST" would not survive shortening.
      */
-    private const val TRACKER_ID = "D4:1A:9C:3B:7E:A2"
+    const val TRACKER_ID = "D4:1A:9C:3B:7E:A2"
 
     /** Five occasions, against a threshold of three. */
     private const val OCCASIONS = 5

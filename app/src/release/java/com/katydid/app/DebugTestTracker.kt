@@ -24,6 +24,15 @@ object DebugTestTracker {
 
     const val AVAILABLE = false
 
+    /**
+     * Never matches a real device id.
+     *
+     * Present only so shared UI can compile against both variants. Guarded by
+     * [AVAILABLE] at every call site, and empty here so that even if a guard
+     * were dropped the comparison could not mark a genuine tracker as TEST.
+     */
+    const val TRACKER_ID = ""
+
     /** No-op. Present only so shared UI code compiles against both variants. */
     @Suppress("UNUSED_PARAMETER")
     fun inject(engine: FollowMeEngine) = Unit

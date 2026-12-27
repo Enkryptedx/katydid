@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -404,6 +405,10 @@ private fun FollowMeWatchList(
     var confirmingClear by remember { mutableStateOf(false) }
     var confirmingOff by remember { mutableStateOf(false) }
 
+    // Which occasions have had their coordinates revealed by a tap. Keyed by
+    // tracker+timestamp so a list refresh cannot re-hide what the user opened.
+    val revealedCoords = remember { mutableStateMapOf<String, Boolean>() }
+
     // Which tracker the occasion list below is describing. Defaults to the
     // first, which is the flagged one when there is one, because the store
     // already sorts flagged to the front.
@@ -500,18 +505,47 @@ private fun FollowMeWatchList(
                             "Every time it was near you"
                         },
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    // One line, so the two statuses below never need guessing
+                    // at. "located"/"heard" were engine words wearing a UI
+                    // costume: they told the user which code path ran, not
+                    // what happened to them.
+                    Text(
+                        text = "“Seen here” had a GPS fix. “Near you — location unknown” " +
+                            "means it was detected but no fix was available.",
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                 }
                 items(occasions, key = { "occ:" + it.trackerId + ":" + it.atMs }) { sighting ->
                     val placed = sighting.latitude != null && sighting.longitude != null
+                    val occKey = sighting.trackerId + ":" + sighting.atMs
+                    val revealed = revealedCoords[occKey] == true
                     OccasionRow(
                         time = occasionTime(sighting.atMs),
-                        place = placeOf(sighting),
-                        // Per-occasion closeness is deliberately not recorded —
-                        // see placeOf. What we can honestly say is whether the
-                        // occasion carried a position or was only heard.
-                        closeness = if (placed) "located" else "heard",
+                        // Plain status by default. A column of raw decimal
+                        // degrees told the user nothing they could act on and
+                        // made a log of their own movements look like a dump
+                        // of someone else's surveillance data.
+                        place = when {
+                            !placed -> "near you — location unknown"
+                            revealed -> coarseCoordsOf(sighting)
+                            else -> "seen here"
+                        },
+                        closeness = if (placed && !revealed) "tap for coords" else "",
                         placed = placed,
+                        // Only a placed occasion has anything to reveal; an
+                        // unplaced row is not clickable rather than clickable
+                        // and inert.
+                        onClick = if (placed) {
+                            { revealedCoords[occKey] = !revealed }
+                        } else {
+                            null
+                        },
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
@@ -789,6 +823,15 @@ private fun TrackerSummaryCard(
                     maxLines = 1,
                 )
             }
+            // Injected test data is labelled as such, so a fabricated tracker
+            // can never be mistaken for a real sighting while debugging. The
+            // AVAILABLE guard means this comparison is dead code in a release
+            // build, and TRACKER_ID is empty there so it could not match a
+            // genuine device even if the guard were dropped.
+            if (DebugTestTracker.AVAILABLE && tracker.id == DebugTestTracker.TRACKER_ID) {
+                Spacer(modifier = Modifier.width(8.dp))
+                StatusChip(label = "TEST", tone = ChipTone.NEUTRAL)
+            }
             if (tracker.flagged) {
                 Spacer(modifier = Modifier.width(8.dp))
                 StatusChip(label = "Flagged", tone = ChipTone.AMBER)
@@ -935,7 +978,7 @@ private fun occasionTime(atMs: Long): String =
  * Precision is trimmed to four decimals — roughly 11 m, which is finer than
  * the fix itself and keeps the row readable.
  */
-private fun placeOf(sighting: FollowMeLog.Record.Sighting): String {
+private fun coarseCoordsOf(sighting: FollowMeLog.Record.Sighting): String {
     val lat = sighting.latitude
     val lon = sighting.longitude
     return if (lat != null && lon != null) {
