@@ -247,6 +247,14 @@ fun NearbyDevicesPanel(
      * has an answer.
      */
     onIdentify: (() -> Unit)? = null,
+    /**
+     * Drones heard broadcasting Remote ID. Null when the family is switched
+     * off, which hides the card entirely.
+     */
+    droneWatch: DroneWatchState? = null,
+    /** The user's own position, for the drone card's distance lines. */
+    userLatitude: Double? = null,
+    userLongitude: Double? = null,
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -442,6 +450,20 @@ fun NearbyDevicesPanel(
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     IdentifyEntryCard(onClick = identify)
+                }
+            }
+
+            // Shown even with an empty list, on purpose: the empty state is
+            // exactly where "no drone detected" would otherwise be misread as
+            // "the sky is clear", so the card carries that sentence always.
+            droneWatch?.let { watch ->
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DronePanel(
+                        state = watch,
+                        userLatitude = userLatitude,
+                        userLongitude = userLongitude,
+                    )
                 }
             }
 

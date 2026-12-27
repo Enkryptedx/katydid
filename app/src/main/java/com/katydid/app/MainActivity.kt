@@ -491,6 +491,15 @@ fun KatydidScreen() {
     val identify = rememberIdentify()
     var identifyOpen by remember { mutableStateOf(false) }
 
+    /**
+     * Drones heard broadcasting ASTM F3411 Remote ID.
+     *
+     * Needs no new scan and no new permission: Remote ID rides in ordinary BLE
+     * advertisements the existing scan already receives, so this is parsing of
+     * bytes already in hand.
+     */
+    val droneWatch = rememberDroneWatch()
+
     val radio = rememberRadioScan(
         locationGranted = locationGranted,
         permissionTick = radioPermissionTick,
@@ -513,6 +522,7 @@ fun KatydidScreen() {
         onSighting = { device ->
             followMe.onSighting(device)
             identify.offer(device)
+            droneWatch.offer(device)
         },
     )
 
@@ -783,6 +793,11 @@ fun KatydidScreen() {
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onForgetAllMine = { myDevices.forgetAll() },
                     deepScan = deepScan,
+                    droneWatch = droneWatch.takeIf {
+                        SignatureCategory.DRONE_REMOTE_ID in enabledCategories
+                    },
+                    userLatitude = userLocation?.latitude,
+                    userLongitude = userLocation?.longitude,
                     onIdentify = { identifyOpen = true },
                     enabledCategories = enabledCategories,
                     onToggleCategory = { category ->

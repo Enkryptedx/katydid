@@ -145,6 +145,15 @@ data class DetectedDevice(
     val match: SignatureMatch?,
     val lastSeenElapsed: Long,
     /**
+     * Remote ID messages decoded from this advertisement, if it carried any.
+     *
+     * Parsed in the scanner rather than later, because the ASTM payload lives in
+     * [android.bluetooth.le.ScanRecord]'s service data and that record does not
+     * survive into the device list. Empty for the overwhelming majority of
+     * advertisements, which cost one map lookup to establish.
+     */
+    val remoteId: List<RemoteIdMessage> = emptyList(),
+    /**
      * Position in first-seen order, assigned once by [RadioDeviceStore] and
      * never revised. This is what holds a row still: list order is a function
      * of when a device was first heard, not of how strong it sounds right now,

@@ -127,6 +127,33 @@ object Tuning {
      */
     val LensTraffic = Color(0xFF5B7A99)
 
+    /**
+     * Drones broadcasting Remote ID, and the operator location they report.
+     *
+     * Non-alarm by design, like the traffic slate: a drone announcing itself
+     * over an open public standard is the *opposite* of covert, and the pin
+     * should read as "something is up there and it said so" rather than as a
+     * threat.
+     *
+     * Picked by what was actually left. Measured against every pin colour
+     * already shipped - orange [LensAlpr] (~38), lime [LensRedLight] (~82),
+     * cyan [LensCamera] (~188), the two near-neutral slates [LensTraffic]
+     * (~210) and [LensOther] (~212), violet [LensSpeed] (~258) and pink
+     * [LensGunshot] (~330) - the one genuinely free band is the magenta region
+     * around 290.
+     *
+     * Nearest neighbours, stated rather than hidden, because this palette is
+     * now crowded and "clearly different" is Charlie's call:
+     *
+     * - [LensSpeed] violet, ~33 degrees. This is far more saturated and reads
+     *   pink-purple against violet's blue-purple.
+     * - [LensGunshot] pink, ~39 degrees, and that pink is softer and lighter.
+     * - Clear of both slates and of the blue "you are here" dot by ~80 degrees,
+     *   which matters most: the operator pin is drawn on the same map as the
+     *   user's own position and the two must never be confused.
+     */
+    val LensDrone = Color(0xFFE040FB)
+
     /** Ring drawn around the camera whose info popup is open. */
     val MarkerSelected = Color(0xFFFFFFFF)
     const val MARKER_SELECTED_RING_DP = 11.0f

@@ -235,6 +235,28 @@ enum class SignatureCategory(
     ),
 
     /**
+     * Drones broadcasting Remote ID.
+     *
+     * Informational, never an alarm, and the reasoning is almost the inverse of
+     * every other family here: a drone transmitting Remote ID is complying with
+     * an open public standard that exists precisely so people on the ground can
+     * see who is flying. It is the *opposite* of covert. Buzzing about it would
+     * punish the compliant aircraft and say nothing about the one that stayed
+     * silent.
+     *
+     * Which is the whole caveat: see [DRONE_SILENCE_NOTE]. Remote ID is what a
+     * drone chooses to broadcast, so an empty list means nothing announced
+     * itself, never that the sky is clear. And see [DRONE_SELF_REPORT_NOTE] -
+     * the ID, the position and the operator location are all unverified
+     * self-reports and can be fabricated.
+     */
+    DRONE_REMOTE_ID(
+        label = "Drone (Remote ID)",
+        shortLabel = "drones",
+        alerts = false,
+    ),
+
+    /**
      * Trackers: the family that already existed.
      *
      * Listed here so it gets a toggle alongside the rest rather than being the
