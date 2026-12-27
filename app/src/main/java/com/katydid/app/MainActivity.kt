@@ -1250,6 +1250,7 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
     CameraKind.GUNSHOT -> Tuning.LensGunshot
     CameraKind.SPEED -> Tuning.LensSpeed
     CameraKind.RED_LIGHT -> Tuning.LensRedLight
+    CameraKind.TRAFFIC -> Tuning.LensTraffic
     CameraKind.OTHER -> Tuning.LensOther
 }
 
@@ -1554,6 +1555,7 @@ private val MAP_COUNT_KINDS = listOf(
     CameraKind.GUNSHOT,
     CameraKind.SPEED,
     CameraKind.RED_LIGHT,
+    CameraKind.TRAFFIC,
 )
 
 /**
@@ -1656,10 +1658,16 @@ private fun MapBottomChrome(
             LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
             LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
             LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
+            // Spelled "Traffic / DOT" rather than "Traffic", because a bare
+            // "Traffic" beside "Speed" and "Red-light" reads as a third kind of
+            // enforcement. The two words that separate it are the operator.
+            LegendEntry("Traffic / DOT", lensColorOf(CameraKind.TRAFFIC))
         }
         Spacer(modifier = Modifier.height(7.dp))
         Text(
-            text = "Shows mapped surveillance only — not every camera is here yet.",
+            text = "Shows mapped surveillance only — not every camera is here yet. " +
+                "Traffic / DOT cameras come from OpenStreetMap, whose coverage of " +
+                "them is partial — some real ones are not mapped.",
             color = KatydidColors.TextFaint,
             fontFamily = Inter,
             fontWeight = FontWeight.Normal,

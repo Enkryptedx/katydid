@@ -100,6 +100,7 @@ class CameraMarkersOverlay(
         CameraKind.GUNSHOT to fillPaint(Tuning.LensGunshot.toArgb()),
         CameraKind.SPEED to fillPaint(Tuning.LensSpeed.toArgb()),
         CameraKind.RED_LIGHT to fillPaint(Tuning.LensRedLight.toArgb()),
+        CameraKind.TRAFFIC to fillPaint(Tuning.LensTraffic.toArgb()),
         CameraKind.OTHER to fillPaint(Tuning.LensOther.toArgb()),
     )
 

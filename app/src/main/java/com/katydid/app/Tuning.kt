@@ -85,6 +85,48 @@ object Tuning {
     val LensSpeed = Color(0xFF8B5CF6)
     val LensRedLight = Color(0xFFA3E635)
 
+    /**
+     * Traffic / DOT monitoring cameras.
+     *
+     * A muted, desaturated slate. The brief it has to satisfy is narrow:
+     * **"noted, lowest concern" - not "safe".**
+     *
+     * This started as a green (`0xFF34C759`), chosen by hue distance because it
+     * sat in the one wide gap in the palette. Charlie rejected it, and he was
+     * right: green is already load-bearing in Katydid's language. It is the
+     * clear banner, it is "this one's mine", it is the calm end of every
+     * reading the app gives. A green pin on a road camera would not have read
+     * as "a camera that does not raise an alert" - it would have read as
+     * "nothing to note here", which is a claim this app has no business making
+     * about a government camera pointed at a public road. Hue distance was the
+     * wrong metric; what the colour *says* outranks where it sits on the wheel.
+     *
+     * A neutral is the honest answer. Traffic/DOT cameras are the
+     * least-alarming category of real surveillance in the dataset, and a
+     * desaturated slate is what "real, logged, bottom of the list" looks like
+     * without either alarming or reassuring.
+     *
+     * Kept clear of the one neutral already in the palette, because they share
+     * the map, the legend and the filter panel:
+     *
+     * - [LensOther] (`0xFFB9C2CC`), the "other / unspecified" slate, is hue
+     *   ~212 / sat ~14% / **lightness ~76%**. This is hue ~210 / sat ~25% /
+     *   **lightness ~48%**. Nearly the same hue family on purpose - both are
+     *   deliberately unexcited - but separated by ~28 points of lightness and
+     *   ~11 of saturation. Between two near-neutrals, lightness is the only
+     *   axis that actually separates them; hue distance would be measuring
+     *   noise, since neither has much hue to compare.
+     * - [LocateCold] (`0xFF3E7FA6`) is a similar lightness but roughly twice
+     *   the saturation, and it is a meter gradient that never appears as a pin.
+     * - [LocationDotFill] (`0xFF1D7FF2`), the "you are here" blue, is far
+     *   brighter and fully saturated, and carries its own halo and shape.
+     *
+     * It stays legible against [MarkerLensCore] (`0xFF0F172A`, lightness ~11%),
+     * which is the dark core drawn inside it, and the white [MarkerHalo] frames
+     * it on light and dark tiles alike.
+     */
+    val LensTraffic = Color(0xFF5B7A99)
+
     /** Ring drawn around the camera whose info popup is open. */
     val MarkerSelected = Color(0xFFFFFFFF)
     const val MARKER_SELECTED_RING_DP = 11.0f

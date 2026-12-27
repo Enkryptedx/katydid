@@ -19,6 +19,7 @@ local.properties
 # cache is not listed here gets its scratch committed.
 tools/build-camera-dataset/.cache/
 tools/build-enforcement-dataset/.cache/
+tools/build-traffic-camera-dataset/.cache/
 __pycache__/
 *.pyc
 
