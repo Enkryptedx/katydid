@@ -114,9 +114,18 @@ object KatydidColors {
     // because it is the row worth looking at first - the emphasis is about
     // attention, not alarm.
 
+    // The bright end carries real chroma rather than near-white. #DCF0FF was
+    // about 96% white, which reads fine as a 12sp word but renders as "plain
+    // white" on a 15dp signal bar - the ramp was there and simply could not be
+    // seen at that size. Ice blue keeps the dim-to-bright lightness ramp while
+    // giving the bars something to actually be.
+    //
+    // Kept paler and less saturated than TypeWifi (#22D3EE) so a strong-signal
+    // bar on the right of a row cannot be mistaken for a Wi-Fi type bar on the
+    // left of one, and still nowhere near the green/amber/red wedges.
     val ProximityFar = Color(0xFF5A6B78)
-    val ProximityNearby = Color(0xFF8FB0C4)
-    val ProximityVeryClose = Color(0xFFDCF0FF)
+    val ProximityNearby = Color(0xFF93BDD4)
+    val ProximityVeryClose = Color(0xFFA8E9FF)
 
     // --- Text ---------------------------------------------------------------
 
