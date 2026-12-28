@@ -107,7 +107,15 @@ fun rememberRadioScan(
     locationGranted: Boolean,
     permissionTick: Int,
     locateKey: String?,
-    onSurveillanceDetected: () -> Unit,
+    /**
+     * Fired when a newly seen match is allowed to alert.
+     *
+     * Carries the DEVICE now, not just the fact that something happened. The
+     * buzz was the entire output before: a police car sat beside the owner at
+     * a light with the Map open and nothing showed, because the Map had no way
+     * to learn what had been found, how strong it was, or when.
+     */
+    onSurveillanceDetected: (DetectedDevice) -> Unit,
     onSighting: (DetectedDevice) -> Unit,
     /**
      * Suspends the live scan while something else needs the radio.
@@ -208,7 +216,7 @@ fun rememberRadioScan(
             smoother.offer(device, SystemClock.elapsedRealtime())
             currentSighting(device)
             // record() returns true only for a newly seen signature match.
-            if (store.record(device)) currentAlert()
+            if (store.record(device)) currentAlert(device)
         }
 
         try {
@@ -259,7 +267,7 @@ fun rememberRadioScan(
         val onDevice: (DetectedDevice) -> Unit = { device ->
             smoother.offer(device, SystemClock.elapsedRealtime())
             currentSighting(device)
-            if (store.record(device)) currentAlert()
+            if (store.record(device)) currentAlert(device)
         }
 
         // Locating asks at the platform's floor (4 scans per 2 minutes on API

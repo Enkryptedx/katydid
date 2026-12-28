@@ -254,6 +254,17 @@ fun KatydidScreen() {
      */
     var mapNotice by remember { mutableStateOf<String?>(null) }
 
+    /**
+     * The last radio match that was allowed to alert, and when it fired.
+     *
+     * A police car sat beside the owner at a light with the Map open and
+     * nothing showed. The detection worked - matched, flagged, buzzed - but
+     * the buzz was the entire output, and the Map is the screen you look at
+     * while driving. These two hold what the banner needs.
+     */
+    var radioAlertDevice by remember { mutableStateOf<DetectedDevice?>(null) }
+    var radioAlertAt by remember { mutableStateOf<Long?>(null) }
+
     // Location is owned HERE, above both maps, and neither map owns it.
     //
     // In 2A the only thing feeding `userLocation` was OsmMap's
@@ -563,6 +574,16 @@ fun KatydidScreen() {
         LocationPolicy.ageMs(userLocation, fixClockNanos)
     }
 
+    // The radio banner expires on its own, so it needs the same ticking clock
+    // the stale-fix check uses - both are ages measured against elapsedRealtime.
+    val radioAlertBanner = remember(radioAlertDevice, radioAlertAt, fixClockNanos) {
+        buildRadioAlertBanner(
+            device = radioAlertDevice,
+            raisedAtElapsed = radioAlertAt,
+            nowElapsed = fixClockNanos / 1_000_000L,
+        )
+    }
+
     val banner = remember(
         userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays, fixAgeMs,
     ) {
@@ -663,8 +684,11 @@ fun KatydidScreen() {
         // pattern on top of it would be read as part of the meter. The
         // detection itself is unaffected - the device is still flagged and
         // still listed, it just does not buzz over the hunt in progress.
-        onSurveillanceDetected = {
+        onSurveillanceDetected = { device ->
             if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
+            // The Map needs to say WHAT was found, not just vibrate.
+            radioAlertDevice = device
+            radioAlertAt = SystemClock.elapsedRealtime()
         },
         // The one and only path from a radio to the disk, and it is gated twice
         // over: by the user's opt-in, and by the signature carrying a
@@ -742,6 +766,11 @@ fun KatydidScreen() {
                 // it BEFORE replacing the good copy, so a failure leaves the
                 // current list exactly where it was.
                 onUpdateList = { dataset.ensureReady(scope, force = true) },
+                // Shown ALONGSIDE the camera banner, never instead of it: two
+                // different kinds of thing can be near you at once, and
+                // suppressing either one is how the original miss happened.
+                radioAlert = radioAlertBanner,
+                onOpenRadioAlert = { view = MainView.NEARBY },
                 modifier = Modifier.zIndex(3f),
             )
         }
@@ -2091,6 +2120,16 @@ private fun MapTopChrome(
     /** Whether the loaded file predates the direction/maker fields. */
     datasetHasDetails: Boolean,
     onUpdateList: () -> Unit,
+    /**
+     * A radio match that is allowed to alert, or null.
+     *
+     * Rendered BELOW the camera band rather than in place of it. A body
+     * camera and a mapped camera can both be near you at once, and showing
+     * only one of them is how a police car beside the owner produced nothing
+     * on screen at all.
+     */
+    radioAlert: RadioAlertBanner?,
+    onOpenRadioAlert: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val verdict = when (banner.level) {
@@ -2189,6 +2228,21 @@ private fun MapTopChrome(
                 verdict = verdict,
                 headline = banner.headline,
                 subline = banner.detail,
+            )
+        }
+
+        // The radio warning, independent of the camera verdict above.
+        //
+        // Always ALERT-toned: a body camera within radio range is not a
+        // "worth a look". Tapping opens Scan, where the device is listed with
+        // its evidence - the banner is a pointer, not the whole story.
+        radioAlert?.let { alert ->
+            Spacer(modifier = Modifier.height(10.dp))
+            VerdictBand(
+                verdict = Verdict.ALERT,
+                headline = alert.headline,
+                subline = alert.detail,
+                onClick = onOpenRadioAlert,
             )
         }
     }
