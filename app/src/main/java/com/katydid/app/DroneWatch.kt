@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -37,6 +38,9 @@ import androidx.compose.ui.unit.sp
 import com.katydid.app.design.Inter
 import com.katydid.app.design.KatydidColors
 import com.katydid.app.design.SpaceGrotesk
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -234,22 +238,97 @@ private fun DroneSighting.absorb(other: DroneSighting): DroneSighting {
 }
 
 /**
+ * The drones currently held, keyed by radio address.
+ *
+ * Pure so its lifetime rules are testable: a drone not heard for
+ * [forgetMs] is dropped by [prune], which runs on a timer rather than only
+ * when another Remote ID message happens to arrive - otherwise the last drone
+ * heard, or the test drone, stayed on the card for ever. [clear] empties it
+ * when the app leaves the foreground, as the other device lists do.
+ */
+internal class DroneRegistry(private val forgetMs: Long = Tuning.RADIO_FORGET_MS) {
+    private val byKey = HashMap<String, DroneSighting>()
+
+    /** Folds one sighting in. Returns the merged list for the card. */
+    fun offer(device: DetectedDevice, now: Long): List<DroneSighting> {
+        byKey[device.key] = foldSighting(byKey[device.key], device, now)
+        return prune(now)
+    }
+
+    /** Drops every test entry, then folds the new one in. */
+    fun replaceTest(device: DetectedDevice, now: Long): List<DroneSighting> {
+        byKey.entries.removeAll { it.value.isTest }
+        return offer(device, now)
+    }
+
+    /** Drops anything not heard within [forgetMs]; returns the merged list. */
+    fun prune(now: Long): List<DroneSighting> {
+        val cutoff = now - forgetMs
+        byKey.entries.removeAll { it.value.lastSeenElapsed < cutoff }
+        return mergeDronesById(byKey.values)
+    }
+
+    fun clear() = byKey.clear()
+
+    val size: Int get() = byKey.size
+}
+
+/**
  * Collects Remote ID messages off the live sighting stream.
  *
  * No new scan and no new permission: Remote ID rides in the ordinary BLE
  * advertisements and WiFi beacons the existing scans already receive, so this
  * is pure parsing of bytes already in hand.
+ *
+ * Lifetime follows the other device lists: entries age out on a timer after
+ * [Tuning.RADIO_FORGET_MS], and the whole list is dropped the moment the app
+ * leaves the foreground, so nothing about a drone is held while the app is
+ * away.
  */
 @Composable
 fun rememberDroneWatch(): DroneWatchState {
     val context = LocalContext.current
     val state = remember { DroneWatchState() }
-    val byKey = remember { HashMap<String, DroneSighting>() }
+    val registry = remember { DroneRegistry() }
 
     remember(context) {
         state.wifiAwareSupported = hasWifiAware(context)
         state.wifiBeaconReadable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         true
+    }
+
+    // Whole-app foreground state, seeded rather than assumed because ON_START
+    // has already fired by the time this composes. Same pattern as the scan.
+    val processOwner = ProcessLifecycleOwner.get()
+    var foreground by remember {
+        mutableStateOf(processOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(processOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> foreground = true
+                Lifecycle.Event.ON_STOP -> foreground = false
+                else -> Unit
+            }
+        }
+        processOwner.lifecycle.addObserver(observer)
+        onDispose { processOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Leaving the foreground drops every drone, like the other lists. While
+    // in the foreground, prune on the same human-paced tick the lists use, so
+    // a drone that flew away leaves the card on time whether or not another
+    // one is still talking.
+    LaunchedEffect(foreground) {
+        if (!foreground) {
+            registry.clear()
+            state.drones = emptyList()
+            return@LaunchedEffect
+        }
+        while (true) {
+            state.drones = registry.prune(SystemClock.elapsedRealtime())
+            delay(Tuning.UI_REFRESH_MS)
+        }
     }
 
     // The Test drone button's entry point.
@@ -266,26 +345,17 @@ fun rememberDroneWatch(): DroneWatchState {
     // nowhere else. A new test replaces the last, like Test alert.
     state.fireTestDrone = { userLatitude, userLongitude ->
         val now = SystemClock.elapsedRealtime()
-        byKey.entries.removeAll { it.value.isTest }
         val probe = testDroneDevice(userLatitude, userLongitude, now)
         if (probe.remoteId.isNotEmpty()) {
-            byKey[probe.key] = foldSighting(null, probe, now)
-            state.drones = mergeDronesById(byKey.values)
+            state.drones = registry.replaceTest(probe, now)
         }
     }
 
+    // One drone heard on both radios is one row - see mergeDronesById. The
+    // prune here is incidental; the timer above is what guarantees it.
     state.sink = offer@{ device ->
         if (device.remoteId.isEmpty()) return@offer
-        val now = SystemClock.elapsedRealtime()
-        byKey[device.key] = foldSighting(byKey[device.key], device, now)
-
-        // Drop anything not heard for the same window the device lists use, so
-        // a drone that has flown out of range stops being listed as present.
-        val cutoff = now - Tuning.RADIO_FORGET_MS
-        byKey.entries.removeAll { it.value.lastSeenElapsed < cutoff }
-
-        // One drone heard on both radios is one row - see mergeDronesById.
-        state.drones = mergeDronesById(byKey.values)
+        state.drones = registry.offer(device, SystemClock.elapsedRealtime())
     }
 
     return state
