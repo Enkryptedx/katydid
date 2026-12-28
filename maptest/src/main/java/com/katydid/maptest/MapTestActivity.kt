@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
-import android.view.Choreographer
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -61,6 +61,7 @@ class MapTestActivity : Activity() {
     private lateinit var readout: TextView
     private lateinit var tapInfo: TextView
     private lateinit var filterRow: LinearLayout
+    private lateinit var filterRow2: LinearLayout
     private lateinit var nightButton: Button
 
     private var map: MapLibreMap? = null
@@ -72,25 +73,44 @@ class MapTestActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
 
-    // ---- FPS sampling -----------------------------------------------------
+    // ---- Frame rate, measured by the MAP not the UI thread ----------------
+    //
+    // v0.3 counted Choreographer callbacks, which tick at display rate whether
+    // or not MapLibre drew anything - it reported ~60fps on a map that was not
+    // rendering. MapLibre's own listener fires once per completed map frame, so
+    // this is the renderer's rate.
+    //
+    // The callback also hands over render and placement times in milliseconds,
+    // which is more useful than fps alone: it separates "drawing is slow" from
+    // "label placement is slow", and with 198k clustered points placement is the
+    // likelier suspect.
     private var frames = 0
-    private var fpsWindowStartNanos = 0L
+    private var fpsWindowStartMs = 0L
     private var lastFps = 0
+    private var lastRenderMs = 0.0
+    private var lastPlacementMs = 0.0
 
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            frames++
-            if (fpsWindowStartNanos == 0L) fpsWindowStartNanos = frameTimeNanos
-            val elapsed = frameTimeNanos - fpsWindowStartNanos
-            if (elapsed >= 1_000_000_000L) {
-                lastFps = (frames * 1_000_000_000.0 / elapsed).roundToInt()
-                frames = 0
-                fpsWindowStartNanos = frameTimeNanos
-                refreshReadout()
+    private val frameListener =
+        object : MapView.OnDidFinishRenderingFrameListener {
+            override fun onDidFinishRenderingFrame(
+                fully: Boolean,
+                renderTimeMs: Double,
+                placementTimeMs: Double,
+            ) {
+                frames++
+                lastRenderMs = renderTimeMs
+                lastPlacementMs = placementTimeMs
+                val now = SystemClock.elapsedRealtime()
+                if (fpsWindowStartMs == 0L) fpsWindowStartMs = now
+                val elapsed = now - fpsWindowStartMs
+                if (elapsed >= 1000L) {
+                    lastFps = (frames * 1000.0 / elapsed).roundToInt()
+                    frames = 0
+                    fpsWindowStartMs = now
+                    refreshReadout()
+                }
             }
-            Choreographer.getInstance().postFrameCallback(this)
         }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         MapLibre.getInstance(this)
@@ -105,6 +125,7 @@ class MapTestActivity : Activity() {
         readout = findViewById(R.id.readout)
         tapInfo = findViewById(R.id.tapInfo)
         filterRow = findViewById(R.id.filterRow)
+        filterRow2 = findViewById(R.id.filterRow2)
         nightButton = findViewById(R.id.nightButton)
 
         status.text = getString(R.string.status_loading)
@@ -184,7 +205,13 @@ class MapTestActivity : Activity() {
      */
     private fun applyCameraLayers(style: Style) {
         val data = cameras ?: return
-        for (kind in CameraKind.entries) {
+        // ITEM 4: plate readers last, so their layers sit ABOVE every other
+        // family and can never be covered. Within MapLibre, draw order for
+        // CircleLayers is purely the order they are added - circles do not
+        // take part in collision detection, so there is no nudging available
+        // (see the note in onMapTapped). Every family is still drawn.
+        val drawOrder = CameraKind.entries.filter { it != CameraKind.ALPR } + CameraKind.ALPR
+        for (kind in drawOrder) {
             val geoJson = data.geoJsonByKind[kind] ?: continue
             val sourceId = "cam-${kind.name}"
             if (style.getSource(sourceId) != null) continue
@@ -231,6 +258,14 @@ class MapTestActivity : Activity() {
                     PropertyFactory.textSize(11f),
                     PropertyFactory.textColor("#101418"),
                     PropertyFactory.textAllowOverlap(true),
+                    // ITEM 2: counts must not consume label slots. Without
+                    // this, the cluster-count symbols sit above `places` in
+                    // draw order and win collision, so "Louisville" and
+                    // "Jeffersonville" lost their placement and vanished at
+                    // zoom 11. textIgnorePlacement takes the counts out of the
+                    // collision index entirely: they still draw, but they no
+                    // longer block city names.
+                    PropertyFactory.textIgnorePlacement(true),
                     PropertyFactory.visibility(visible),
                 ).withFilter(Expression.has("point_count"))
             )
@@ -249,9 +284,17 @@ class MapTestActivity : Activity() {
         refreshReadout()
     }
 
-    /** ITEM 10: one checkbox per kind, tinted like its pins. */
+    /**
+     * One checkbox per kind, tinted like its pins, split across TWO rows.
+     *
+     * Seven families on one row ran off the right edge at phone width, and the
+     * ones past the edge were effectively invisible - a filter you cannot see
+     * is a filter you do not know you have. 4 on the first row, 3 on the
+     * second.
+     */
     private fun buildFilterRow() {
-        for (kind in CameraKind.entries) {
+        val perRow = 4
+        for ((index, kind) in CameraKind.entries.withIndex()) {
             val box = CheckBox(this).apply {
                 text = kind.shortLabel
                 isChecked = kind in enabled
@@ -264,7 +307,7 @@ class MapTestActivity : Activity() {
                     setKindVisible(kind, checked)
                 }
             }
-            filterRow.addView(box)
+            (if (index < perRow) filterRow else filterRow2).addView(box)
         }
     }
 
@@ -307,6 +350,8 @@ class MapTestActivity : Activity() {
         val nativeMb = heapKb / 1024
         readout.text = buildString {
             append("fps ").append(lastFps)
+            append(" (r ").append(String.format("%.1f", lastRenderMs))
+            append("/p ").append(String.format("%.1f", lastPlacementMs)).append(" ms)")
             append("  java ").append(javaMb).append(" MB")
             append("  native ").append(nativeMb).append(" MB")
             if (data != null) {
@@ -326,11 +371,11 @@ class MapTestActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+        mapView.addOnDidFinishRenderingFrameListener(frameListener)
     }
 
     override fun onPause() {
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        mapView.removeOnDidFinishRenderingFrameListener(frameListener)
         mapView.onPause()
         super.onPause()
     }

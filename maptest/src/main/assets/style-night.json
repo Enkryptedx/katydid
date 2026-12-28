@@ -48,6 +48,59 @@
       "source-layer": "water",
       "paint": {
         "fill-color": "#210f10"
+      },
+      "filter": [
+        "in",
+        [
+          "geometry-type"
+        ],
+        [
+          "literal",
+          [
+            "Polygon",
+            "MultiPolygon"
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "us-water-lines",
+      "type": "line",
+      "source": "us",
+      "source-layer": "water",
+      "filter": [
+        "in",
+        [
+          "geometry-type"
+        ],
+        [
+          "literal",
+          [
+            "LineString",
+            "MultiLineString"
+          ]
+        ]
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#3a1c1d",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.5
+          ],
+          [
+            "zoom"
+          ],
+          0,
+          0.3,
+          6,
+          1.0
+        ]
       }
     },
     {
@@ -104,6 +157,59 @@
       "source-layer": "water",
       "paint": {
         "fill-color": "#24100f"
+      },
+      "filter": [
+        "in",
+        [
+          "geometry-type"
+        ],
+        [
+          "literal",
+          [
+            "Polygon",
+            "MultiPolygon"
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "water-lines",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "water",
+      "filter": [
+        "in",
+        [
+          "geometry-type"
+        ],
+        [
+          "literal",
+          [
+            "LineString",
+            "MultiLineString"
+          ]
+        ]
+      ],
+      "layout": {
+        "line-cap": "round",
+        "line-join": "round"
+      },
+      "paint": {
+        "line-color": "#3f1f1f",
+        "line-width": [
+          "interpolate",
+          [
+            "exponential",
+            1.5
+          ],
+          [
+            "zoom"
+          ],
+          8,
+          0.5,
+          14,
+          2.6
+        ]
       }
     },
     {
@@ -113,19 +219,17 @@
       "source-layer": "roads",
       "minzoom": 12,
       "filter": [
-        "!",
+        "in",
         [
-          "in",
+          "get",
+          "kind"
+        ],
+        [
+          "literal",
           [
-            "get",
-            "kind"
-          ],
-          [
-            "literal",
-            [
-              "highway",
-              "major_road"
-            ]
+            "minor_road",
+            "medium_road",
+            "other"
           ]
         ]
       ],
@@ -158,19 +262,17 @@
       "source-layer": "roads",
       "minzoom": 12,
       "filter": [
-        "!",
+        "in",
         [
-          "in",
+          "get",
+          "kind"
+        ],
+        [
+          "literal",
           [
-            "get",
-            "kind"
-          ],
-          [
-            "literal",
-            [
-              "highway",
-              "major_road"
-            ]
+            "minor_road",
+            "medium_road",
+            "other"
           ]
         ]
       ],
@@ -432,11 +534,11 @@
           "any",
           [
             "has",
-            "shield_text"
+            "ref"
           ],
           [
             "has",
-            "ref"
+            "shield_text"
           ]
         ]
       ],
@@ -444,14 +546,91 @@
         "symbol-placement": "line",
         "symbol-spacing": 220,
         "text-field": [
-          "coalesce",
+          "case",
           [
-            "get",
-            "shield_text"
+            "all",
+            [
+              "==",
+              [
+                "get",
+                "network"
+              ],
+              "US:I"
+            ],
+            [
+              "has",
+              "ref"
+            ]
           ],
           [
-            "get",
-            "ref"
+            "concat",
+            "I-",
+            [
+              "get",
+              "ref"
+            ]
+          ],
+          [
+            "all",
+            [
+              "==",
+              [
+                "get",
+                "network"
+              ],
+              "US:US"
+            ],
+            [
+              "has",
+              "ref"
+            ]
+          ],
+          [
+            "concat",
+            "US-",
+            [
+              "get",
+              "ref"
+            ]
+          ],
+          [
+            "all",
+            [
+              "has",
+              "network"
+            ],
+            [
+              "has",
+              "ref"
+            ]
+          ],
+          [
+            "concat",
+            [
+              "slice",
+              [
+                "get",
+                "network"
+              ],
+              3
+            ],
+            "-",
+            [
+              "get",
+              "ref"
+            ]
+          ],
+          [
+            "coalesce",
+            [
+              "get",
+              "shield_text"
+            ],
+            [
+              "get",
+              "ref"
+            ],
+            ""
           ]
         ],
         "text-font": [
@@ -500,20 +679,38 @@
             "linear"
           ],
           [
-            "zoom"
+            "get",
+            "population_rank"
           ],
-          6,
+          5,
           11,
-          12,
-          14,
-          14,
-          17
-        ]
+          10,
+          15,
+          13,
+          19,
+          15,
+          22
+        ],
+        "symbol-sort-key": [
+          "-",
+          0,
+          [
+            "coalesce",
+            [
+              "get",
+              "population_rank"
+            ],
+            0
+          ]
+        ],
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "text-optional": false
       },
       "paint": {
-        "text-color": "#d89a86",
+        "text-color": "#e0a894",
         "text-halo-color": "#140807",
-        "text-halo-width": 1.4
+        "text-halo-width": 1.8
       }
     }
   ]

@@ -65,17 +65,23 @@
             android:textColor="#FFD9A0"
             android:textSize="11sp" />
 
-        <HorizontalScrollView
+        <!--
+            ITEM 7: two rows, not one scrolling row. Seven families ran off the
+            right edge at phone width and the off-screen ones were effectively
+            invisible - a filter you cannot see is a filter you do not know you
+            have. Split 4 + 3 in code.
+        -->
+        <LinearLayout
+            android:id="@+id/filterRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:scrollbars="none">
+            android:orientation="horizontal" />
 
-            <LinearLayout
-                android:id="@+id/filterRow"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+        <LinearLayout
+            android:id="@+id/filterRow2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
 
         <LinearLayout
             android:layout_width="match_parent"
