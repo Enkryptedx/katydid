@@ -1,9 +1,16 @@
 [versions]
 agp = "8.7.3"
-# 2.2.0 is the lowest STABLE Kotlin that can read MapLibre 13.8.1's class
+# 2.2.0 is the LOWEST stable Kotlin that can read MapLibre 13.8.1's class
 # metadata. Every one of the 111 Kotlin classes in android-sdk-13.8.1.aar
 # carries mv=[2,2,0]; 2.1.21, the next stable down, rejects that and forces
 # -Xskip-metadata-version-check. Measured with javap, not assumed.
+#
+# It is NOT the only option, and an earlier note here implied it was. The
+# Gradle Plugin Portal lists 2.2.0, 2.2.10, 2.2.20 and 2.2.21 as stable 2.2.x,
+# with later majors beyond that. Maven Central's solrsearch returned only
+# 2.2.0, which is what produced the wrong claim - it truncates. We stay on
+# 2.2.0 on purpose: it is the smallest step that retires the override, and a
+# version bump is its own change with its own risk.
 kotlin = "2.2.0"
 coreKtx = "1.13.1"
 lifecycleRuntimeKtx = "2.8.6"
@@ -11,6 +18,11 @@ activityCompose = "1.9.3"
 composeBom = "2024.10.01"
 osmdroid = "6.1.20"
 coroutines = "1.8.1"
+# Test-only. Robolectric supplies the REAL android.util.JsonReader and
+# android.location.Location; the plain android.jar ships stubs that would let
+# a broken parser pass its own test by "parsing" everything into nothing.
+junit = "4.13.2"
+robolectric = "4.15.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -26,6 +38,8 @@ androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-p
 androidx-animation = { group = "androidx.compose.animation", name = "animation" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

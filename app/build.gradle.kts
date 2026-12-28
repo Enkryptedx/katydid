@@ -34,6 +34,16 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests {
+            // Robolectric needs the real resources, and CameraIndex.parse uses
+            // android.util.JsonReader - a stub in the plain android.jar that
+            // would silently "parse" every file into an empty index and let a
+            // broken parser pass its own test.
+            isIncludeAndroidResources = true
+        }
+    }
+
     buildFeatures {
         compose = true
         // Generates BuildConfig.DEBUG, which is what gates the debug-only test
@@ -61,4 +71,9 @@ dependencies {
     implementation(libs.androidx.animation)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid.android)
+
+    // Test-only. These do not ship: testImplementation never reaches the APK,
+    // which the permission diff against vc47 re-confirms on the binary.
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }
