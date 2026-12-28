@@ -12,7 +12,7 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
+        versionCode = 48
         versionName = "0.9.27"
     }
 
@@ -71,6 +71,10 @@ dependencies {
     implementation(libs.androidx.animation)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid.android)
+    // Stage 2A: the new map, behind the "New map (test)" switch. osmdroid
+    // stays and is still the default - both maps ship in this build so the
+    // two can be compared on one phone.
+    implementation(libs.maplibre.android.sdk)
 
     // Test-only. These do not ship: testImplementation never reaches the APK,
     // which the permission diff against vc47 re-confirms on the binary.

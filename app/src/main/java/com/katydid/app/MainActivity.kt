@@ -284,6 +284,16 @@ fun KatydidScreen() {
     // it cannot be hit by brushing the logo while walking.
     var stealth by remember { mutableStateOf(false) }
 
+    // Stage 2A: the MapLibre map, behind a switch and OFF by default.
+    //
+    // Session state only, exactly like `stealth` and for the same reason -
+    // this app writes no SharedPreferences, and a test switch is not a good
+    // reason to start. It therefore returns to the old map on every launch,
+    // which is the safe direction for a default.
+    var newMapEnabled by remember { mutableStateOf(false) }
+    var newMapReadout by remember { mutableStateOf("") }
+    var newMapTap by remember { mutableStateOf<String?>(null) }
+
     // The device the user is hunting for with the hot/cold meter, or null when
     // the Locate view is closed. Session state in composition only - like
     // everything else the radio side touches, it is never written anywhere.
@@ -600,19 +610,52 @@ fun KatydidScreen() {
             // The map stays composed underneath the Nearby panel, so switching
             // tabs does not tear down the MapView, lose the fix, or re-fetch
             // tiles it already had.
-            OsmMap(
-                locationGranted = locationGranted,
-                locateRequest = locateRequest,
-                clusters = clusters,
-                selected = selectedCamera?.camera,
-                zoomControls = zoomControls,
-                tileStore = tileStore,
-                savedRevision = offline.revision,
-                onLocation = { userLocation = it },
-                onSelect = { selectedCamera = it },
-                onBounds = { bounds = it },
-                modifier = Modifier.fillMaxSize(),
-            )
+            //
+            // Stage 2A swaps in the MapLibre map ONLY when the test switch is
+            // on. The two are never composed at once: two map surfaces, two
+            // renderers and two copies of a 198k-point dataset is not a
+            // comparison, it is a memory problem.
+            if (newMapEnabled) {
+                NewMapScreen(
+                    index = index,
+                    enabled = enabledKinds,
+                    savedRevision = offline.revision,
+                    onSelect = { newMapTap = it },
+                    onReadout = { newMapReadout = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                OsmMap(
+                    locationGranted = locationGranted,
+                    locateRequest = locateRequest,
+                    clusters = clusters,
+                    selected = selectedCamera?.camera,
+                    zoomControls = zoomControls,
+                    tileStore = tileStore,
+                    savedRevision = offline.revision,
+                    onLocation = { userLocation = it },
+                    onSelect = { selectedCamera = it },
+                    onBounds = { bounds = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (view == MainView.MAP) {
+                NewMapSwitch(
+                    enabled = newMapEnabled,
+                    readout = newMapReadout,
+                    tapInfo = newMapTap,
+                    onToggle = {
+                        newMapEnabled = !newMapEnabled
+                        newMapTap = null
+                        newMapReadout = ""
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = 10.dp)
+                        .zIndex(4f),
+                )
+            }
 
             if (view == MainView.MAP) {
             // Stacked so a wide "Location unavailable" pill and the in-view

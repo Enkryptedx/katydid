@@ -276,6 +276,22 @@ class CameraIndex(
     val size: Int get() = lats.size
 
     /**
+     * Walks every camera once: latitude, longitude, kind.
+     *
+     * Added for the MapLibre map, which needs the points as GeoJSON rather
+     * than as pre-built clusters - MapLibre does its own clustering. Kept as a
+     * callback instead of exposing the arrays so the parallel-array layout
+     * stays an implementation detail and nothing outside can retain or mutate
+     * them.
+     */
+    fun forEachCamera(action: (Double, Double, CameraKind) -> Unit) {
+        val kindValues = CameraKind.entries
+        for (i in lats.indices) {
+            action(lats[i], lons[i], kindValues[kinds[i].toInt()])
+        }
+    }
+
+    /**
      * Distance in metres to the nearest camera within [maxMeters], or null if
      * there is none that close.
      *
