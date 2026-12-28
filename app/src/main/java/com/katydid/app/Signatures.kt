@@ -384,26 +384,39 @@ object Signatures {
         // only by the protocol-level rules below - manufacturer data and
         // assigned service UUIDs - so a row saying "may be following you" never
         // rests on a string a stranger's device chose for itself.
+        //
+        // They DO all carry a category, and the distinction matters. A null
+        // trackerType is a decision about evidence: this is not good enough to
+        // follow across time. A null CATEGORY is not a decision about anything -
+        // it means the match belongs to no family, so no toggle governs it, no
+        // category-filtered screen counts it, and `mayAlert` treats it as
+        // allowed to alert because of its `?: true` fallback. These four used to
+        // be in that state, exactly like the separated Apple branch: loud on the
+        // Map, dropped by Scan. Found by the coverage test, not by a report.
         Regex("airtag", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Tracker (AirTag)",
             evidence = "advertised name contains \"AirTag\"",
             surveillance = true,
+            category = SignatureCategory.TRACKER,
         ),
         Regex("smarttag", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Tracker (Samsung SmartTag)",
             evidence = "advertised name contains \"SmartTag\"",
             surveillance = true,
+            category = SignatureCategory.TRACKER,
         ),
         Regex("chipolo", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Tracker (Chipolo)",
             evidence = "advertised name contains \"Chipolo\"",
             surveillance = true,
+            category = SignatureCategory.TRACKER,
         ),
         Regex("\\btile\\b", RegexOption.IGNORE_CASE) to SignatureMatch(
             label = "Tracker (Tile)",
             evidence = "advertised name contains \"Tile\"",
             surveillance = true,
             bestEffort = true,
+            category = SignatureCategory.TRACKER,
         ),
     )
 
@@ -545,6 +558,25 @@ object Signatures {
                 // count against it mean anything. The short-form branch above
                 // gets no trackerType, so only the separated state is followed.
                 trackerType = TrackerType.APPLE_FIND_MY,
+                // WITHOUT THIS, SCAN DROPS IT ENTIRELY.
+                //
+                // This was the one match in the library that set a trackerType
+                // and no category. The Map reads the flagged list directly and
+                // warned correctly; Scan filters that same list by the user's
+                // enabled CATEGORIES, and a null category is in no category, so
+                // the real separated Apple tag Charlie's phone heard was
+                // filtered out of the count while its own card sat underneath
+                // the words "Nothing recognized so far".
+                //
+                // The category is also what decides whether a match may alert
+                // at all - see SignatureCategory.alerts - so leaving it null
+                // silently opted the most common consumer tracker in the world
+                // out of the family it plainly belongs to.
+                //
+                // bestEffort stays true: naming the family is not the same as
+                // being sure about intent, and a separated tag is still as
+                // likely to be somebody's lost keys as anything aimed at you.
+                category = SignatureCategory.TRACKER,
             )
 
             APPLE_OF_CATEGORY_AIRPODS -> SignatureMatch(
@@ -990,4 +1022,72 @@ object Signatures {
         in 5160..5885 -> (frequencyMhz - 5000) / 5
         else -> null
     }
+
+    /**
+     * Every [SignatureMatch] this library can return, for invariant checks.
+     *
+     * ## Why this is here rather than in the test
+     *
+     * A separated Apple tag shipped with a [TrackerType] and no
+     * [SignatureCategory]. Because `mayAlert` treats a null category as "may
+     * alert" - `category?.alerts ?: true` - the match stayed loud on the Map
+     * while Scan, which filters by category, dropped it entirely. One missing
+     * field, two screens disagreeing, no test that could see it.
+     *
+     * The only way to test "no match that can alert is missing its category" is
+     * to be able to look at every match, and the tables are private. So the
+     * enumeration lives next to them, built from THE SAME table references the
+     * matcher reads, which is the part that matters: adding an entry to any
+     * table below is automatically covered, with no second list to remember.
+     *
+     * ## What it does not cover
+     *
+     * A brand-new table, or a new computed branch, still has to be added here.
+     * That is a real gap and it is left visible rather than papered over: the
+     * test that drives this asserts a minimum size, so a table that silently
+     * stops being enumerated shows up as a count that fell.
+     */
+    internal fun allDeclaredMatches(): List<SignatureMatch> = buildList {
+        addAll(SERVICE_UUIDS.values)
+        addAll(COMPANY_SIGNATURES.values)
+        addAll(NAME_PATTERNS.map { it.second })
+        addAll(OUI_SIGNATURES.values)
+        addAll(OUI_SIGNATURES_BT.values)
+
+        // Computed, not tabulated: the Apple offline-finding branch builds its
+        // match from the status byte, so every category value it can read is
+        // exercised rather than assumed. This is the branch the bug was in.
+        for (status in 0..0xFF) {
+            val separated = byteArrayOf(
+                APPLE_TYPE_OFFLINE_FINDING.toByte(),
+                APPLE_OF_SEPARATED_LENGTH.toByte(),
+                status.toByte(),
+            )
+            add(matchAppleOfflineFinding(separated))
+        }
+        // And the owner-connected short form, which must stay unflagged.
+        add(matchAppleOfflineFinding(byteArrayOf(APPLE_TYPE_OFFLINE_FINDING.toByte(), 0x02, 0x00)))
+
+        // The Bluetooth Classic skimmer family, likewise computed from a name.
+        for ((pattern, _) in SKIMMER_NAME_PATTERNS) {
+            matchClassic(exampleFor(pattern), null)?.let { add(it) }
+        }
+
+        // Wi-Fi: the SSID patterns build their match inline.
+        for ((pattern, _) in SSID_PATTERNS) {
+            matchWifi(exampleFor(pattern), null)?.let { add(it) }
+        }
+    }
+
+    /**
+     * A string that satisfies [pattern], for driving a computed branch.
+     *
+     * Regexes here are simple alternations of literals, so the first literal
+     * run in the pattern is a valid example. Returns the raw pattern when it
+     * cannot find one, which fails to match and is simply skipped - better than
+     * inventing a string that quietly matches nothing and reports coverage it
+     * does not have.
+     */
+    private fun exampleFor(pattern: Regex): String =
+        Regex("[A-Za-z0-9_-]{3,}").find(pattern.pattern)?.value ?: pattern.pattern
 }

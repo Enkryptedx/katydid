@@ -885,7 +885,25 @@ fun KatydidScreen() {
 
     // One key per device, so a body camera that ALSO buzzed is not counted
     // twice - double-counting it would inflate "+N more" with a phantom.
-    val alertSubjects = liveAlertDevices.distinctBy { it.key }
+    //
+    // THEN THE SAME FILTERS SCAN USES. This banner used to read the flagged
+    // list raw, so the Map and Scan could say different things about the same
+    // device: a family switched off still banner-ed here, and a device the user
+    // had claimed as their own or snoozed was silenced everywhere EXCEPT the
+    // one screen they were looking at. Both screens now ask AlertVisibility,
+    // which is a single pure function, so there is no longer a place for them
+    // to disagree.
+    //
+    // Keyed on myDevices.revision for the same reason Scan is: claiming or
+    // snoozing a device must clear the banner on that frame, not at the next
+    // radio tick.
+    val alertSubjects = remember(liveAlertDevices, enabledCategories, myDevices.revision) {
+        AlertVisibility.visible(
+            devices = liveAlertDevices.distinctBy { it.key },
+            enabledCategories = enabledCategories,
+            suppressed = { key -> myDevices.isSuppressed(key) },
+        )
+    }
 
     // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
@@ -1385,8 +1403,18 @@ fun KatydidScreen() {
                     // family off says "stop surfacing this as a finding", not
                     // "pretend the radio heard nothing", which is the same
                     // distinction the camera filters draw on the map.
-                    flagged = remember(radio.flagged, enabledCategories) {
-                        radio.flagged.filter { it.match?.category in enabledCategories }
+                    flagged = remember(radio.flagged, enabledCategories, myDevices.revision) {
+                        AlertVisibility.visible(
+                            devices = radio.flagged,
+                            enabledCategories = enabledCategories,
+                            // Scan draws its own "mine"/snoozed treatment per
+                            // card lower down and needs the full list for that,
+                            // so suppression is NOT applied to this parameter -
+                            // only the category filter it already had. The
+                            // verdict count it drives is suppressed separately,
+                            // just below.
+                            suppressed = { false },
+                        )
                     },
                     bluetooth = radio.bluetooth,
                     bluetoothState = radio.bluetoothState,
