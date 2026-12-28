@@ -841,31 +841,47 @@ fun KatydidScreen() {
                 }
             }
 
+            // Attribution stays composed - it is a licence requirement while
+            // map imagery is on screen - but it is explicitly BELOW the
+            // panels, so an open panel covers it the way any dialog would
+            // rather than the credits covering a Delete button.
             MapAttribution(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
+                    .zIndex(1f)
                     .padding(4.dp),
             )
 
-            // Bottom-right, lifted clear of the attribution strip.
-            LocateMeButton(
-                onClick = locateMe,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 32.dp),
-            )
+            // The locate and zoom controls are HIDDEN while a panel is open.
+            //
+            // z-order alone was not enough. In the field photo the zoom (+/-),
+            // the locate button and the credits strip were all sitting over
+            // the open Offline panel's Delete row - they are separate children
+            // of this Box and were drawing after it. Raising the panel fixes
+            // the stacking, but these controls do nothing useful while a panel
+            // is open anyway, and a destructive control must not share space
+            // with anything. So they come off the screen entirely.
+            val panelOpen = offlineOpen || filtersOpen
+            if (!panelOpen) {
+                // Bottom-right, lifted clear of the attribution strip.
+                LocateMeButton(
+                    onClick = locateMe,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 32.dp),
+                )
 
-            // Sits above both the attribution and the locate button.
-            // Zoom controls live on the right edge, vertically centred, so they
-            // cannot collide with the required attribution at the bottom-left
-            // nor with the locate button at the bottom-right.
-            ZoomButtons(
-                onZoomIn = { zoomControls.zoomIn?.invoke() },
-                onZoomOut = { zoomControls.zoomOut?.invoke() },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 16.dp),
-            )
+                // Zoom controls live on the right edge, vertically centred, so
+                // they cannot collide with the required attribution at the
+                // bottom-left nor with the locate button at the bottom-right.
+                ZoomButtons(
+                    onZoomIn = { zoomControls.zoomIn?.invoke() },
+                    onZoomOut = { zoomControls.zoomOut?.invoke() },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 16.dp),
+                )
+            }
 
             // Replaces the silent network fetch an online map would do here.
             //

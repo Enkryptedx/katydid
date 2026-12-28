@@ -379,6 +379,23 @@ internal fun NewMapScreen(
                     .zoom(startCamera?.zoom ?: Tuning.INITIAL_ZOOM)
                     .build()
 
+                // ROTATION AND TILT OFF, so the published rectangle is the
+                // truth.
+                //
+                // MapLibre's visibleRegion.latLngBounds is an AXIS-ALIGNED box.
+                // On a rotated map that box is drawn around the rotated
+                // viewport quad, so it covers corners the user cannot see and
+                // the "in view" count silently over-reports - worse with tilt,
+                // where the far edge runs to the horizon. osmdroid does not
+                // rotate either, so switching this off also keeps the two maps
+                // describing the same thing.
+                //
+                // Pinch-zoom is unaffected: scaling keeps the viewport
+                // axis-aligned, and publishing on idle means the rectangle is
+                // read after the gesture settles rather than mid-pinch.
+                map.uiSettings.isRotateGesturesEnabled = false
+                map.uiSettings.isTiltGesturesEnabled = false
+
                 // Publish the viewport whenever it settles. Idle rather than
                 // every frame: the count is quantised by zoom step anyway, and
                 // recomputing over 198k points mid-pinch would be wasted work.

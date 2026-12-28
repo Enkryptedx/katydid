@@ -1,13 +1,12 @@
 package com.katydid.app
 
-import androidx.test.core.app.ApplicationProvider
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -23,8 +22,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class OverlappingDeleteTest {
 
+    // RuntimeEnvironment.getApplication() rather than ApplicationProvider:
+    // the latter lives in androidx.test:core, which this project does not
+    // carry, and a test dependency is not worth adding for one Context.
     private fun store(): OfflineTileStore =
-        OfflineTileStore(ApplicationProvider.getApplicationContext<Context>())
+        OfflineTileStore(RuntimeEnvironment.getApplication())
 
     /** Writes a byte into every tile of the range so the files really exist. */
     private fun fill(store: OfflineTileStore, range: TileRange) {
