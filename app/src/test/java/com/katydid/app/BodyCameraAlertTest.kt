@@ -110,6 +110,70 @@ class BodyCameraAlertTest {
         assertFalse(Signatures.isRandomBluetoothAddress("00:25:DF:3A:1B:7C"))
     }
 
+    // ---- the platform's address type beats the bit heuristic ------------
+
+    @Test
+    fun `a public Meta address starting with 48 matches when the platform says public`() {
+        // 480560 is a real Meta registration, and 0x48 has top bits 0b01 -
+        // which the bit heuristic reads as "resolvable private" and skips.
+        // Measured across our own tables, that heuristic alone makes 48 of
+        // 117 maker prefixes unreachable over Bluetooth.
+        val stated = Signatures.matchBluetooth(
+            null, null, "48:05:60:11:22:33",
+            Signatures.BluetoothAddressKind.PUBLIC,
+        )
+        assertNotNull("a stated-public address must reach the registry", stated)
+        assertEquals(SignatureCategory.RECORDING_GLASSES, stated!!.category)
+        assertTrue(stated.evidence.contains("Bluetooth address", ignoreCase = true))
+    }
+
+    @Test
+    fun `the same address is skipped when the platform says random`() {
+        assertNull(
+            Signatures.matchBluetooth(
+                null, null, "48:05:60:11:22:33",
+                Signatures.BluetoothAddressKind.RANDOM,
+            ),
+        )
+    }
+
+    @Test
+    fun `with no answer from the platform the lossy heuristic still applies`() {
+        // Honest about the limitation: on older Android, or when the
+        // controller declines to say, this address is still missed. Erring
+        // toward silence beats calling a stranger's phone a body camera.
+        assertNull(
+            Signatures.matchBluetooth(
+                null, null, "48:05:60:11:22:33",
+                Signatures.BluetoothAddressKind.UNKNOWN,
+            ),
+        )
+        assertTrue(Signatures.isRandomBluetoothAddress("48:05:60:11:22:33"))
+    }
+
+    @Test
+    fun `a stated-public body camera address still matches`() {
+        // The families the heuristic already reached must not regress.
+        val match = Signatures.matchBluetooth(
+            null, null, "00:25:DF:3A:1B:7C",
+            Signatures.BluetoothAddressKind.PUBLIC,
+        )
+        assertEquals(SignatureCategory.BODY_CAMERA, match?.category)
+        assertTrue(match!!.mayAlert)
+    }
+
+    @Test
+    fun `a stated-random body camera address is not matched`() {
+        // Even for the family we care most about: a random address carries no
+        // vendor identity, and inventing one would be the opposite failure.
+        assertNull(
+            Signatures.matchBluetooth(
+                null, null, "00:25:DF:3A:1B:7C",
+                Signatures.BluetoothAddressKind.RANDOM,
+            ),
+        )
+    }
+
     // ---- 2. another device's cooldown must not swallow it ---------------
 
     private fun device(
