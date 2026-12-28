@@ -26,6 +26,8 @@ data class RadioAlertBanner(
     val detail: String,
     /** The device key, so a tap can open the right row on Scan. */
     val deviceKey: String,
+    /** True for the Test alert button's synthetic advertisement. */
+    val isTest: Boolean = false,
 )
 
 /**
@@ -97,9 +99,14 @@ fun buildRadioAlertBanner(
     val subject = device ?: return null
     if (subject.match?.mayAlert != true) return null
     if (!radioAlertVisible(raisedAtElapsed, nowElapsed)) return null
+    val headline = radioAlertHeadline(subject.match)
     return RadioAlertBanner(
-        headline = radioAlertHeadline(subject.match),
+        // A synthetic alert must never be mistaken for a real one. It took
+        // the real matcher, the real store and the real buzz to get here, so
+        // the ONLY thing distinguishing it on screen is this label.
+        headline = if (subject.isTest) "$headline (test)" else headline,
         detail = radioAlertDetail(subject.rssi, nowElapsed - (raisedAtElapsed ?: nowElapsed)),
         deviceKey = subject.key,
+        isTest = subject.isTest,
     )
 }

@@ -771,6 +771,7 @@ fun KatydidScreen() {
                 // suppressing either one is how the original miss happened.
                 radioAlert = radioAlertBanner,
                 onOpenRadioAlert = { view = MainView.NEARBY },
+                onTestAlert = { radio.fireTestAlert() },
                 modifier = Modifier.zIndex(3f),
             )
         }
@@ -2130,6 +2131,15 @@ private fun MapTopChrome(
      */
     radioAlert: RadioAlertBanner?,
     onOpenRadioAlert: () -> Unit,
+    /**
+     * Fires a synthetic body-camera advertisement through the real path.
+     *
+     * On the Map on purpose. The Map is where the original failure was seen -
+     * a police car beside the owner and nothing on screen - so the control
+     * that proves the path works belongs on the same screen, not buried in a
+     * settings page nobody opens while driving.
+     */
+    onTestAlert: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val verdict = when (banner.level) {
@@ -2198,6 +2208,20 @@ private fun MapTopChrome(
                 color = KatydidColors.TextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "Test alert",
+                color = Tuning.AmberBanner,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onTestAlert() }
+                    .semantics {
+                        contentDescription =
+                            "Send a test alert through the real detection path"
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             )
             Text(
                 text = when {

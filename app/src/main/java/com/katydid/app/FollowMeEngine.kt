@@ -301,6 +301,13 @@ class FollowMeEngine(
      */
     fun onSighting(device: DetectedDevice, nowMs: Long = System.currentTimeMillis()) {
         if (state.enabled != true) return
+        // A synthetic advertisement from the Test alert button must never
+        // enter the record. It would already be refused below - a body-camera
+        // match carries no trackerType - but that is a coincidence of which
+        // family the test uses, not a guarantee. If the test ever switches to
+        // a tracker family, this is what still stops it polluting a log the
+        // owner may rely on.
+        if (device.isTest) return
         val type = device.match?.trackerType ?: return
 
         val window = nowMs / Tuning.FOLLOW_WINDOW_MS
