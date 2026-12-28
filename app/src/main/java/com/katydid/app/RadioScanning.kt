@@ -41,8 +41,32 @@ class RadioScanState {
     var flagged by mutableStateOf<List<DetectedDevice>>(emptyList())
         internal set
 
-    /** True only inside a scan window, so the UI can say "scanning…" honestly. */
+    /**
+     * True only inside a scan window.
+     *
+     * NOT a UI signal. This follows the 8 s on / 7 s off duty cycle, so any
+     * screen that renders it directly reports a healthy scan as stopped for
+     * seven seconds in every fifteen - which is exactly what put "paused" on
+     * the Map. Use [listening]. This stays because the Locate loop needs to
+     * know whether the platform dropped the scan underneath it.
+     */
     var scanning by mutableStateOf(false)
+        internal set
+
+    /**
+     * Whether the app is actually listening, and if not, why - the ONE signal
+     * every screen reads.
+     *
+     * Derived from the radios, not from the duty cycle, and computed once here
+     * rather than per screen. Two screens resolving it separately is how the
+     * Map and Scan came to disagree: Scan was moved onto [ListeningStatus]
+     * while the Map was left on [scanning] and went on saying "paused" at a
+     * moment Scan called itself "listening". One value cannot disagree with
+     * itself.
+     */
+    var listening by mutableStateOf(
+        resolveListening(RadioAvailability.READY, RadioAvailability.READY),
+    )
         internal set
 
     /**
@@ -233,6 +257,12 @@ fun rememberRadioScan(
         locationGranted = locationGranted,
         hasResults = state.wifi.isNotEmpty(),
         permissionTick = permissionTick,
+    )
+
+    // ONE listening signal for the whole app, derived from the radios.
+    state.listening = resolveListening(
+        bluetooth = state.bluetoothState,
+        wifi = state.wifiState,
     )
 
     val running = foreground && !paused

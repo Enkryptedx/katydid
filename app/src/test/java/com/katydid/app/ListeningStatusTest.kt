@@ -1,7 +1,9 @@
 package com.katydid.app
 
+import com.katydid.app.design.ChipTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -169,5 +171,65 @@ class ListeningStatusTest {
         // If the radio is off, "the scan was refused" is the less useful
         // truth: switching Bluetooth on is the action, so that is what it says.
         assertEquals("Bluetooth is off", radioFault("Bluetooth", off, failed = true))
+    }
+
+    // ---- ONE chip, shared by Scan and the Map ---------------------------
+    //
+    // The Map's top chrome rendered RadioScanState.scanning directly and so
+    // showed "paused" for seven seconds in every fifteen - seen on the Map in
+    // vc64 - while the Scan screen beside it said "listening". Worse, it said
+    // "scanning" with Bluetooth switched off, because a duty-cycle flag cannot
+    // know whether a radio is even on. Both screens now render listeningChip
+    // from the single resolved status.
+
+    @Test
+    fun `the chip says listening in green when both radios are usable`() {
+        val chip = listeningChip(resolveListening(ready, ready))
+        assertEquals("listening", chip.label)
+        assertEquals(ChipTone.GREEN, chip.tone)
+    }
+
+    @Test
+    fun `the chip never says paused or scanning`() {
+        // The two words that came from the duty cycle. "Paused" was a lie
+        // about a healthy scan; "scanning" was a lie about a dead radio.
+        for (bluetooth in listOf(ready, off, denied, unsupported)) {
+            for (wifi in listOf(ready, off, denied, unsupported)) {
+                val chip = listeningChip(resolveListening(bluetooth, wifi))
+                assertNotEquals("paused", chip.label)
+                assertNotEquals("scanning", chip.label)
+                assertTrue(chip.label, chip.label.contains("listening"))
+            }
+        }
+    }
+
+    @Test
+    fun `a dead radio never reads as a healthy green chip`() {
+        assertEquals(ChipTone.RED, listeningChip(resolveListening(off, off)).tone)
+        assertEquals("not listening", listeningChip(resolveListening(off, off)).label)
+        // One radio down is amber, not green: half deaf is not healthy, and
+        // body cameras are found over Bluetooth.
+        assertEquals(ChipTone.AMBER, listeningChip(resolveListening(off, ready)).tone)
+        assertEquals(ChipTone.AMBER, listeningChip(resolveListening(ready, off)).tone)
+        assertEquals("partly listening", listeningChip(resolveListening(off, ready)).label)
+    }
+
+    @Test
+    fun `the tone follows the kind for every reachable state`() {
+        // The mapping lives in exactly one function, so this is the whole of
+        // it - there is no second copy on another screen to drift.
+        for (bluetooth in listOf(ready, off, denied, unsupported)) {
+            for (wifi in listOf(ready, off, denied, unsupported)) {
+                val status = resolveListening(bluetooth, wifi)
+                val chip = listeningChip(status)
+                assertEquals(status.chipLabel, chip.label)
+                val expected = when (status.kind) {
+                    ListeningKind.LISTENING -> ChipTone.GREEN
+                    ListeningKind.PARTIAL -> ChipTone.AMBER
+                    ListeningKind.NOT_LISTENING -> ChipTone.RED
+                }
+                assertEquals(status.message, expected, chip.tone)
+            }
+        }
     }
 }

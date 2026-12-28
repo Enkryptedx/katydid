@@ -827,7 +827,7 @@ fun KatydidScreen() {
             MapTopChrome(
                 banner = banner,
                 perKind = inViewPerKind,
-                scanning = radio.scanning,
+                listening = radio.listening,
                 datasetAgeDays = ageDays,
                 datasetUpdating = dataset.isWorking,
                 datasetHasDetails = index?.hasDetails == true,
@@ -1161,7 +1161,7 @@ fun KatydidScreen() {
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
                     wifiState = radio.wifiState,
-                    scanning = radio.scanning,
+                    listening = radio.listening,
                     // Drives the "GPS lock" chip. Reads the fix this screen
                     // already holds; it asks the location stack for nothing new.
                     locationFix = userLocation != null,
@@ -2192,7 +2192,17 @@ private val MAP_COUNT_KINDS = listOf(
 private fun MapTopChrome(
     banner: BannerState,
     perKind: Map<CameraKind, Int>,
-    scanning: Boolean,
+    /**
+     * The one listening signal, resolved once by [rememberRadioScan].
+     *
+     * This chrome used to render `RadioScanState.scanning` directly, which
+     * follows the 8 s on / 7 s off duty cycle - so the Map said "paused" for
+     * seven seconds in every fifteen on a scan that was working perfectly,
+     * while the Scan screen beside it said "listening". Worse, it said
+     * "scanning" with Bluetooth switched off, because a duty-cycle flag cannot
+     * know whether a radio is even on.
+     */
+    listening: ListeningStatus,
     /** Age of the camera list in days, or null when none is loaded. */
     datasetAgeDays: Long?,
     /** True while a refresh is in flight, so the button can say so. */
@@ -2234,13 +2244,9 @@ private fun MapTopChrome(
     ) {
         KatydidStatusBar(
             verdict = verdict,
-            chips = listOf(
-                if (scanning) {
-                    StatusChipSpec("scanning", ChipTone.GREEN)
-                } else {
-                    StatusChipSpec("paused", ChipTone.NEUTRAL)
-                },
-            ),
+            // The SAME chip Scan renders, from the same value through the same
+            // mapping. Two screens cannot disagree about one value.
+            chips = listOf(listeningChip(listening)),
         )
         Spacer(modifier = Modifier.height(12.dp))
         // "in view", not "near you". The chips below are counted over the map's
