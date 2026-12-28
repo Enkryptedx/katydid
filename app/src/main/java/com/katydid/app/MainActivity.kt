@@ -271,25 +271,41 @@ private enum class MainView { MAP, NEARBY, FOLLOWING }
  * immutable native object: rebuilding one per recomposition would allocate on
  * every frame of a pan for a value that never changes.
  *
- * [NIGHT_TILE_BRIGHTNESS] is the one number here worth arguing about. It is a
- * straight multiply on all three channels, so it preserves the tiles' internal
- * contrast - roads still read against land, water still reads against both -
- * while taking the sheet of paper-white down to something a dark-adapted eye
- * can look at. Low enough and the map stops being usable; the value below keeps
- * major roads visible at arm's length in a dark car.
+ * ## It used to be a multiply, and that was the bug
+ *
+ * vc68 multiplied every channel by 0.42. A multiply can only darken
+ * proportionally, so paper-white land (0.95) came out at 0.40 - still
+ * mid-bright - and the night filter then collapsed that to luminance and
+ * emitted it as RED. Mid-bright red across the biggest area on the screen is
+ * exactly the glare night mode exists to remove, and it drowned the warning
+ * band. This map is also still the DEFAULT, so it was the one that mattered
+ * most.
+ *
+ * It is now an INVERSION, like the new map's raster: see [OldMapTiles], which
+ * holds the constants and the arithmetic so the result can be measured after
+ * BOTH this filter and the app's night filter rather than after this one alone.
+ * Measuring after this one alone is precisely how a "dark" tile value became a
+ * bright red screen.
  */
 private object NightTiles {
 
-    /** Multiplier on every channel of a map tile at night. */
-    const val NIGHT_TILE_BRIGHTNESS = 0.42f
-
+    /**
+     * The inverting remap, built from [OldMapTiles].
+     *
+     * Android's `ColorMatrix` multiplies 0..255 values and adds the fifth
+     * column as-is, which is why the offset is scaled and the slope is not.
+     * Getting that wrong gives a filter that looks plausible and is off by a
+     * factor of 255.
+     */
     val DARKEN: ColorMatrixColorFilter by lazy {
+        val s = OldMapTiles.SCALE
+        val o = OldMapTiles.offset255()
         ColorMatrixColorFilter(
             AndroidColorMatrix(
                 floatArrayOf(
-                    NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f, 0f,
-                    0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f,
-                    0f, 0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f,
+                    s, 0f, 0f, 0f, o,
+                    0f, s, 0f, 0f, o,
+                    0f, 0f, s, 0f, o,
                     0f, 0f, 0f, 1f, 0f,
                 ),
             ),

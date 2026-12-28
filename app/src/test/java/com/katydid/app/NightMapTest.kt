@@ -266,8 +266,13 @@ class NightMapTest {
     // ---- the old map, which is still the default --------------------------
 
     @Test
-    fun `the old map's tiles are darkened at night`() {
+    fun `the old map's tiles are inverted at night`() {
         val main = source("MainActivity.kt")
+        // It used to be a MULTIPLY by 0.42, which can only darken
+        // proportionally: white land came out mid-bright and the night filter
+        // then emitted that as bright red across the biggest area on screen.
+        // It is an inversion now - see OldMapTiles, which owns the constants and
+        // the arithmetic so the result can be measured after BOTH filters.
         assertTrue(
             "the old map must take a night colour filter",
             main.contains("tilesOverlay?.setColorFilter("),
@@ -276,26 +281,37 @@ class NightMapTest {
             "the filter must be removed again in day mode",
             main.contains("if (night) NightTiles.DARKEN else null"),
         )
-        val brightness = Regex("""NIGHT_TILE_BRIGHTNESS = ([0-9.]+)f""")
-            .find(main)
-            ?.groupValues
-            ?.get(1)
-            ?.toFloat()
-        assertTrue("the tile brightness constant is missing", brightness != null)
-        assertTrue("tiles are not actually darkened: $brightness", brightness!! < 0.6f)
-        assertTrue("tiles are darkened into uselessness: $brightness", brightness > 0.2f)
+        assertTrue(
+            "the matrix must be built from the measured constants",
+            main.contains("OldMapTiles.SCALE") && main.contains("OldMapTiles.offset255()"),
+        )
+        assertFalse(
+            "the old proportional multiply is back",
+            main.contains("NIGHT_TILE_BRIGHTNESS"),
+        )
     }
 
     @Test
-    fun `the old map is darkened rather than reddened twice`() {
-        // osmdroid IS inside the app-wide filter, so it is already being turned
-        // red. Applying a red matrix here as well would red-shift an
-        // already-red image and lose what little differentiation the tiles
-        // keep. The matrix must be a straight per-channel multiply.
+    fun `the old map's matrix inverts without mixing channels`() {
         val main = source("MainActivity.kt")
+        // A negative slope on the diagonal with an offset on the fifth column,
+        // and nothing off-diagonal: the tiles must be inverted, not hue-shifted.
+        // osmdroid is already inside the app's night filter, which supplies the
+        // red, so a red matrix here would red-shift an already-red image.
+        assertTrue("the slope must invert", OldMapTiles.SCALE < 0f)
+        assertTrue("the intercept must lift it back up", OldMapTiles.OFFSET > 0f)
         val block = main.substringAfter("object NightTiles").substringBefore("}\n}")
-        val rows = Regex("""NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f, 0f""").findAll(block).count()
-        assertEquals("the darken matrix must not mix channels", 1, rows)
+        assertEquals(
+            "the diagonal must carry the slope on all three channels",
+            3,
+            Regex("""(^|\s)s, 0f, 0f, 0f, o,|0f, s, 0f, 0f, o,|0f, 0f, s, 0f, o,""")
+                .findAll(block)
+                .count(),
+        )
+        // Android's ColorMatrix adds the fifth column in 0..255 units, so the
+        // offset is scaled and the slope is not. Getting that wrong gives a
+        // filter that looks plausible and is off by a factor of 255.
+        assertEquals(OldMapTiles.OFFSET * 255f, OldMapTiles.offset255(), 0.001f)
     }
 
     // ---- helpers ----------------------------------------------------------
