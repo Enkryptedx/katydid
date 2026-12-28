@@ -503,6 +503,13 @@ fun KatydidScreen() {
     // saved-areas list and the one download path, which only a tap can start.
     val tileStore = remember { OfflineTileStore(context.applicationContext) }
     val offline = rememberOfflineMapState(tileStore, scope)
+
+    /**
+     * Downloaded whole-state maps (PMTiles). Separate from the saved areas:
+     * those are raster tiles the old map fetched; these are vector archives
+     * verified against fingerprints in the APK, drawn only by the new map.
+     */
+    val stateMaps = rememberStateMaps()
     val saveProgress by offline.progress.collectAsState()
     var offlineOpen by remember { mutableStateOf(false) }
     var saveRadius by remember { mutableStateOf(SaveRadius.DEFAULT) }
@@ -1109,6 +1116,7 @@ fun KatydidScreen() {
                     index = index,
                     enabled = enabledKinds,
                     savedRevision = offline.revision,
+                    stateMaps = stateMaps,
                     startCamera = sharedCamera,
                     // The SAME shared state the old map and the banner use,
                     // so the dot, the banner and Following cannot disagree.

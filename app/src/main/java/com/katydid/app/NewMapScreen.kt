@@ -525,6 +525,12 @@ internal fun NewMapScreen(
     index: CameraIndex?,
     enabled: Set<CameraKind>,
     savedRevision: Int,
+    /**
+     * Downloaded state maps. Drawn above the saved areas and the overview,
+     * below places, cameras and the dot - see [StateMapLayers]. Null means
+     * the host did not wire them (tests), and nothing is drawn.
+     */
+    stateMaps: StateMapsState? = null,
     /** Shared position - the same state the old map and the banner use. */
     userLocation: Location?,
     /** Age of that fix, so a stale one can be drawn as stale. */
@@ -819,8 +825,21 @@ internal fun NewMapScreen(
             // create it, and a missing layer is harder to notice than an
             // invisible one.
             addSavedAreaNightTint(style)
+            // Downloaded state maps go in here, before publication, for the
+            // same reason the raster does: they are positioned relative to the
+            // tint layer, which only exists once the style has loaded.
+            stateMaps?.let { StateMapLayers.sync(style, it.store, night) }
             styleRef = style
         }
+    }
+
+    // A newly downloaded or deleted state map has to appear or vanish without
+    // restarting the app. sync() is idempotent per style, so re-running it on
+    // the revision bump only adds or removes the state that changed.
+    LaunchedEffect(styleRef, stateMaps?.installedRevision, night) {
+        val style = styleRef ?: return@LaunchedEffect
+        val maps = stateMaps ?: return@LaunchedEffect
+        StateMapLayers.sync(style, maps.store, night)
     }
 
     // ---- the user's own position ---------------------------------------
