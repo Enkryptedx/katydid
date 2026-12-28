@@ -179,9 +179,62 @@ data class DetectedDevice(
      * and [FollowMeEngine] refuses to log it.
      */
     val isTest: Boolean = false,
+    /**
+     * What the PLATFORM said this address type is - never what we guessed.
+     *
+     * Bluetooth only. `BluetoothDevice.getAddressType()` arrived in API 35, so
+     * on older phones, when the controller declines to say, or when the call is
+     * refused, this stays [Signatures.BluetoothAddressKind.UNKNOWN] and the
+     * detail page says "Not reported" rather than inventing an answer.
+     *
+     * Deliberately NOT the bit heuristic in [Signatures.isRandomBluetoothAddress].
+     * That test is sound enough to *withhold* a maker match, because erring
+     * toward random errs toward silence; it is not sound enough to print as a
+     * fact about the device, since the top two bits being 0b01 or 0b11 is legal
+     * in a real IEEE registration. A displayed guess would be indistinguishable
+     * from a measurement.
+     */
+    val addressKind: Signatures.BluetoothAddressKind =
+        Signatures.BluetoothAddressKind.UNKNOWN,
 ) {
     val closeness: Closeness get() = Closeness.fromRssi(rssi)
     val bars: Int get() = signalBars(rssi)
+}
+
+/**
+ * How an address type reads on the device detail page.
+ *
+ * Three states and no fourth: the controller said IEEE-assigned, the
+ * controller said random, or nothing reported it. "Not reported" covers
+ * Android below API 35, a controller that answered UNKNOWN, and a call the
+ * platform refused - all of which are the same thing to the user, namely that
+ * the phone did not say.
+ */
+fun addressKindLabel(kind: Signatures.BluetoothAddressKind): String = when (kind) {
+    Signatures.BluetoothAddressKind.PUBLIC -> "Public"
+    Signatures.BluetoothAddressKind.RANDOM -> "Random"
+    Signatures.BluetoothAddressKind.UNKNOWN -> "Not reported"
+}
+
+/**
+ * What that address type means for following this device over time.
+ *
+ * The label alone is jargon. A public address is a fixed registration, so the
+ * same device answers to the same address tomorrow and a name marked against
+ * it sticks. A random address rotates - Apple Find My tags roughly daily - so
+ * it cannot be followed across days and a marked name comes loose when it
+ * turns over. "Not reported" must not be dressed up as either.
+ */
+fun addressKindCaption(kind: Signatures.BluetoothAddressKind): String = when (kind) {
+    Signatures.BluetoothAddressKind.PUBLIC ->
+        "IEEE-assigned and fixed \u2014 this device keeps this address, so it " +
+            "can be recognised again later"
+    Signatures.BluetoothAddressKind.RANDOM ->
+        "Rotates, often about once a day \u2014 it cannot be followed across " +
+            "days, and a name marked against it will come loose"
+    Signatures.BluetoothAddressKind.UNKNOWN ->
+        "This phone did not say \u2014 Android only reports address type from " +
+            "version 15, and Katydid will not guess it from the digits"
 }
 
 /**
@@ -202,6 +255,28 @@ class RadioDeviceStore {
      * leaves the foreground, exactly like the device table itself.
      */
     private val alerted = LinkedHashSet<String>()
+
+    /**
+     * When each alert-eligible device was LAST HEARD, on the monotonic clock.
+     *
+     * Deliberately NOT the device table: this survives [prune], which is the
+     * entire point. A device that goes quiet is dropped from the table after
+     * [Tuning.RADIO_FORGET_MS], so the table cannot answer "how long was this
+     * thing away?" for the devices whose absence actually matters - the ones
+     * that left and came back.
+     *
+     * Kept separate from [alerted] rather than folded into it as a timestamp,
+     * because the two answer different questions. [alerted] means "this has
+     * buzzed"; a device suppressed by another family's cooldown must stay OUT
+     * of it to keep its chance to buzz later, while still having its sighting
+     * time recorded here. One map doing both jobs would re-introduce exactly
+     * the bug that silenced a body camera first seen inside someone else's
+     * quiet window.
+     *
+     * Bounded the same way as [alerted], and dropped by [clear] with
+     * everything else.
+     */
+    private val lastHeard = LinkedHashMap<String, Long>()
 
     /**
      * When the last buzz was allowed through, PER CATEGORY, on the monotonic
@@ -243,9 +318,16 @@ class RadioDeviceStore {
      *
      * @return true when this is a newly seen surveillance match **and** the
      *   cooldown has elapsed, which is the only thing that earns a haptic
-     *   buzz.
+     *   buzz. A body camera heard again after [Tuning.BODY_CAMERA_REBUZZ_MS]
+     *   of silence counts as newly seen; see below.
+     *
+     * @param nowElapsed the monotonic clock, injectable so the returning-device
+     *   rule is reachable in a unit test without waiting five real minutes.
      */
-    fun record(device: DetectedDevice): Boolean {
+    fun record(
+        device: DetectedDevice,
+        nowElapsed: Long = SystemClock.elapsedRealtime(),
+    ): Boolean {
         val existing = devices[device.key]
         devices[device.key] = if (existing == null) {
             device.copy(order = nextOrder++, firstRssi = device.rssi)
@@ -262,8 +344,28 @@ class RadioDeviceStore {
         // rotate, so in a crowd a churn of "new" devices is really a handful
         // of real ones wearing new names every few minutes - without this,
         // each rotation is a fresh buzz and the phone machine-guns.
-        val now = SystemClock.elapsedRealtime()
+        val now = nowElapsed
         val category = match.category
+
+        // A BODY CAMERA THAT WENT AWAY AND CAME BACK IS A NEW EVENT.
+        //
+        // The gap is measured against this device's previous SIGHTING, not
+        // its last buzz, and the stamp below advances on every sighting - so
+        // a camera that simply stays beside you can never accumulate a gap and
+        // still buzzes exactly once, however long it stays.
+        //
+        // Only body cameras. Every other family keeps one buzz per session:
+        // a tag reappearing from a bag is the same object doing nothing new,
+        // and buzzing for it is most of why the alerts felt constant.
+        val previouslyHeard = lastHeard[device.key]
+        markHeard(device.key, now)
+        val returning = category == SignatureCategory.BODY_CAMERA &&
+            previouslyHeard != null &&
+            now - previouslyHeard >= Tuning.BODY_CAMERA_REBUZZ_MS
+        // Re-arms the one-buzz-per-device rule for this key alone. Not a
+        // blanket reset: everything else in the set keeps its mute.
+        if (returning) alerted.remove(device.key)
+
         val cooldown = cooldownFor(category)
         val last = lastAlertByCategory[category] ?: 0L
         if (cooldown > 0L && last != 0L && now - last < cooldown) {
@@ -303,6 +405,26 @@ class RadioDeviceStore {
             }
         }
         return true
+    }
+
+    /**
+     * Stamps a device as heard now, bounded like [alerted].
+     *
+     * Re-inserted rather than updated in place so insertion order tracks
+     * recency: past the cap it is the device nobody has heard from in the
+     * longest time that is forgotten, which at worst lets one very old body
+     * camera buzz a second time.
+     */
+    private fun markHeard(key: String, nowElapsed: Long) {
+        lastHeard.remove(key)
+        lastHeard[key] = nowElapsed
+        if (lastHeard.size > Tuning.ALERTED_MAX) {
+            val eldest = lastHeard.iterator()
+            if (eldest.hasNext()) {
+                eldest.next()
+                eldest.remove()
+            }
+        }
     }
 
     /**
@@ -353,6 +475,7 @@ class RadioDeviceStore {
     fun clear() {
         devices.clear()
         alerted.clear()
+        lastHeard.clear()
         // Order and the cooldown restart with the table: nothing survives
         // backgrounding, which is the zero-retention promise.
         nextOrder = 0L

@@ -1,7 +1,9 @@
 package com.katydid.app
 
+import com.katydid.app.design.ChipTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -169,5 +171,214 @@ class ListeningStatusTest {
         // If the radio is off, "the scan was refused" is the less useful
         // truth: switching Bluetooth on is the action, so that is what it says.
         assertEquals("Bluetooth is off", radioFault("Bluetooth", off, failed = true))
+    }
+
+    // ---- ONE chip, shared by Scan and the Map ---------------------------
+    //
+    // The Map's top chrome rendered RadioScanState.scanning directly and so
+    // showed "paused" for seven seconds in every fifteen - seen on the Map in
+    // vc64 - while the Scan screen beside it said "listening". Worse, it said
+    // "scanning" with Bluetooth switched off, because a duty-cycle flag cannot
+    // know whether a radio is even on. Both screens now render listeningChip
+    // from the single resolved status.
+
+    @Test
+    fun `the chip says listening in green when both radios are usable`() {
+        val chip = listeningChip(resolveListening(ready, ready))
+        assertEquals("listening", chip.label)
+        assertEquals(ChipTone.GREEN, chip.tone)
+    }
+
+    @Test
+    fun `the chip never says paused or scanning`() {
+        // The two words that came from the duty cycle. "Paused" was a lie
+        // about a healthy scan; "scanning" was a lie about a dead radio.
+        // Note these are RADIO states only - a deliberate deep-scan pause does
+        // say "paused", truthfully, and is covered separately below.
+        for (bluetooth in listOf(ready, off, denied, unsupported)) {
+            for (wifi in listOf(ready, off, denied, unsupported)) {
+                val chip = listeningChip(resolveListening(bluetooth, wifi))
+                assertNotEquals("paused", chip.label)
+                assertNotEquals("scanning", chip.label)
+                assertTrue(chip.label, chip.label.contains("listening"))
+            }
+        }
+    }
+
+    @Test
+    fun `a dead radio never reads as a healthy green chip`() {
+        assertEquals(ChipTone.RED, listeningChip(resolveListening(off, off)).tone)
+        assertEquals("not listening", listeningChip(resolveListening(off, off)).label)
+        // One radio down is amber, not green: half deaf is not healthy, and
+        // body cameras are found over Bluetooth.
+        assertEquals(ChipTone.AMBER, listeningChip(resolveListening(off, ready)).tone)
+        assertEquals(ChipTone.AMBER, listeningChip(resolveListening(ready, off)).tone)
+        assertEquals("partly listening", listeningChip(resolveListening(off, ready)).label)
+    }
+
+    // ---- a radio switched off has to show RIGHT AWAY -------------------
+    //
+    // hasResults was written above every other case, so it beat the radio-off
+    // check as well as the permission prediction it was meant for. Switching a
+    // radio off leaves the last results on screen - they linger for
+    // RADIO_FORGET_MS and are not cleared until the next prune - so the app
+    // went on saying "listening" over a dead radio.
+
+    @Test
+    fun `a radio switched off reads as off even with results still in the list`() {
+        assertEquals(
+            RadioAvailability.RADIO_OFF,
+            resolveRadioAvailability(
+                supported = true,
+                enabled = false,
+                // The stale rows that used to mask this.
+                hasResults = true,
+                permitted = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `and that reaches the listening line, not just the section`() {
+        val status = resolveListening(
+            bluetooth = resolveRadioAvailability(true, enabled = false, hasResults = true, permitted = true),
+            wifi = ready,
+        )
+        assertEquals(ListeningKind.PARTIAL, status.kind)
+        assertTrue(status.message, status.message.contains("Bluetooth is off"))
+        assertEquals("partly listening", status.chipLabel)
+    }
+
+    @Test
+    fun `results still beat the permission prediction, which is what they are for`() {
+        // The original fix must not regress: a radio demonstrably producing
+        // devices must not sit under "Permission needed" while the list fills.
+        assertEquals(
+            RadioAvailability.READY,
+            resolveRadioAvailability(
+                supported = true,
+                enabled = true,
+                hasResults = true,
+                permitted = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `with no results the permission prediction still decides`() {
+        assertEquals(
+            RadioAvailability.NEEDS_PERMISSION,
+            resolveRadioAvailability(true, enabled = true, hasResults = false, permitted = false),
+        )
+        assertEquals(
+            RadioAvailability.READY,
+            resolveRadioAvailability(true, enabled = true, hasResults = false, permitted = true),
+        )
+    }
+
+    @Test
+    fun `no radio at all outranks everything`() {
+        assertEquals(
+            RadioAvailability.UNSUPPORTED,
+            resolveRadioAvailability(
+                supported = false,
+                enabled = true,
+                hasResults = true,
+                permitted = true,
+            ),
+        )
+    }
+
+    // ---- the refusal flags are finally fed ------------------------------
+    //
+    // resolveListening has accepted bluetoothFailed/wifiFailed since it was
+    // written, but nothing ever passed it one, so a scan the platform refused
+    // outright still read as a healthy "listening".
+
+    @Test
+    fun `a refused Bluetooth scan is not listening on Bluetooth`() {
+        val status = resolveListening(ready, ready, bluetoothFailed = true)
+        assertEquals(ListeningKind.PARTIAL, status.kind)
+        assertTrue(status.message, status.message.contains("the Bluetooth scan was refused"))
+    }
+
+    @Test
+    fun `a refused WiFi scan says so too`() {
+        val status = resolveListening(ready, ready, wifiFailed = true)
+        assertEquals(ListeningKind.PARTIAL, status.kind)
+        assertTrue(status.message, status.message.contains("the WiFi scan was refused"))
+    }
+
+    @Test
+    fun `both refused is not listening at all`() {
+        val status = resolveListening(ready, ready, bluetoothFailed = true, wifiFailed = true)
+        assertEquals(ListeningKind.NOT_LISTENING, status.kind)
+        assertFalse(status.listening)
+        assertEquals(ChipTone.RED, listeningChip(status).tone)
+    }
+
+    // ---- a deliberate pause must not claim to listen --------------------
+
+    @Test
+    fun `a paused scan never says listening`() {
+        val status = resolveListening(ready, ready, paused = true)
+        assertEquals(ListeningKind.PAUSED, status.kind)
+        assertFalse("nothing is being received while the deep scan has the radio", status.listening)
+        assertFalse(status.message, status.message.startsWith("Listening"))
+        assertEquals("paused", status.chipLabel)
+    }
+
+    @Test
+    fun `the paused line says what stopped it and that it comes back`() {
+        // A user who sees this must not go hunting for a broken radio.
+        val message = resolveListening(ready, ready, paused = true).message
+        assertTrue(message, message.contains("deep scan"))
+        assertTrue(message, message.contains("resumes"))
+    }
+
+    @Test
+    fun `pause outranks healthy radios and is not confused with them`() {
+        // Both radios READY and nothing refused: the ONLY reason this is not
+        // "listening" is the pause, which is exactly the case that was wrong.
+        assertNotEquals(
+            resolveListening(ready, ready),
+            resolveListening(ready, ready, paused = true),
+        )
+    }
+
+    @Test
+    fun `the duty cycle still cannot reach the paused state`() {
+        // THE REGRESSION GUARD. resolveListening takes no scanning flag, so
+        // the 7 s rest phase has no route to "paused" - which is the lie this
+        // whole type was created to kill. Only an explicit pause gets there.
+        for (bluetooth in listOf(ready, off, denied, unsupported)) {
+            for (wifi in listOf(ready, off, denied, unsupported)) {
+                assertNotEquals(
+                    ListeningKind.PAUSED,
+                    resolveListening(bluetooth, wifi).kind,
+                )
+            }
+        }
+        assertEquals(ListeningKind.PAUSED, resolveListening(ready, ready, paused = true).kind)
+    }
+
+    @Test
+    fun `the tone follows the kind for every reachable state`() {
+        // The mapping lives in exactly one function, so this is the whole of
+        // it - there is no second copy on another screen to drift.
+        for (bluetooth in listOf(ready, off, denied, unsupported)) {
+            for (wifi in listOf(ready, off, denied, unsupported)) {
+                val status = resolveListening(bluetooth, wifi)
+                val chip = listeningChip(status)
+                assertEquals(status.chipLabel, chip.label)
+                val expected = when (status.kind) {
+                    ListeningKind.LISTENING -> ChipTone.GREEN
+                    ListeningKind.PARTIAL -> ChipTone.AMBER
+                    ListeningKind.NOT_LISTENING -> ChipTone.RED
+                    ListeningKind.PAUSED -> ChipTone.AMBER
+                }
+                assertEquals(status.message, expected, chip.tone)
+            }
+        }
     }
 }

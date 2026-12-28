@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The same value as KatydidColors.BackgroundBase in KatydidDesign.kt.
+
+        Duplicated here on purpose: the window background and the system bars
+        are set by the platform from this XML before any Compose code runs, and
+        the Compose token cannot be read from a theme attribute. If one of the
+        two ever changes, change both - a mismatch shows as a seam along the
+        top and bottom edges on the first frame of a cold start.
+    -->
+    <color name="katydid_background_base">#FF080D0B</color>
+</resources>

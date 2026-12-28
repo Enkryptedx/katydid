@@ -113,10 +113,17 @@ private fun agoWord(ageMs: Long): String {
  *
  * ## Order
  *
- * Body cameras first, always - a body camera beside you is the thing this app
- * exists to tell you about, and it must not be pushed aside by a louder tile
- * tracker in someone's bag. Within a family, the strongest signal wins,
- * because that is the nearest one.
+ * REAL BEFORE TEST, first and absolutely. The Test alert button's synthetic
+ * advertisement is built at a fixed -55 dBm, which is a stronger reading than
+ * most genuine detections ever produce - so while signal strength was the
+ * tie-break within a family, a tapped test could and did outrank a real body
+ * camera across the room and take the banner off it. A synthetic alert the
+ * user caused themselves must never displace a fact about the world.
+ *
+ * Then body cameras - a body camera beside you is the thing this app exists to
+ * tell you about, and it must not be pushed aside by a louder tile tracker in
+ * someone's bag. Within a family, the strongest signal wins, because that is
+ * the nearest one.
  *
  * ## Why a list at all
  *
@@ -134,12 +141,21 @@ fun selectRadioAlert(
     }
     if (active.isEmpty()) return null
     val chosen = active.sortedWith(
-        compareByDescending<DetectedDevice> {
-            it.match?.category == SignatureCategory.BODY_CAMERA
-        }.thenByDescending { it.rssi },
+        // Real first, then body cameras, then the strongest.
+        compareByDescending<DetectedDevice> { !it.isTest }
+            .thenByDescending { it.match?.category == SignatureCategory.BODY_CAMERA }
+            .thenByDescending { it.rssi },
     ).first()
     val banner = buildRadioAlertBanner(chosen, nowElapsed) ?: return null
-    return banner.copy(othersCount = active.size - 1)
+    // "+N more" counts REAL devices only, and never the one on screen.
+    //
+    // A test must not inflate that number: "+1 more" is read as another thing
+    // out there in the street, and sending someone looking for a device that
+    // exists only because they pressed a button is the same lie as the banner
+    // itself being fake. Counted by identity rather than by subtracting one,
+    // so whichever device was chosen it is excluded exactly once.
+    val others = active.count { !it.isTest && it.key != chosen.key }
+    return banner.copy(othersCount = others)
 }
 
 /**

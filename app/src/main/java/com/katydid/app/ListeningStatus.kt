@@ -32,6 +32,17 @@ enum class ListeningKind {
 
     /** Nothing is being received at all. */
     NOT_LISTENING,
+
+    /**
+     * Deliberately stopped while something else needs the radio.
+     *
+     * Only the Deep scan's Bluetooth Classic inquiry does this. Distinct from
+     * NOT_LISTENING because nothing is broken and the user asked for it, and
+     * distinct from LISTENING because - the whole point - nothing is being
+     * received. The duty cycle does NOT reach this state; its 7 s rest phase
+     * is still LISTENING, which is the lie this enum was created to kill.
+     */
+    PAUSED,
 }
 
 data class ListeningStatus(
@@ -39,7 +50,16 @@ data class ListeningStatus(
     /** One line, already written for the user. */
     val message: String,
 ) {
-    val listening: Boolean get() = kind != ListeningKind.NOT_LISTENING
+    /**
+     * Whether anything is actually being received.
+     *
+     * PAUSED counts as NOT listening. It is deliberate and brief, but a
+     * screen that treats it as listening is claiming coverage the radio is
+     * not providing - and the Deep scan holds the Bluetooth radio, which is
+     * where body cameras are found.
+     */
+    val listening: Boolean
+        get() = kind == ListeningKind.LISTENING || kind == ListeningKind.PARTIAL
 
     /** The short form for the chip. */
     val chipLabel: String
@@ -47,7 +67,44 @@ data class ListeningStatus(
             ListeningKind.LISTENING -> "listening"
             ListeningKind.PARTIAL -> "partly listening"
             ListeningKind.NOT_LISTENING -> "not listening"
+            ListeningKind.PAUSED -> "paused"
         }
+}
+
+/**
+ * What one radio's availability is, from four facts about it.
+ *
+ * ## The order is the whole content of this function
+ *
+ * `hasResults` exists to beat the PERMISSION prediction: a radio that is
+ * demonstrably producing devices must not sit under a "Permission needed - tap
+ * to allow scanning" button while the list below it fills up.
+ *
+ * It was written above every other case, which quietly made it beat the
+ * radio-off check too. Switching a radio off leaves the last results on screen
+ * - they linger for RADIO_FORGET_MS and are not cleared until the next prune -
+ * so the app went on reporting READY, and therefore "listening", over a radio
+ * the user had just switched off. The one fault they can fix instantly was the
+ * one it hid.
+ *
+ * Results prove a scan WAS working. Only the radio can say whether it still
+ * is, so it is asked first.
+ *
+ * Extracted from the two scanner-specific resolvers so the order is reachable
+ * in a unit test rather than only through a Composable holding two real radios.
+ */
+fun resolveRadioAvailability(
+    supported: Boolean,
+    enabled: Boolean,
+    hasResults: Boolean,
+    permitted: Boolean,
+): RadioAvailability = when {
+    !supported -> RadioAvailability.UNSUPPORTED
+    // Off is off, whatever is still in the list.
+    !enabled -> RadioAvailability.RADIO_OFF
+    hasResults -> RadioAvailability.READY
+    !permitted -> RadioAvailability.NEEDS_PERMISSION
+    else -> RadioAvailability.READY
 }
 
 /**
@@ -72,13 +129,28 @@ internal fun radioFault(radio: String, availability: RadioAvailability, failed: 
  *
  * @param bluetoothFailed true when the platform refused the Bluetooth scan,
  *   which is NOT the same as the rest phase between scan windows.
+ * @param paused true while the live scan is deliberately stopped because
+ *   something else needs the radio - today, only the Deep scan's Classic
+ *   inquiry. Checked FIRST and reported as its own state: while it holds the
+ *   radio nothing is being received, so "listening" would be false whatever
+ *   the radios' own availability says.
  */
 fun resolveListening(
     bluetooth: RadioAvailability,
     wifi: RadioAvailability,
     bluetoothFailed: Boolean = false,
     wifiFailed: Boolean = false,
+    paused: Boolean = false,
 ): ListeningStatus {
+    if (paused) {
+        return ListeningStatus(
+            kind = ListeningKind.PAUSED,
+            // Says what stopped it and that it comes back on its own, so a
+            // user who sees this is not sent hunting for a broken radio.
+            message = "Paused while the deep scan uses the radio. " +
+                "Listening resumes when it finishes.",
+        )
+    }
     val bluetoothProblem = radioFault("Bluetooth", bluetooth, bluetoothFailed)
     val wifiProblem = radioFault("WiFi", wifi, wifiFailed)
 

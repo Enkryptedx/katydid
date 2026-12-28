@@ -273,4 +273,150 @@ class BodyCameraAlertTest {
         val store = RadioDeviceStore()
         assertFalse(store.record(device("bt:unknown", null)))
     }
+
+    // ---- 3. the RETURNING body camera ----------------------------------
+    //
+    // The field report: a body camera that leaves and comes back gave no buzz
+    // and no banner for the rest of the session. RadioDeviceStore held the key
+    // in `alerted` forever, and the Map banner only ever started from an alert.
+
+    private val fiveMinutes = Tuning.BODY_CAMERA_REBUZZ_MS
+
+    @Test
+    fun `a body camera heard again after five minutes away buzzes again`() {
+        val store = RadioDeviceStore()
+        assertTrue("first sighting buzzes", store.record(device("bt:axon", bodyCamera()), 0L))
+        // Gone. prune() drops the row; the sighting stamp has to outlive it,
+        // which is the whole reason lastHeard is not the device table.
+        store.prune(nowElapsed = fiveMinutes + 1_000L)
+        assertTrue(
+            "a camera that left and came back is a new event",
+            store.record(device("bt:axon", bodyCamera()), fiveMinutes + 1_000L),
+        )
+    }
+
+    @Test
+    fun `the gap is measured even when the row was never pruned`() {
+        // DEVICE_LINGER_MS and RADIO_FORGET_MS are not what decides this - a
+        // camera can be absent longer than the banner hold without the table
+        // being swept at all.
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 0L))
+        assertTrue(store.record(device("bt:axon", bodyCamera()), fiveMinutes))
+    }
+
+    @Test
+    fun `a body camera one second short of the window stays quiet`() {
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 0L))
+        assertFalse(
+            "under five minutes is not a return",
+            store.record(device("bt:axon", bodyCamera()), fiveMinutes - 1_000L),
+        )
+    }
+
+    @Test
+    fun `a body camera sitting beside you all hour still buzzes once`() {
+        // THE REGRESSION THAT MATTERS. The gap is measured from the last
+        // SIGHTING, so a camera that keeps advertising can never accumulate
+        // one - if it were measured from the last BUZZ this would fire twelve
+        // times an hour at a long traffic stop.
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 0L))
+        var buzzes = 0
+        // Heard every 10 s for an hour.
+        for (t in 10_000L..3_600_000L step 10_000L) {
+            if (store.record(device("bt:axon", bodyCamera()), t)) buzzes++
+        }
+        assertEquals("a camera that never left must not buzz again", 0, buzzes)
+    }
+
+    @Test
+    fun `the duty cycle rest phase can never manufacture a return`() {
+        // 8 s on, 7 s off: the longest silence a healthy scan produces is a
+        // fraction of the window, by design.
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 0L))
+        val restGap = Tuning.RADIO_SCAN_WINDOW_MS + Tuning.RADIO_SCAN_REST_MS
+        assertTrue(
+            "the rest phase must be far short of the re-buzz window",
+            restGap < Tuning.BODY_CAMERA_REBUZZ_MS,
+        )
+        assertFalse(store.record(device("bt:axon", bodyCamera()), restGap))
+    }
+
+    @Test
+    fun `other categories keep one buzz per session however long they are away`() {
+        // A tag reappearing from a bag is the same object doing nothing new.
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:tile", tracker()), 0L))
+        assertFalse(
+            "a returning tracker stays quiet",
+            store.record(device("bt:tile", tracker()), fiveMinutes * 10),
+        )
+    }
+
+    @Test
+    fun `a returning body camera re-arms only itself`() {
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon1", bodyCamera()), 0L))
+        assertTrue(store.record(device("bt:axon2", bodyCamera()), 0L))
+        // axon2 is genuinely heard throughout - which has to be SIMULATED,
+        // not asserted. My first version of this test recorded axon2 only at
+        // the two endpoints, so it had the same five-minute gap as axon1 and
+        // correctly re-buzzed; the test was wrong, not the rule.
+        for (t in 10_000L..fiveMinutes step 10_000L) {
+            store.record(device("bt:axon2", bodyCamera()), t)
+        }
+        // axon1 has been silent that whole time, and now comes back.
+        assertTrue(store.record(device("bt:axon1", bodyCamera()), fiveMinutes + 1L))
+        assertFalse(
+            "a camera that never left keeps its mute when another returns",
+            store.record(device("bt:axon2", bodyCamera()), fiveMinutes + 1L),
+        )
+    }
+
+    @Test
+    fun `a returning body camera is not swallowed by another family's cooldown`() {
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 0L))
+        val away = fiveMinutes + 1_000L
+        // A tracker buzzes a moment before the camera comes back.
+        assertTrue(store.record(device("bt:tile", tracker()), away - 1_000L))
+        assertTrue(
+            "body cameras have no cooldown, returning or not",
+            store.record(device("bt:axon", bodyCamera()), away),
+        )
+    }
+
+    @Test
+    fun `backgrounding forgets the sighting stamps with everything else`() {
+        // Zero retention: clear() drops lastHeard too, so coming back is a
+        // fresh look at the area and a camera still present buzzes again.
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 0L))
+        store.clear()
+        assertTrue(store.record(device("bt:axon", bodyCamera()), 1_000L))
+    }
+
+    // ---- the banner no longer needs a buzz to exist ---------------------
+
+    @Test
+    fun `a body camera that never buzzed still produces a banner`() {
+        // The Map reads the live flagged list for body cameras, so every
+        // reason a buzz can be withheld - already alerted, Locate open, inside
+        // another family's cooldown - no longer blanks the screen too.
+        val heard = device("bt:axon", bodyCamera()).copy(lastSeenElapsed = 1_000L)
+        val banner = selectRadioAlert(listOf(heard), nowElapsed = 1_500L)
+        assertNotNull("being heard is enough", banner)
+        assertEquals("Possible body camera nearby", banner!!.headline)
+        assertEquals("bt:axon", banner.deviceKey)
+    }
+
+    @Test
+    fun `a body camera that has genuinely gone still falls off the banner`() {
+        // The 30 s hold still applies: "being heard" is not "was heard once".
+        val heard = device("bt:axon", bodyCamera()).copy(lastSeenElapsed = 0L)
+        assertNull(selectRadioAlert(listOf(heard), nowElapsed = RADIO_ALERT_HOLD_MS + 1L))
+    }
 }

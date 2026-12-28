@@ -1,5 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Platform theme only: no AppCompat / Material View dependency needed for Compose. -->
-    <style name="Theme.Katydid" parent="android:Theme.Material.Light.NoActionBar" />
+    <!--
+        Platform theme only: no AppCompat / Material View dependency needed for
+        Compose.
+
+        DARK, not Light. The parent was android:Theme.Material.Light.NoActionBar,
+        and that one word is why the phone's top and bottom bars came up bright
+        white against a UI that is black everywhere else: the platform draws the
+        status and navigation bars from the theme, not from Compose, so every
+        screen in the app sat between two white strips no amount of Compose
+        colour could reach.
+
+        Three things have to agree for the bars to be dark with light icons:
+
+        1. windowBackground - what shows behind the bars once the window is
+           edge-to-edge (forced on Android 15 for targetSdk 35, where the bar
+           colours below are ignored outright) and what the user stares at
+           during a cold start before the first frame.
+        2. statusBarColor / navigationBarColor - honoured up to API 34. These
+           are deprecated and no-ops from API 35, which is exactly why
+           windowBackground above is not optional.
+        3. windowLightStatusBar / windowLightNavigationBar - FALSE means light
+           icons. Set here for the first frame and again from MainActivity via
+           WindowInsetsControllerCompat, because these two attributes are the
+           only part the platform will not re-apply if something else touches
+           the window later.
+
+        navigationBarDividerColor is matched to the bar so no hairline of
+        default grey survives along the top of the gesture pill.
+    -->
+    <style name="Theme.Katydid" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/katydid_background_base</item>
+        <item name="android:colorBackground">@color/katydid_background_base</item>
+        <item name="android:statusBarColor">@color/katydid_background_base</item>
+        <item name="android:navigationBarColor">@color/katydid_background_base</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>

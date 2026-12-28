@@ -201,6 +201,29 @@ private fun barsToLevel(bars: Int): Int = when {
  * and the lists still arrive on a throttled tick, so only the values inside a
  * card change while the user reads it.
  */
+/**
+ * The listening chip, in one place.
+ *
+ * Both the Scan screen and the Map's top chrome render this. The mapping used
+ * to be written out inline on Scan only, which is half of how the Map ended up
+ * with its own unrelated "scanning"/"paused" pair: there was nothing to reuse,
+ * so the second screen invented something. Not a Composable - it returns data,
+ * so it is reachable from a unit test.
+ */
+fun listeningChip(listening: ListeningStatus): StatusChipSpec = StatusChipSpec(
+    listening.chipLabel,
+    when (listening.kind) {
+        // "listening" for the WHOLE cycle, rest phase included.
+        ListeningKind.LISTENING -> ChipTone.GREEN
+        ListeningKind.PARTIAL -> ChipTone.AMBER
+        ListeningKind.NOT_LISTENING -> ChipTone.RED
+        // Amber, not neutral: the user asked for the deep scan, but there is
+        // a real gap in coverage while it runs and the chip should look like
+        // one. Not red either - nothing is broken and it ends by itself.
+        ListeningKind.PAUSED -> ChipTone.AMBER
+    },
+)
+
 @Composable
 fun NearbyDevicesPanel(
     flagged: List<DetectedDevice>,
@@ -208,7 +231,14 @@ fun NearbyDevicesPanel(
     bluetoothState: RadioAvailability,
     wifi: List<DetectedDevice>,
     wifiState: RadioAvailability,
-    scanning: Boolean,
+    /**
+     * The one listening signal, resolved once by [rememberRadioScan].
+     *
+     * Replaces a `scanning: Boolean` that this screen was handed and
+     * deliberately never read - a dead parameter is an invitation to wire the
+     * duty cycle back in, which is the bug it was left over from.
+     */
+    listening: ListeningStatus,
     locationFix: Boolean,
     followingFlaggedCount: Int,
     disclaimerExpanded: Boolean,
@@ -337,19 +367,26 @@ fun NearbyDevicesPanel(
     // ONE listening signal, derived from the radios rather than from the duty
     // cycle, feeding the chip, the subline and the icon.
     //
-    // `scanning` is deliberately NOT consulted. It follows the 8 s on / 7 s
-    // off window, so using it made a healthy scan report itself as paused for
+    // Resolved by rememberRadioScan and passed in, rather than computed again
+    // here. The duty cycle made a healthy scan report itself as paused for
     // seven seconds in every fifteen; removing that branch then produced an
     // unconditional "Listening" that kept claiming to listen with Bluetooth
-    // switched off. The radios are what actually answer the question.
-    val listening = resolveListening(bluetoothState, wifiState)
+    // switched off. The radios are what answer the question - and resolving it
+    // in one place is what stops this screen and the Map disagreeing.
 
     // The icon and the band colour follow that same signal. A CLEAR verdict
     // drawn while nothing is being received would put the neutral resting
     // glyph over a screen that is deaf - the same false reassurance as the old
     // green tick, just quieter. Promoted to WORTH_A_LOOK so it reads as
     // something to act on, which it is: the user has to switch a radio back on.
-    val bandVerdict = if (!listening.listening && verdict == Verdict.CLEAR) {
+    //
+    // Scoped to NOT_LISTENING rather than to `!listening.listening`, which now
+    // also covers PAUSED. A deep scan holding the radio is not something the
+    // user can or should act on - it ends by itself, and the Deep scan card
+    // already says so - whereas a switched-off radio needs them to do
+    // something. Promoting a deliberate pause to "worth a look" would be
+    // telling them to act when there is nothing to do.
+    val bandVerdict = if (listening.kind == ListeningKind.NOT_LISTENING && verdict == Verdict.CLEAR) {
         Verdict.WORTH_A_LOOK
     } else {
         verdict
@@ -363,15 +400,7 @@ fun NearbyDevicesPanel(
                 // it is also the only visible confirmation that the long-press
                 // did anything.
                 stealth -> StatusChipSpec("stealth", ChipTone.RED)
-                else -> StatusChipSpec(
-                    listening.chipLabel,
-                    when (listening.kind) {
-                        // "listening" for the WHOLE cycle, rest phase included.
-                        ListeningKind.LISTENING -> ChipTone.GREEN
-                        ListeningKind.PARTIAL -> ChipTone.AMBER
-                        ListeningKind.NOT_LISTENING -> ChipTone.RED
-                    },
-                )
+                else -> listeningChip(listening)
             },
         )
         add(
@@ -1508,6 +1537,18 @@ private fun ScanDeviceCard(
                     label = if (device.kind == RadioKind.BLUETOOTH) "Address" else "BSSID",
                     value = device.shortId,
                 )
+                // Bluetooth only, and only on purpose. Public-versus-random is
+                // a BLE address concept; a Wi-Fi BSSID is the access point's
+                // own MAC and Android reports no address type for it, so
+                // printing "Not reported" on every Wi-Fi row would invent a
+                // question the platform was never asked.
+                if (device.kind == RadioKind.BLUETOOTH) {
+                    DetailLine(
+                        label = "Address type",
+                        value = addressKindLabel(device.addressKind) + " \u2014 " +
+                            addressKindCaption(device.addressKind),
+                    )
+                }
                 device.channel?.let { DetailLine("Channel", it.toString()) }
                 device.match?.let { match ->
                     // The exact identifier that matched, verbatim. This is the

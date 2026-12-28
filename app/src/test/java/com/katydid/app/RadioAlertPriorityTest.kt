@@ -1,6 +1,7 @@
 package com.katydid.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -18,11 +19,11 @@ import org.junit.Test
  *
  * ## The order
  *
- * Body cameras first, always. A body camera beside you is the thing this app
- * exists to tell you about, and it must not be pushed aside by a louder
- * tracker in someone's bag. Within a family the strongest signal wins, because
- * that is the nearest one. Everything else is counted as "+N more" so it is
- * never silently hidden.
+ * Real before test, first and absolutely. Then body cameras - a body camera
+ * beside you is the thing this app exists to tell you about, and it must not
+ * be pushed aside by a louder tracker in someone's bag. Within a family the
+ * strongest signal wins, because that is the nearest one. Everything else is
+ * counted as "+N more" so it is never silently hidden.
  */
 class RadioAlertPriorityTest {
 
@@ -31,6 +32,7 @@ class RadioAlertPriorityTest {
         category: SignatureCategory,
         rssi: Int = -60,
         lastSeenElapsed: Long = 1_000L,
+        isTest: Boolean = false,
     ) = DetectedDevice(
         key = key,
         kind = RadioKind.BLUETOOTH,
@@ -46,7 +48,12 @@ class RadioAlertPriorityTest {
             tier = ConfidenceTier.STRONG,
         ),
         lastSeenElapsed = lastSeenElapsed,
+        isTest = isTest,
     )
+
+    /** The Test alert button's synthetic advertisement: body camera, -55 dBm. */
+    private fun testAlert(key: String = "bt:test:1", rssi: Int = -55) =
+        device(key, SignatureCategory.BODY_CAMERA, rssi = rssi, isTest = true)
 
     private val now = 2_000L
 
@@ -190,5 +197,126 @@ class RadioAlertPriorityTest {
         assertNull(
             selectRadioAlert(listOf(device("bt:zebra", SignatureCategory.MOBILE_PRINTER)), now),
         )
+    }
+
+    // ---- REAL BEFORE TEST ------------------------------------------------
+    //
+    // The synthetic advertisement is built at a fixed -55 dBm, stronger than
+    // most genuine detections ever produce. Signal strength being the
+    // tie-break inside a family therefore let a tapped test take the banner
+    // off a real body camera across the room.
+
+    @Test
+    fun `a test never outranks a real body camera, however much louder`() {
+        val banner = selectRadioAlert(
+            listOf(
+                testAlert(rssi = -30),
+                device("bt:axon", SignatureCategory.BODY_CAMERA, rssi = -95),
+            ),
+            now,
+        )
+        assertEquals("bt:axon", banner!!.deviceKey)
+        assertFalse("the real detection must not be labelled a test", banner.isTest)
+        assertFalse(banner.headline, banner.headline.contains("(test)"))
+    }
+
+    @Test
+    fun `arrival order does not let a test win either`() {
+        val first = selectRadioAlert(
+            listOf(device("bt:axon", SignatureCategory.BODY_CAMERA, rssi = -95), testAlert(rssi = -30)),
+            now,
+        )
+        val second = selectRadioAlert(
+            listOf(testAlert(rssi = -30), device("bt:axon", SignatureCategory.BODY_CAMERA, rssi = -95)),
+            now,
+        )
+        assertEquals("bt:axon", first!!.deviceKey)
+        assertEquals("bt:axon", second!!.deviceKey)
+    }
+
+    @Test
+    fun `a real tracker also comes before a test body camera`() {
+        // "Real devices always come first" is the top key, above the family
+        // order: a genuine detection of anything that alerts is a fact about
+        // the world, and the test is a synthetic the user caused themselves.
+        val banner = selectRadioAlert(
+            listOf(testAlert(rssi = -30), device("bt:tile", SignatureCategory.TRACKER, rssi = -90)),
+            now,
+        )
+        assertEquals("bt:tile", banner!!.deviceKey)
+        assertFalse(banner.isTest)
+    }
+
+    @Test
+    fun `a test on its own still shows, and still says test`() {
+        // The button has to prove the whole path, so with nothing real around
+        // it must absolutely still raise the banner.
+        val banner = selectRadioAlert(listOf(testAlert()), now)
+        assertNotNull(banner)
+        assertTrue(banner!!.isTest)
+        assertTrue(banner.headline, banner.headline.endsWith("(test)"))
+        assertEquals(0, banner.othersCount)
+    }
+
+    // ---- tests never pad "+N more" ---------------------------------------
+
+    @Test
+    fun `a test does not count as another device out there`() {
+        // "+1 more" is read as another thing in the street. Sending someone
+        // looking for a device that exists only because they pressed a button
+        // is the same lie as a fake banner.
+        val banner = selectRadioAlert(
+            listOf(device("bt:axon", SignatureCategory.BODY_CAMERA, rssi = -70), testAlert()),
+            now,
+        )
+        assertEquals("bt:axon", banner!!.deviceKey)
+        assertEquals(0, banner.othersCount)
+        assertFalse(banner.detailWithOthers(), banner.detailWithOthers().contains("more"))
+    }
+
+    @Test
+    fun `several tests still count for nothing`() {
+        val banner = selectRadioAlert(
+            listOf(
+                device("bt:axon", SignatureCategory.BODY_CAMERA, rssi = -70),
+                testAlert("bt:test:1"),
+                testAlert("bt:test:2"),
+                testAlert("bt:test:3"),
+            ),
+            now,
+        )
+        assertEquals("bt:axon", banner!!.deviceKey)
+        assertEquals(0, banner.othersCount)
+    }
+
+    @Test
+    fun `real devices behind a test banner are still counted`() {
+        // The test is chosen only because nothing real is active... but if
+        // something real IS active it wins, so the only way a test is on
+        // screen is with no real device behind it. Belt and braces: the count
+        // excludes the chosen device by identity, never by subtracting one.
+        val banner = selectRadioAlert(
+            listOf(
+                device("bt:axon", SignatureCategory.BODY_CAMERA, rssi = -70),
+                device("bt:tile", SignatureCategory.TRACKER, rssi = -80),
+                testAlert(),
+            ),
+            now,
+        )
+        assertEquals("bt:axon", banner!!.deviceKey)
+        assertEquals("the real tracker still counts, the test does not", 1, banner.othersCount)
+    }
+
+    @Test
+    fun `an expired test is not counted either`() {
+        val banner = selectRadioAlert(
+            listOf(
+                device("bt:axon", SignatureCategory.BODY_CAMERA, lastSeenElapsed = 1_000L),
+                testAlert().copy(lastSeenElapsed = 1_000L - RADIO_ALERT_HOLD_MS - 5_000L),
+            ),
+            nowElapsed = 1_500L,
+        )
+        assertEquals("bt:axon", banner!!.deviceKey)
+        assertEquals(0, banner.othersCount)
     }
 }

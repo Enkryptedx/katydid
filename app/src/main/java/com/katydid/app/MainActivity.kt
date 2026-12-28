@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -140,10 +142,41 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureOsmdroid(applicationContext)
+        darkSystemBars()
         setContent {
             MaterialTheme {
                 KatydidScreen()
             }
+        }
+    }
+
+    /**
+     * Dark system bars with light icons, on every screen.
+     *
+     * The bars are the platform's, not Compose's, so no colour set inside the
+     * composition can reach them. Theme.Katydid sets them dark for the first
+     * frame; this re-asserts the ICON side, which is the half the platform will
+     * not restore if anything else touches the window later.
+     *
+     * One call covers the whole app because Katydid is a single Activity -
+     * Scan, Map, Following, Locate and Identify are all composables inside this
+     * window, not separate Activities with their own themes. If a second
+     * Activity is ever added it needs android:theme="@style/Theme.Katydid" and
+     * this call, or it will come up with white bars again.
+     *
+     * `isAppearanceLight*Bars = false` means LIGHT icons on a dark bar. The name
+     * describes the BAR, not the icons, and reading it the other way round is
+     * how this gets "fixed" into white bars a second time.
+     *
+     * WindowInsetsControllerCompat rather than the raw window flags so the
+     * API 26 / 27 / 30 differences are the library's problem: light navigation
+     * bar icons only exist from API 27 and minSdk here is 26, where the call is
+     * a documented no-op instead of a crash.
+     */
+    private fun darkSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
     }
 
@@ -720,16 +753,39 @@ fun KatydidScreen() {
     //
     // Declared AFTER rememberRadioScan, because it reads radio.flagged - my
     // first attempt put it above and cost a build.
+    //
+    // A BODY CAMERA BEING HEARD IS ENOUGH, BUZZ OR NOT.
+    //
+    // The banner used to start only from an alert, so it inherited every
+    // reason a buzz can be withheld: the device already buzzed this session,
+    // the Locate meter was open, or it was first heard inside another
+    // family's cooldown. A camera that left and came back was then both
+    // silent AND invisible - the screen said nothing while the thing was
+    // actively transmitting beside the owner.
+    //
+    // So the banner reads the live flagged list directly for body cameras.
+    // radio.flagged is already filtered to mayAlert, and selectRadioAlert
+    // still applies the 30 s hold against the last sighting, so one that has
+    // genuinely gone still falls off. Other families are unchanged: they
+    // appear here only once they have actually alerted.
     val liveAlertDevices = radioAlerts.values.map { captured ->
         radio.flagged.firstOrNull { it.key == captured.key } ?: captured
-    }
+    } + radio.flagged.filter { it.match?.category == SignatureCategory.BODY_CAMERA }
+
+    // One key per device, so a body camera that ALSO buzzed is not counted
+    // twice - double-counting it would inflate "+N more" with a phantom.
+    val alertSubjects = liveAlertDevices.distinctBy { it.key }
 
     // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
     // runs while an alert is actually being held.
+    //
+    // Keyed on the SUBJECTS, not on radioAlerts: a body camera that is being
+    // heard without ever having buzzed leaves radioAlerts empty, and keying
+    // on that map left the age line frozen and the banner unable to expire.
     var radioAlertTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(radioAlerts.isNotEmpty()) {
-        if (radioAlerts.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(alertSubjects.isNotEmpty()) {
+        if (alertSubjects.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(1_000L)
             radioAlertTick++
@@ -744,9 +800,9 @@ fun KatydidScreen() {
     }
 
     // Body cameras first, then the strongest; the rest counted as "+N more".
-    val radioAlertBanner = remember(liveAlertDevices, radioAlertTick) {
+    val radioAlertBanner = remember(alertSubjects, radioAlertTick) {
         selectRadioAlert(
-            devices = liveAlertDevices,
+            devices = alertSubjects,
             nowElapsed = SystemClock.elapsedRealtime(),
         )
     }
@@ -804,7 +860,7 @@ fun KatydidScreen() {
             MapTopChrome(
                 banner = banner,
                 perKind = inViewPerKind,
-                scanning = radio.scanning,
+                listening = radio.listening,
                 datasetAgeDays = ageDays,
                 datasetUpdating = dataset.isWorking,
                 datasetHasDetails = index?.hasDetails == true,
@@ -830,13 +886,26 @@ fun KatydidScreen() {
                 modifier = Modifier.zIndex(3f),
             )
         }
-        Box(
+        // BoxWithConstraints, not Box: the floating controls have to know how
+        // tall the map actually is. This Box is weight(1f) under a fixed block
+        // that grows by a VerdictBand for each warning shown, so its height is
+        // the one input that decides whether the zoom buttons and the save
+        // prompt still fit. See [MapControlLayout].
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 // Stops the map drawing outside its own bounds mid-zoom.
                 .clipToBounds(),
         ) {
+            val controls = MapControlLayout.layout(
+                mapWidthDp = maxWidth.value,
+                mapHeightDp = maxHeight.value,
+                // Whether the prompt is RELEVANT is decided below, exactly as
+                // before; this only asks whether it would fit.
+                wantSavePrompt = true,
+            )
+
             // The map stays composed underneath the Nearby panel, so switching
             // tabs does not tear down the MapView, lose the fix, or re-fetch
             // tiles it already had.
@@ -1033,24 +1102,39 @@ fun KatydidScreen() {
             // with anything. So they come off the screen entirely.
             val panelOpen = offlineOpen || filtersOpen
             if (!panelOpen) {
-                // Bottom-right, lifted clear of the attribution strip.
-                LocateMeButton(
-                    onClick = locateMe,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 32.dp),
-                )
+                // One bottom anchor for everything on this edge, at distances
+                // MapControlLayout fixes, and shown only when it says the slot
+                // fits. NOTHING here is vertically centred any more: the zoom
+                // column used to be CenterEnd, and centring is precisely what
+                // walked it down into the bottom-docked save prompt as each
+                // warning made the map shorter.
+                if (controls.zoomIn != null) {
+                    ZoomButtons(
+                        onZoomIn = { zoomControls.zoomIn?.invoke() },
+                        onZoomOut = { zoomControls.zoomOut?.invoke() },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = MapControlLayout.EDGE_DP.dp,
+                                bottom = MapControlLayout.ZOOM_COLUMN_BOTTOM_DP.dp,
+                            ),
+                    )
+                }
 
-                // Zoom controls live on the right edge, vertically centred, so
-                // they cannot collide with the required attribution at the
-                // bottom-left nor with the locate button at the bottom-right.
-                ZoomButtons(
-                    onZoomIn = { zoomControls.zoomIn?.invoke() },
-                    onZoomOut = { zoomControls.zoomOut?.invoke() },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp),
-                )
+                // Above the zoom pair, so if the map gets too short for three
+                // slots this is the one that goes. A map without a zoom control
+                // is barely a map; locate is recoverable by panning.
+                if (controls.locate != null) {
+                    LocateMeButton(
+                        onClick = locateMe,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = MapControlLayout.EDGE_DP.dp,
+                                bottom = MapControlLayout.LOCATE_BOTTOM_DP.dp,
+                            ),
+                    )
+                }
             }
 
             // Replaces the silent network fetch an online map would do here.
@@ -1063,15 +1147,27 @@ fun KatydidScreen() {
             // it without leaving a gap. Also dismissible, because an advisory
             // that cannot be got rid of is a permanent obstruction on the one
             // screen the user came to look at.
+            //
+            // BottomStart with an explicit width, not BottomCenter stretched to
+            // both edges. As a full-width row it covered the locate button at
+            // EVERY map height - unnoticed only because the prompt appears just
+            // when the user is zoomed in with nothing saved. It now stops short
+            // of the control column, so the two can never share any x range and
+            // the prompt's own height stops mattering: it may wrap freely.
+            val promptRect = controls.savePrompt
             if (needsSave && selectedCamera == null && !offlineOpen &&
-                !offline.saving && !saveHintDismissed
+                !offline.saving && !saveHintDismissed && promptRect != null
             ) {
                 SaveThisAreaPrompt(
                     onClick = { offlineOpen = true },
                     onDismiss = { saveHintDismissed = true },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
+                        .align(Alignment.BottomStart)
+                        .padding(
+                            start = MapControlLayout.EDGE_DP.dp,
+                            bottom = MapControlLayout.SAVE_PROMPT_BOTTOM_DP.dp,
+                        )
+                        .width((promptRect.right - promptRect.left).dp),
                 )
             }
 
@@ -1138,7 +1234,7 @@ fun KatydidScreen() {
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
                     wifiState = radio.wifiState,
-                    scanning = radio.scanning,
+                    listening = radio.listening,
                     // Drives the "GPS lock" chip. Reads the fix this screen
                     // already holds; it asks the location stack for nothing new.
                     locationFix = userLocation != null,
@@ -2169,7 +2265,17 @@ private val MAP_COUNT_KINDS = listOf(
 private fun MapTopChrome(
     banner: BannerState,
     perKind: Map<CameraKind, Int>,
-    scanning: Boolean,
+    /**
+     * The one listening signal, resolved once by [rememberRadioScan].
+     *
+     * This chrome used to render `RadioScanState.scanning` directly, which
+     * follows the 8 s on / 7 s off duty cycle - so the Map said "paused" for
+     * seven seconds in every fifteen on a scan that was working perfectly,
+     * while the Scan screen beside it said "listening". Worse, it said
+     * "scanning" with Bluetooth switched off, because a duty-cycle flag cannot
+     * know whether a radio is even on.
+     */
+    listening: ListeningStatus,
     /** Age of the camera list in days, or null when none is loaded. */
     datasetAgeDays: Long?,
     /** True while a refresh is in flight, so the button can say so. */
@@ -2211,13 +2317,9 @@ private fun MapTopChrome(
     ) {
         KatydidStatusBar(
             verdict = verdict,
-            chips = listOf(
-                if (scanning) {
-                    StatusChipSpec("scanning", ChipTone.GREEN)
-                } else {
-                    StatusChipSpec("paused", ChipTone.NEUTRAL)
-                },
-            ),
+            // The SAME chip Scan renders, from the same value through the same
+            // mapping. Two screens cannot disagree about one value.
+            chips = listOf(listeningChip(listening)),
         )
         Spacer(modifier = Modifier.height(12.dp))
         // "in view", not "near you". The chips below are counted over the map's
