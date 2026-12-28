@@ -217,6 +217,10 @@ fun listeningChip(listening: ListeningStatus): StatusChipSpec = StatusChipSpec(
         ListeningKind.LISTENING -> ChipTone.GREEN
         ListeningKind.PARTIAL -> ChipTone.AMBER
         ListeningKind.NOT_LISTENING -> ChipTone.RED
+        // Amber, not neutral: the user asked for the deep scan, but there is
+        // a real gap in coverage while it runs and the chip should look like
+        // one. Not red either - nothing is broken and it ends by itself.
+        ListeningKind.PAUSED -> ChipTone.AMBER
     },
 )
 
@@ -375,7 +379,14 @@ fun NearbyDevicesPanel(
     // glyph over a screen that is deaf - the same false reassurance as the old
     // green tick, just quieter. Promoted to WORTH_A_LOOK so it reads as
     // something to act on, which it is: the user has to switch a radio back on.
-    val bandVerdict = if (!listening.listening && verdict == Verdict.CLEAR) {
+    //
+    // Scoped to NOT_LISTENING rather than to `!listening.listening`, which now
+    // also covers PAUSED. A deep scan holding the radio is not something the
+    // user can or should act on - it ends by itself, and the Deep scan card
+    // already says so - whereas a switched-off radio needs them to do
+    // something. Promoting a deliberate pause to "worth a look" would be
+    // telling them to act when there is nothing to do.
+    val bandVerdict = if (listening.kind == ListeningKind.NOT_LISTENING && verdict == Verdict.CLEAR) {
         Verdict.WORTH_A_LOOK
     } else {
         verdict

@@ -1,17 +1,24 @@
 package com.katydid.app
 
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.wifi.WifiManager
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -35,6 +42,26 @@ class RadioScanState {
         internal set
 
     var wifiState by mutableStateOf(RadioAvailability.READY)
+        internal set
+
+    /**
+     * The platform refused the Bluetooth scan - `startScan` came back false or
+     * threw, or `onScanFailed` cleared the callback.
+     *
+     * Fed from the REAL return value of the scanner's start call, per window.
+     * [resolveListening] has accepted this since it was written but nothing
+     * ever passed it, so a refused scan read as a healthy "listening".
+     */
+    var bluetoothFailed by mutableStateOf(false)
+        internal set
+
+    /**
+     * The WiFi scan-complete receiver could not be registered.
+     *
+     * NOT fed from `requestScan()`: the platform throttles that to 4 calls per
+     * 2 minutes by design, so a refusal there is routine rather than a fault.
+     */
+    var wifiFailed by mutableStateOf(false)
         internal set
 
     /** Signature matches from both radios, strongest-at-discovery first. */
@@ -240,16 +267,55 @@ fun rememberRadioScan(
         onDispose { processOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Re-evaluated on every grant change so the UI stops asking once allowed.
-    // Results already in hand outrank the permission prediction: if a radio is
-    // demonstrably producing devices, the section must not still be showing a
-    // "Permission needed" button above the list it is filling.
+    // A RADIO BEING SWITCHED OFF HAS TO SHOW IMMEDIATELY.
+    //
+    // Availability is recomputed during composition, so without a nudge from
+    // the system nothing recomposes when the user pulls down the shade and
+    // kills Bluetooth - the screen went on saying "listening" over a dead
+    // radio until some unrelated state change happened to repaint it.
+    //
+    // Both broadcasts are protected system actions, so RECEIVER_NOT_EXPORTED
+    // is correct and no new permission is involved: this is a notification
+    // that a radio changed state, not access to anything.
+    var radioStateTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                // Any transition at all, including the intermediate TURNING_OFF
+                // and TURNING_ON states: a radio on its way down has already
+                // stopped delivering, and waiting for the terminal state would
+                // keep claiming to listen through it.
+                radioStateTick++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }.isSuccess
+        onDispose {
+            if (registered) {
+                runCatching { context.applicationContext.unregisterReceiver(receiver) }
+            }
+        }
+    }
+
+    // Re-evaluated on every grant change so the UI stops asking once allowed,
+    // and on every radio state change so switching one off lands at once.
     state.bluetoothState = resolveBluetoothAvailability(
         context = context,
         scanner = bluetooth,
         locationGranted = locationGranted,
         hasResults = state.bluetooth.isNotEmpty(),
         permissionTick = permissionTick,
+        radioStateTick = radioStateTick,
     )
     state.wifiState = resolveWifiAvailability(
         context = context,
@@ -257,12 +323,19 @@ fun rememberRadioScan(
         locationGranted = locationGranted,
         hasResults = state.wifi.isNotEmpty(),
         permissionTick = permissionTick,
+        radioStateTick = radioStateTick,
     )
 
-    // ONE listening signal for the whole app, derived from the radios.
+    // ONE listening signal for the whole app, derived from the radios - plus
+    // the refusals the scanners actually reported, and the deliberate pause.
     state.listening = resolveListening(
         bluetooth = state.bluetoothState,
         wifi = state.wifiState,
+        bluetoothFailed = state.bluetoothFailed,
+        wifiFailed = state.wifiFailed,
+        // A Deep scan holds the Bluetooth radio, so the live scan is stopped
+        // and must not go on calling itself "listening".
+        paused = paused,
     )
 
     val running = foreground && !paused
@@ -285,6 +358,10 @@ fun rememberRadioScan(
         if (!running || state.bluetoothState != RadioAvailability.READY) {
             bluetooth.stop()
             state.scanning = false
+            // We never asked, so nothing refused us. Leaving the flag set
+            // would read as "the Bluetooth scan was refused" over a radio
+            // that is merely switched off or paused.
+            state.bluetoothFailed = false
             return@LaunchedEffect
         }
 
@@ -310,14 +387,26 @@ fun rememberRadioScan(
                 // clear of the 5-starts-per-30-seconds limit that repeated
                 // restarts would trip.
                 while (true) {
-                    if (!bluetooth.isScanning) state.scanning = bluetooth.start(onDevice)
+                    if (!bluetooth.isScanning) {
+                        val started = bluetooth.start(onDevice)
+                        state.scanning = started
+                        state.bluetoothFailed = !started
+                    }
                     delay(Tuning.LOCATE_REARM_MS)
                 }
             }
             while (true) {
-                state.scanning = bluetooth.start(onDevice)
+                // THE REAL START RESULT. resolveListening has accepted a
+                // bluetoothFailed flag since it was written, but nothing ever
+                // passed it one - so a scan the platform refused outright
+                // still read as a healthy "listening".
+                val started = bluetooth.start(onDevice)
+                state.scanning = started
+                state.bluetoothFailed = !started
                 delay(Tuning.RADIO_SCAN_WINDOW_MS)
                 bluetooth.stop()
+                // Deliberately does NOT touch bluetoothFailed: this is the
+                // rest phase, which is not a refusal and is still listening.
                 state.scanning = false
                 delay(Tuning.RADIO_SCAN_REST_MS)
             }
@@ -326,6 +415,7 @@ fun rememberRadioScan(
             // must never leave a scan running.
             bluetooth.stop()
             state.scanning = false
+            state.bluetoothFailed = false
         }
     }
 
@@ -335,6 +425,7 @@ fun rememberRadioScan(
     LaunchedEffect(running, state.wifiState, locating) {
         if (!running || state.wifiState != RadioAvailability.READY) {
             wifi.stop()
+            state.wifiFailed = false
             return@LaunchedEffect
         }
 
@@ -369,13 +460,19 @@ fun rememberRadioScan(
         try {
             // Registers the scan-complete receiver and reads the cached list
             // immediately, so a throttled refresh still shows something.
-            wifi.start(onDevice)
+            //
+            // The real start result again. A failure here means we are not
+            // being told when scans complete, which is a genuine fault -
+            // unlike a throttled requestScan(), which is routine and is
+            // deliberately not treated as one.
+            state.wifiFailed = !wifi.start(onDevice)
             while (true) {
                 wifi.requestScan()
                 delay(interval)
             }
         } finally {
             wifi.stop()
+            state.wifiFailed = false
         }
     }
 
@@ -441,33 +538,58 @@ fun rememberRadioScan(
     return state
 }
 
+/**
+ * ## Why the radio state is checked BEFORE `hasResults`
+ *
+ * `hasResults` exists to beat the PERMISSION prediction: a radio that is
+ * demonstrably producing devices must not sit under a "Permission needed - tap
+ * to allow scanning" button while the list below it fills up.
+ *
+ * It was written above every other case, which quietly made it beat the
+ * radio-off check too. Switching WiFi or Bluetooth off leaves the last
+ * results on screen - they linger for RADIO_FORGET_MS, and the rows are not
+ * cleared at all until the next prune - so the app went on reporting READY,
+ * and therefore "listening", over a radio the user had just switched off. The
+ * one state the user can act on instantly was the one it hid.
+ *
+ * Results prove a scan WAS working. Only the radio can say whether it still
+ * is, so it is asked first.
+ */
 private fun resolveWifiAvailability(
     context: Context,
     scanner: WifiRadioScanner,
     locationGranted: Boolean,
     hasResults: Boolean,
     @Suppress("UNUSED_PARAMETER") permissionTick: Int,
-): RadioAvailability = when {
-    !scanner.isSupported -> RadioAvailability.UNSUPPORTED
-    // Access points in the list are proof the scan is working.
-    hasResults -> RadioAvailability.READY
-    !RadioPermissions.wifiUsable(context, locationGranted) -> RadioAvailability.NEEDS_PERMISSION
-    !scanner.isEnabled -> RadioAvailability.RADIO_OFF
-    else -> RadioAvailability.READY
-}
+    /** Read only to re-run this on a radio on/off broadcast. */
+    @Suppress("UNUSED_PARAMETER") radioStateTick: Int,
+): RadioAvailability = resolveRadioAvailability(
+    supported = scanner.isSupported,
+    // Off is off, whatever is still in the list.
+    enabled = scanner.isEnabled,
+    // Access points in the list are proof the scan is working - which beats
+    // the permission PREDICTION, and nothing else.
+    hasResults = hasResults,
+    permitted = RadioPermissions.wifiUsable(context, locationGranted),
+)
 
+/** See [resolveWifiAvailability] for why the radio state is checked first. */
 private fun resolveBluetoothAvailability(
     context: Context,
     scanner: BluetoothRadioScanner,
     locationGranted: Boolean,
     hasResults: Boolean,
     @Suppress("UNUSED_PARAMETER") permissionTick: Int,
-): RadioAvailability = when {
-    !scanner.isSupported -> RadioAvailability.UNSUPPORTED
+    /** Read only to re-run this on a radio on/off broadcast. */
+    @Suppress("UNUSED_PARAMETER") radioStateTick: Int,
+): RadioAvailability = resolveRadioAvailability(
+    supported = scanner.isSupported,
+    // Off is off. Body cameras are found over Bluetooth, so this is the one
+    // that mattered most: the app claimed to be listening for them with the
+    // radio dead.
+    enabled = scanner.isEnabled,
     // Devices in the list are proof the scan is working, whatever the
     // permission check predicted.
-    hasResults -> RadioAvailability.READY
-    !RadioPermissions.bluetoothUsable(context, locationGranted) -> RadioAvailability.NEEDS_PERMISSION
-    !scanner.isEnabled -> RadioAvailability.RADIO_OFF
-    else -> RadioAvailability.READY
-}
+    hasResults = hasResults,
+    permitted = RadioPermissions.bluetoothUsable(context, locationGranted),
+)

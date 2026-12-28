@@ -54,8 +54,15 @@ class WifiRadioScanner(context: Context) {
     /**
      * Starts listening for scan-complete broadcasts and reads whatever the
      * platform already has cached.
+     *
+     * @return false when the scan-complete receiver could not be registered,
+     *   which is the only genuine "the platform refused us" signal WiFi has.
+     *   Deliberately NOT derived from [requestScan]: that is throttled to 4
+     *   calls per 2 minutes by design, so a refused request is routine and
+     *   reporting it as a fault would put "the WiFi scan was refused" on
+     *   screen almost permanently while the cached list filled in happily.
      */
-    fun start(onDevice: (DetectedDevice) -> Unit) {
+    fun start(onDevice: (DetectedDevice) -> Unit): Boolean {
         if (receiver == null) {
             val created = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
@@ -77,6 +84,7 @@ class WifiRadioScanner(context: Context) {
         // Read the cached list straight away, so a throttled startScan still
         // shows something rather than an empty screen.
         readResults(onDevice)
+        return receiver != null
     }
 
     /**
