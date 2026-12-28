@@ -300,6 +300,27 @@ fun NearbyDevicesPanel(
         ScanTab.BLUETOOTH -> bluetooth
     }
 
+    // ONE listening signal, derived from the radios rather than from the duty
+    // cycle, feeding the chip, the subline and the icon.
+    //
+    // `scanning` is deliberately NOT consulted. It follows the 8 s on / 7 s
+    // off window, so using it made a healthy scan report itself as paused for
+    // seven seconds in every fifteen; removing that branch then produced an
+    // unconditional "Listening" that kept claiming to listen with Bluetooth
+    // switched off. The radios are what actually answer the question.
+    val listening = resolveListening(bluetoothState, wifiState)
+
+    // The icon and the band colour follow that same signal. A CLEAR verdict
+    // drawn while nothing is being received would put the neutral resting
+    // glyph over a screen that is deaf - the same false reassurance as the old
+    // green tick, just quieter. Promoted to WORTH_A_LOOK so it reads as
+    // something to act on, which it is: the user has to switch a radio back on.
+    val bandVerdict = if (!listening.listening && verdict == Verdict.CLEAR) {
+        Verdict.WORTH_A_LOOK
+    } else {
+        verdict
+    }
+
     val chips = buildList {
         add(
             when {
@@ -308,8 +329,15 @@ fun NearbyDevicesPanel(
                 // it is also the only visible confirmation that the long-press
                 // did anything.
                 stealth -> StatusChipSpec("stealth", ChipTone.RED)
-                scanning -> StatusChipSpec("scanning", ChipTone.GREEN)
-                else -> StatusChipSpec("paused", ChipTone.NEUTRAL)
+                else -> StatusChipSpec(
+                    listening.chipLabel,
+                    when (listening.kind) {
+                        // "listening" for the WHOLE cycle, rest phase included.
+                        ListeningKind.LISTENING -> ChipTone.GREEN
+                        ListeningKind.PARTIAL -> ChipTone.AMBER
+                        ListeningKind.NOT_LISTENING -> ChipTone.RED
+                    },
+                )
             },
         )
         add(
@@ -343,7 +371,7 @@ fun NearbyDevicesPanel(
         ) {
             item {
                 KatydidStatusBar(
-                    verdict = verdict,
+                    verdict = bandVerdict,
                     chips = chips,
                     onBadgeLongPress = onToggleStealth,
                 )
@@ -352,9 +380,13 @@ fun NearbyDevicesPanel(
 
             item {
                 VerdictBand(
-                    verdict = verdict,
-                    headline = verdictHeadline(verdict, liveFlagged.size, followingFlaggedCount),
-                    subline = verdictSubline(verdict, liveFlagged.size, scanning),
+                    verdict = bandVerdict,
+                    headline = if (!listening.listening) {
+                        "Not listening"
+                    } else {
+                        verdictHeadline(verdict, liveFlagged.size, followingFlaggedCount)
+                    },
+                    subline = verdictSubline(verdict, liveFlagged.size, listening),
                     onClick = if (verdict == Verdict.ALERT) onOpenFollowing else null,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -568,19 +600,15 @@ private fun verdictHeadline(verdict: Verdict, flaggedCount: Int, followingCount:
             if (followingCount == 1) "Something is following you" else "Things are following you"
     }
 
-private fun verdictSubline(verdict: Verdict, flaggedCount: Int, scanning: Boolean): String =
+private fun verdictSubline(
+    verdict: Verdict,
+    flaggedCount: Int,
+    listening: ListeningStatus,
+): String =
     when (verdict) {
-        // The caveat is unconditional on purpose.
-        //
-        // This used to flip to "Scanning is paused" whenever `scanning` was
-        // false, but that flag follows the 8 s on / 7 s off duty cycle - so a
-        // perfectly healthy scan announced itself as paused for seven seconds
-        // in every fifteen, and the owner read it as the app having stopped.
-        // Saying "paused" truthfully needs a signal for "scanning has really
-        // stopped", which does not exist yet; until it does, this says the one
-        // thing that is true in both halves of the cycle.
-        Verdict.CLEAR ->
-            "Listening. Some devices stay silent or can't be identified."
+        // Straight from the one listening signal, which already knows whether
+        // both radios are usable, one is, or neither - and says which.
+        Verdict.CLEAR -> listening.message
 
         Verdict.WORTH_A_LOOK ->
             if (flaggedCount == 1) {
