@@ -221,6 +221,10 @@ class BluetoothRadioScanner(private val context: Context) {
         // one advertisement, which would put a match and a label at odds.
         val addressKind = bluetoothAddressKind(result)
 
+        // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
+        // here because the ScanRecord does not survive into the device list.
+        val remoteId = parseRemoteId(record)
+
         val device = DetectedDevice(
             key = "bt:$address",
             kind = RadioKind.BLUETOOTH,
@@ -238,21 +242,26 @@ class BluetoothRadioScanner(private val context: Context) {
             // legal IEEE registrations. When the platform states the type,
             // the registry is consulted directly and those 48 become
             // reachable over Bluetooth.
-            match = Signatures.matchBluetooth(
-                record,
-                advertised,
-                address,
-                addressKind,
-            ),
+            // A decoded Remote ID payload outranks a maker lookup: the row is
+            // labelled a drone on Scan, the same label the WiFi side uses, so
+            // one aircraft heard on both radios reads as one thing.
+            match = if (remoteId.isNotEmpty()) {
+                Signatures.droneRemoteId(RadioKind.BLUETOOTH)
+            } else {
+                Signatures.matchBluetooth(
+                    record,
+                    advertised,
+                    address,
+                    addressKind,
+                )
+            },
             // Shown on the detail page as Public / Random / Not reported. This
             // is the platform's answer only - the bit heuristic that stands in
             // for matching is never displayed, because a printed guess reads
             // exactly like a measurement.
             addressKind = addressKind,
             lastSeenElapsed = SystemClock.elapsedRealtime(),
-            // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
-            // here because the ScanRecord does not survive into the device list.
-            remoteId = parseRemoteId(record),
+            remoteId = remoteId,
         )
         main.post { onDevice(device) }
     }

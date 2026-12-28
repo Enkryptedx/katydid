@@ -51,6 +51,42 @@ object DroneRemoteId {
     /** AD Application Code 0x0D = Open Drone ID, the first service-data byte. */
     const val APP_CODE = 0x0D
 
+    /**
+     * The WiFi Beacon transport: IEEE 802.11 Vendor Specific information
+     * element, element ID 221 (0xDD).
+     *
+     * Layout of the element BODY, which is what Android's
+     * `ScanResult.InformationElement.getBytes()` hands back (the ID and length
+     * octets are already stripped):
+     *
+     * ```
+     * [0..2]  OUI FA:0B:BC          (ASD-STAN)
+     * [3]     OUI type 0x0D         (Open Drone ID)
+     * [4]     message counter
+     * [5..]   message pack          (or a single 25-byte message)
+     * ```
+     *
+     * Verified against the Apache-2.0 reference implementation before this
+     * was written, in two places:
+     *
+     * - `opendroneid-core-c`, `libopendroneid/wifi.c`,
+     *   `odid_wifi_build_message_pack_beacon_frame()`: `asd_stan_oui[3] =
+     *   { 0xFA, 0x0B, 0xBC }`, `vendor->element_id = IEEE80211_ELEMID_VENDOR`
+     *   (0xDD), `vendor->oui_type = 0x0D`, then a one-byte
+     *   `ODID_service_info.message_counter`, then `odid_message_build_pack()`.
+     * - `receiver-android`, `.../bluetooth/WiFiBeaconScanner.java`:
+     *   `DRI_CID = {0xFA, 0x0B, 0xBC}`, `VendorTypeValue = 0x0D`,
+     *   `DriStartByteOffset = 4` (the counter), and it reads only elements
+     *   whose `getId() == 221`.
+     *
+     * Bytes 3 onward are therefore the same `[application code][counter]
+     * [message area]` shape as the Bluetooth service data, so one decoder
+     * serves both transports.
+     */
+    const val WIFI_VENDOR_ELEMENT_ID = 221
+    val WIFI_OUI: ByteArray = byteArrayOf(0xFA.toByte(), 0x0B, 0xBC.toByte())
+    const val WIFI_OUI_TYPE = 0x0D
+
     /** Every ASTM message is exactly 25 bytes. */
     const val MESSAGE_SIZE = 25
 
@@ -91,6 +127,27 @@ object DroneRemoteId {
         // data[1] is the message counter; it carries no information about the
         // drone and is deliberately ignored rather than surfaced.
         return parseMessageArea(data, 2)
+    }
+
+    /**
+     * Parses the body of a WiFi vendor-specific information element.
+     *
+     * Returns empty for every element that is not an Open Drone ID one - a
+     * different OUI, a different OUI type, or too short to hold a single
+     * message - and for anything the message decoder rejects. Every length is
+     * checked before it is read; a malformed element must never become a
+     * drone on the map.
+     */
+    fun parseWifiVendorElement(body: ByteArray?): List<RemoteIdMessage> {
+        if (body == null) return emptyList()
+        // OUI (3) + type (1) + counter (1) + at least one message.
+        if (body.size < 5 + MESSAGE_SIZE) return emptyList()
+        if (body[0] != WIFI_OUI[0] || body[1] != WIFI_OUI[1] || body[2] != WIFI_OUI[2]) {
+            return emptyList()
+        }
+        if ((body[3].toInt() and 0xFF) != WIFI_OUI_TYPE) return emptyList()
+        // body[4] is the message counter: ignored, as on Bluetooth.
+        return parseMessageArea(body, 5)
     }
 
     /**
@@ -410,6 +467,16 @@ object RemoteIdFrames {
      */
     fun bluetoothServiceData(messageArea: ByteArray, counter: Int = 0): ByteArray =
         byteArrayOf(DroneRemoteId.APP_CODE.toByte(), counter.toByte()) + messageArea
+
+    /**
+     * The body of a WiFi Beacon vendor element (ID 221) as Android hands it
+     * to the app: OUI, OUI type, counter, then the message (or pack). See
+     * [DroneRemoteId.WIFI_VENDOR_ELEMENT_ID] for the reference it mirrors.
+     */
+    fun wifiVendorElement(messageArea: ByteArray, counter: Int = 0): ByteArray =
+        DroneRemoteId.WIFI_OUI +
+            byteArrayOf(DroneRemoteId.WIFI_OUI_TYPE.toByte(), counter.toByte()) +
+            messageArea
 }
 
 /** One decoded Remote ID message. */
@@ -465,8 +532,26 @@ data class DroneSighting(
     val operatorLocationType: Int? = null,
     val rssi: Int? = null,
     val lastSeenElapsed: Long = 0L,
-    /** Which radio carried it, so the UI can say. */
+    /** Heard in a WiFi beacon at least once, so the UI can say. */
     val viaWifi: Boolean = false,
+    /** Heard in a Bluetooth advertisement at least once. */
+    val viaBluetooth: Boolean = false,
+    /**
+     * When the last WiFi beacon for this drone was read.
+     *
+     * Kept apart from [lastSeenElapsed] because WiFi scans complete roughly
+     * every 35 s, so a position that arrived over WiFi can be that old while
+     * the Bluetooth side is fresh - and the card shows the age rather than
+     * letting a half-minute-old fix read as live.
+     */
+    val wifiLastSeenElapsed: Long? = null,
+    /**
+     * When the last Location message arrived over WiFi, null if the drone's
+     * position has only ever come over Bluetooth.
+     */
+    val wifiPositionElapsed: Long? = null,
+    /** A Test drone frame: labelled as such everywhere, never logged. */
+    val isTest: Boolean = false,
 ) {
     val shortId: String get() = key.takeLast(5)
 

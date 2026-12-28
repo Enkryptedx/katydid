@@ -4,7 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
@@ -26,8 +28,11 @@ import androidx.core.content.ContextCompat
  *
  * ## What is read from each result
  *
- * SSID, BSSID, RSSI and frequency. Nothing else is read, and none of it is
- * written anywhere - see [RadioDeviceStore].
+ * SSID, BSSID, RSSI and frequency - and, on API 30+, the beacon's information
+ * elements, looked at for exactly one thing: the ASTM F3411 Remote ID vendor
+ * element a drone puts in its beacon (see [DroneRemoteId.WIFI_VENDOR_ELEMENT_ID]).
+ * Every other element is skipped unread. None of it is written anywhere - see
+ * [RadioDeviceStore].
  *
  * ## Throttling
  *
@@ -114,6 +119,7 @@ class WifiRadioScanner(context: Context) {
             @Suppress("DEPRECATION")
             val rawSsid = result.SSID
             val ssid = rawSsid?.trim()?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
+            val remoteId = parseRemoteId(result)
 
             onDevice(
                 DetectedDevice(
@@ -125,11 +131,47 @@ class WifiRadioScanner(context: Context) {
                     name = ssid ?: "(hidden network)",
                     rssi = result.level,
                     channel = Signatures.channelForFrequency(result.frequency),
-                    match = Signatures.matchWifi(ssid, bssid),
+                    // A beacon that decoded as Remote ID is a drone, whatever
+                    // its BSSID prefix or SSID would otherwise have suggested:
+                    // the decoded standard outranks a maker lookup.
+                    match = if (remoteId.isNotEmpty()) {
+                        Signatures.droneRemoteId(RadioKind.WIFI)
+                    } else {
+                        Signatures.matchWifi(ssid, bssid)
+                    },
                     lastSeenElapsed = now,
+                    remoteId = remoteId,
                 ),
             )
         }
+    }
+
+    /**
+     * Pulls ASTM Remote ID out of the beacon's vendor-specific elements.
+     *
+     * `ScanResult.getInformationElements()` arrived in API 30; below that the
+     * platform exposes no beacon element to an app and this returns empty, so
+     * a WiFi-only drone is not reachable on Android 10 and under - which the
+     * drone card states. Only elements with ID 221 are even looked at, and
+     * [DroneRemoteId.parseWifiVendorElement] rejects every OUI but the ASD-STAN
+     * one, so the cost for the overwhelming majority of access points is an
+     * ID comparison per element.
+     *
+     * `getBytes()` returns a read-only buffer; it is copied out once so the
+     * decoder can index a plain array with every length checked.
+     */
+    private fun parseRemoteId(result: ScanResult): List<RemoteIdMessage> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        val elements = runCatching { result.informationElements }.getOrNull() ?: return emptyList()
+        for (element in elements) {
+            if (element == null || element.id != DroneRemoteId.WIFI_VENDOR_ELEMENT_ID) continue
+            val buffer = runCatching { element.bytes }.getOrNull() ?: continue
+            val body = ByteArray(buffer.remaining())
+            buffer.get(body)
+            val messages = DroneRemoteId.parseWifiVendorElement(body)
+            if (messages.isNotEmpty()) return messages
+        }
+        return emptyList()
     }
 
     fun stop() {

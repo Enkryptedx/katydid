@@ -108,11 +108,43 @@ fun wifiNote(supported: Boolean): String = if (supported) {
 }
 
 /**
+ * Folds one sighting into the record held for its radio address.
+ *
+ * Pure, so the transport bookkeeping is testable: which radios have carried
+ * this drone, when WiFi last spoke, and when a WiFi Location message last
+ * moved the position - the number the card shows as "position Ns old".
+ */
+internal fun foldSighting(existing: DroneSighting?, device: DetectedDevice, now: Long): DroneSighting {
+    var sighting = existing ?: DroneSighting(key = device.key)
+    for (message in device.remoteId) {
+        sighting = sighting.with(message)
+    }
+    val wifi = device.kind == RadioKind.WIFI
+    val carriedPosition = device.remoteId.any { it is RemoteIdMessage.Location }
+    return sighting.copy(
+        rssi = device.rssi,
+        lastSeenElapsed = now,
+        viaWifi = sighting.viaWifi || wifi,
+        viaBluetooth = sighting.viaBluetooth || !wifi,
+        wifiLastSeenElapsed = if (wifi) now else sighting.wifiLastSeenElapsed,
+        // A Bluetooth Location message supersedes the WiFi age: the position
+        // on screen is then the fresh one, and saying it is 30 s old would be
+        // the opposite lie.
+        wifiPositionElapsed = when {
+            carriedPosition && wifi -> now
+            carriedPosition -> null
+            else -> sighting.wifiPositionElapsed
+        },
+        isTest = sighting.isTest || device.isTest,
+    )
+}
+
+/**
  * Collects Remote ID messages off the live sighting stream.
  *
- * No new scan and no new permission: Remote ID rides in ordinary BLE
- * advertisements that the existing scan already receives, so this is pure
- * parsing of bytes already in hand.
+ * No new scan and no new permission: Remote ID rides in the ordinary BLE
+ * advertisements and WiFi beacons the existing scans already receive, so this
+ * is pure parsing of bytes already in hand.
  */
 @Composable
 fun rememberDroneWatch(): DroneWatchState {
@@ -128,12 +160,7 @@ fun rememberDroneWatch(): DroneWatchState {
     state.sink = offer@{ device ->
         if (device.remoteId.isEmpty()) return@offer
         val now = SystemClock.elapsedRealtime()
-        var sighting = byKey[device.key] ?: DroneSighting(key = device.key)
-        for (message in device.remoteId) {
-            sighting = sighting.with(message)
-        }
-        sighting = sighting.copy(rssi = device.rssi, lastSeenElapsed = now)
-        byKey[device.key] = sighting
+        byKey[device.key] = foldSighting(byKey[device.key], device, now)
 
         // Drop anything not heard for the same window the device lists use, so
         // a drone that has flown out of range stops being listed as present.

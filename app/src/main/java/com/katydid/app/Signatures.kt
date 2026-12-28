@@ -959,6 +959,29 @@ object Signatures {
         return OUI_SIGNATURES_BT[prefix]
     }
 
+    /**
+     * The row label for a device heard broadcasting ASTM F3411 Remote ID.
+     *
+     * Not a signature lookup: the evidence is the decoded standard itself,
+     * which is as strong as a passive match gets - and it is the drone's own
+     * self-report, so the label says what was heard, not what was verified.
+     * Informational: the family never alerts, never flags, never buzzes. The
+     * same label on both radios is what lets a drone heard on Bluetooth and
+     * WiFi read as one thing on the Scan list and on the drone card.
+     */
+    fun droneRemoteId(kind: RadioKind): SignatureMatch = SignatureMatch(
+        label = SignatureCategory.DRONE_REMOTE_ID.label,
+        evidence = when (kind) {
+            RadioKind.BLUETOOTH -> "Bluetooth LE advertisement carries ASTM F3411 Remote ID service data (UUID 0xFFFA)"
+            RadioKind.WIFI -> "WiFi beacon carries the ASTM F3411 Remote ID vendor element (OUI FA:0B:BC)"
+        },
+        // A drone announcing itself under an open standard is the opposite of
+        // covert; it is listed, not flagged.
+        surveillance = false,
+        category = SignatureCategory.DRONE_REMOTE_ID,
+        tier = ConfidenceTier.STRONG,
+    )
+
     fun matchWifi(ssid: String?, bssid: String?): SignatureMatch? {
         val prefix = bssid
             ?.replace(":", "")
