@@ -16,6 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
+import android.graphics.ColorMatrix as AndroidColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -261,6 +263,39 @@ internal class MapZoomControls {
  * there.
  */
 private enum class MainView { MAP, NEARBY, FOLLOWING }
+
+/**
+ * The darkening filter applied to the old map's tiles at night.
+ *
+ * Kept as a lazily-built singleton because a `ColorMatrixColorFilter` is an
+ * immutable native object: rebuilding one per recomposition would allocate on
+ * every frame of a pan for a value that never changes.
+ *
+ * [NIGHT_TILE_BRIGHTNESS] is the one number here worth arguing about. It is a
+ * straight multiply on all three channels, so it preserves the tiles' internal
+ * contrast - roads still read against land, water still reads against both -
+ * while taking the sheet of paper-white down to something a dark-adapted eye
+ * can look at. Low enough and the map stops being usable; the value below keeps
+ * major roads visible at arm's length in a dark car.
+ */
+private object NightTiles {
+
+    /** Multiplier on every channel of a map tile at night. */
+    const val NIGHT_TILE_BRIGHTNESS = 0.42f
+
+    val DARKEN: ColorMatrixColorFilter by lazy {
+        ColorMatrixColorFilter(
+            AndroidColorMatrix(
+                floatArrayOf(
+                    NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f, 0f,
+                    0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f,
+                    0f, 0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+    }
+}
 
 /**
  * Owns night mode for the whole app: reads it, remembers it, applies it.
@@ -2072,6 +2107,7 @@ private fun OsmMap(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current.density
+    val night = LocalNightMode.current.enabled
     val currentOnLocation by rememberUpdatedState(onLocation)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnBounds by rememberUpdatedState(onBounds)
@@ -2169,6 +2205,29 @@ private fun OsmMap(
                 }
             },
         )
+    }
+
+    // The old map goes dark at night too, because it is still the DEFAULT -
+    // the MapLibre map is behind a test switch that is off on every launch, so
+    // "the night map" that almost every user will actually see is this one.
+    //
+    // Darkened, not reddened. osmdroid draws into the ordinary view canvas, so
+    // it is inside the app-wide night filter's layer and is already being
+    // collapsed to red along with everything else. What the filter cannot fix
+    // is that an OpenStreetMap basemap is paper-white: run that through a
+    // luminance filter and you get a bright salmon sheet, which is the glare
+    // night mode exists to remove. So the tiles are dimmed BEFORE the filter
+    // sees them, and the filter supplies the hue.
+    //
+    // On the tiles overlay only. The camera dots and the location dot are drawn
+    // by our own overlays above it and are left at full strength: they are the
+    // signal, and the point of dimming the basemap is to let them stand out
+    // from it rather than to dim everything equally.
+    LaunchedEffect(mapView, night) {
+        mapView.overlayManager.tilesOverlay?.setColorFilter(
+            if (night) NightTiles.DARKEN else null,
+        )
+        mapView.invalidate()
     }
 
     // Hand the Compose zoom buttons something to call. Cleared on dispose so a

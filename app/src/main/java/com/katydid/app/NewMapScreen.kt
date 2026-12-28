@@ -1,6 +1,7 @@
 package com.katydid.app
 
 import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
 import android.graphics.PointF
 import android.graphics.RectF
 import android.location.Location
@@ -36,6 +37,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import com.katydid.app.design.LocalNightMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -44,6 +46,7 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.PropertyValue
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
@@ -89,6 +92,44 @@ object NewMap {
 
     /** Layer the camera layers are inserted below, so labels stay on top. */
     const val PLACES_LAYER = "us-places"
+
+    /** The two basemap styles. Same sources, same layer ids, same order. */
+    const val STYLE_DAY = "asset://style-app.json"
+    const val STYLE_NIGHT = "asset://style-app-night.json"
+
+    /**
+     * Which style to load.
+     *
+     * The night style is a real STYLE, not a filter over the day one. MapLibre
+     * renders to a surface, outside the view hierarchy's draw pass, so the
+     * app-wide night filter cannot reach it - a filtered Compose tree with an
+     * unfiltered bright map in the middle of it is what "apply the filter at
+     * the root" would have produced here.
+     */
+    fun styleUri(night: Boolean): String = if (night) STYLE_NIGHT else STYLE_DAY
+
+    /**
+     * How far the camera pins and the location dot are dimmed at night.
+     *
+     * They are drawn by MapLibre from colour literals, so they do not go
+     * through the night filter either. Dimming rather than recolouring: the
+     * pins must keep telling the kinds apart, and the dataset's own colours are
+     * what do that.
+     */
+    const val NIGHT_PIN_OPACITY = 0.55f
+
+    /** Opacity of the saved raster tiles at night. */
+    const val NIGHT_RASTER_OPACITY = 0.38f
+
+    /** How far the saved tiles' brightness is pulled down at night. */
+    const val NIGHT_RASTER_BRIGHTNESS_MAX = 0.42f
+
+    /** Saved tiles are desaturated toward the red basemap at night. */
+    const val NIGHT_RASTER_SATURATION = -0.55f
+
+    /** The dot at night: a dim red rather than a bright blue beacon. */
+    const val ME_LIVE_NIGHT = "#C2434B"
+    const val ME_STALE_NIGHT = "#6B4A4D"
 
     /**
      * Below this zoom the per-kind bubbles are replaced by ONE combined
@@ -136,6 +177,60 @@ object NewMap {
     fun clusterLayer(kind: CameraKind) = "cam-${kind.name}-cluster"
     fun countLayer(kind: CameraKind) = "cam-${kind.name}-count"
     fun pointLayer(kind: CameraKind) = "cam-${kind.name}-point"
+
+    /** The combined source's own two layers. */
+    const val ALL_CLUSTER_LAYER = "cam-all-cluster"
+    const val ALL_COUNT_LAYER = "cam-all-count"
+
+    /**
+     * Every layer the app adds to the basemap, in no particular order.
+     *
+     * Enumerated once, here, because "re-add every source and layer after the
+     * style swap" is only checkable against a list of what there is. A layer
+     * added without being named here is a layer nothing will notice the loss
+     * of - which is the failure mode a style swap has.
+     */
+    fun appLayerIds(): List<String> = buildList {
+        add(ALL_CLUSTER_LAYER)
+        add(ALL_COUNT_LAYER)
+        add(ALL_POINT_LAYER)
+        for (kind in CameraKind.entries) {
+            add(clusterLayer(kind))
+            add(countLayer(kind))
+            add(pointLayer(kind))
+        }
+        add(ME_ACCURACY_LAYER)
+        add(ME_DOT_LAYER)
+        add(SAVED_RASTER_LAYER)
+    }
+
+    /** Every source the app adds. */
+    fun appSourceIds(): List<String> = buildList {
+        add(ALL_SOURCE)
+        for (kind in CameraKind.entries) add(sourceId(kind))
+        add(ME_SOURCE)
+        add(SAVED_SOURCE)
+    }
+
+    /** The saved-tile raster, which predates the per-kind naming scheme. */
+    const val SAVED_SOURCE = "saved-tiles"
+    const val SAVED_RASTER_LAYER = "saved-raster"
+
+    /** The camera circle layers, which are the ones dimmed at night. */
+    fun pinLayerIds(): List<String> = buildList {
+        add(ALL_CLUSTER_LAYER)
+        add(ALL_POINT_LAYER)
+        for (kind in CameraKind.entries) {
+            add(clusterLayer(kind))
+            add(pointLayer(kind))
+        }
+    }
+
+    /** The count labels drawn on top of the cluster bubbles. */
+    fun countLayerIds(): List<String> = buildList {
+        add(ALL_COUNT_LAYER)
+        for (kind in CameraKind.entries) add(countLayer(kind))
+    }
 
     /** Per-kind cluster property name on the combined source. */
     fun clusterCountProperty(kind: CameraKind) = "n_${kind.name}"
@@ -445,6 +540,7 @@ internal fun NewMapScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val night = LocalNightMode.current.enabled
 
     // Before ANY MapView exists. With ACCESS_NETWORK_STATE present in this app
     // the library would not crash, but the point is that it must never ask the
@@ -452,7 +548,19 @@ internal fun NewMapScreen(
     val mapView = remember {
         MapLibre.getInstance(context)
         MapLibre.setConnected(false)
-        MapView(context)
+        MapView(context).apply {
+            // What MapLibre shows BEFORE a style has loaded, and between a
+            // style being discarded and the next one being ready. The default
+            // is near-white, which is a full-screen white flash on every launch
+            // and on every day/night swap - on a dark-adapted eye that is the
+            // single worst frame the app can draw, and it lands exactly when
+            // the user has just asked for less light.
+            //
+            // Black, not the night basemap's colour: it is also what shows
+            // behind a DAY style while that loads, and black reads as "not
+            // drawn yet" in both modes rather than as a wrong-coloured map.
+            setBackgroundColor(AndroidColor.BLACK)
+        }
     }
 
     var libreMap by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -618,10 +726,10 @@ internal fun NewMapScreen(
                 // camera actually moves, so without this the first viewport is
                 // never reported and the pill stays blank until the user pans.
                 publish()
-                map.setStyle(Style.Builder().fromUri("asset://style-app.json")) { style ->
-                    styleRef = style
-                    addSavedAreaRaster(style, context.filesDir)
-                }
+                // The style is NOT loaded here any more. It is loaded by the
+                // effect below, keyed on night mode, so the first load and
+                // every later swap go down exactly one code path - see the
+                // comment there for why that matters.
                 val slopPx = NewMap.TAP_SLOP_DP * context.resources.displayMetrics.density
                 map.addOnMapClickListener { point ->
                     val screen = map.projection.toScreenLocation(point)
@@ -652,12 +760,47 @@ internal fun NewMapScreen(
         modifier = modifier,
     )
 
+    // ---- the basemap style, day or night --------------------------------
+    //
+    // ONE path for the first load and for every swap. Loading the style in the
+    // map factory and swapping it somewhere else would be two code paths that
+    // have to agree about what gets re-added afterwards, and the second one is
+    // where everything goes missing: a MapLibre style swap discards EVERY
+    // source and layer the app added - all seven camera sources, the combined
+    // source, the cluster and point layers, the accuracy ring, the location
+    // dot and the saved-tile raster. Nothing survives it.
+    //
+    // What makes that safe here is that all of those are added by effects keyed
+    // on `styleRef`, so publishing a new style re-runs every one of them. The
+    // ordering is deliberate:
+    //
+    //  1. styleRef = null, so an effect mid-flight sees the style it captured
+    //     is no longer current and drops its results rather than writing them
+    //     into a style that is being torn down.
+    //  2. the raster is re-added inside the load callback, before publication,
+    //     because the layers the app inserts are positioned relative to the
+    //     style's OWN layers and those only exist once it has loaded.
+    //  3. styleRef = style last. That single assignment is what re-adds the
+    //     cameras, the filters, the dot and the ring.
+    //
+    // `sourceIndex` is republished by the camera effect in the same breath as
+    // the data, so a tap after a swap can never read row numbers against a
+    // dataset the new sources were not built from.
+    LaunchedEffect(libreMap, night) {
+        val map = libreMap ?: return@LaunchedEffect
+        styleRef = null
+        map.setStyle(Style.Builder().fromUri(NewMap.styleUri(night))) { style ->
+            addSavedAreaRaster(style, context.filesDir, night)
+            styleRef = style
+        }
+    }
+
     // ---- the user's own position ---------------------------------------
     //
     // Our own layer, fed by the shared location. Deliberately NOT
     // LocationComponent: its default engine pulls in Play Services location,
     // which this app does not ship and must not start shipping for a dot.
-    LaunchedEffect(styleRef, userLocation, fixAgeMs) {
+    LaunchedEffect(styleRef, userLocation, fixAgeMs, night) {
         val style = styleRef ?: return@LaunchedEffect
         val json = meGeoJson(userLocation)
         val source = style.getSource(NewMap.ME_SOURCE) as? GeoJsonSource
@@ -676,7 +819,12 @@ internal fun NewMapScreen(
                 CircleLayer(NewMap.ME_DOT_LAYER, NewMap.ME_SOURCE).withProperties(
                     PropertyFactory.circleColor(NewMap.ME_LIVE),
                     PropertyFactory.circleRadius(Tuning.LOCATION_DOT_RADIUS_DP),
-                    PropertyFactory.circleStrokeColor("#FFFFFF"),
+                    // A white ring on a night map is the brightest pixel on
+                    // the screen, and it is around the one thing the user
+                    // already knows the position of.
+                    PropertyFactory.circleStrokeColor(
+                        if (night) "#2A1013" else "#FFFFFF",
+                    ),
                     PropertyFactory.circleStrokeWidth(Tuning.LOCATION_DOT_OUTLINE_DP),
                 ).withFilter(Expression.not(Expression.has("ring"))),
                 NewMap.PLACES_LAYER,
@@ -688,9 +836,19 @@ internal fun NewMapScreen(
         // most trusted thing on the screen, and a confident blue dot on a
         // position the phone stopped updating is a lie told in colour.
         val stale = fixAgeMs != null && fixAgeMs > Tuning.FIX_STALE_AFTER_MS
-        val tint = if (stale) NewMap.ME_STALE else NewMap.ME_LIVE
-        (style.getLayer(NewMap.ME_DOT_LAYER) as? CircleLayer)
-            ?.setProperties(PropertyFactory.circleColor(tint))
+        val tint = when {
+            night && stale -> NewMap.ME_STALE_NIGHT
+            night -> NewMap.ME_LIVE_NIGHT
+            stale -> NewMap.ME_STALE
+            else -> NewMap.ME_LIVE
+        }
+        // The stale/live distinction is kept at night, not flattened: a
+        // confident dot on a position the phone stopped updating is a lie told
+        // in colour, and it is still a lie in red.
+        (style.getLayer(NewMap.ME_DOT_LAYER) as? CircleLayer)?.setProperties(
+            PropertyFactory.circleColor(tint),
+            PropertyFactory.circleOpacity(if (night) NewMap.NIGHT_PIN_OPACITY else 1f),
+        )
         (style.getLayer(NewMap.ME_ACCURACY_LAYER) as? FillLayer)
             ?.setProperties(PropertyFactory.fillColor(tint))
     }
@@ -770,22 +928,30 @@ internal fun NewMapScreen(
         // numbers against a dataset the sources were not built from.
         sourceIndex.value = data
         applyFilters(style, enabled)
+        applyNightDimming(style, night)
     }
 
     // Filters: visibility per kind, and the combined bubble's sum expression.
-    LaunchedEffect(styleRef, enabled, index) {
+    //
+    // Keyed on night as well, so the dimming is re-applied after a swap even if
+    // the dataset has not changed - a style loaded while the camera data was
+    // already in hand would otherwise come up at full brightness.
+    LaunchedEffect(styleRef, enabled, index, night) {
         val style = styleRef ?: return@LaunchedEffect
         applyFilters(style, enabled)
+        applyNightDimming(style, night)
     }
 
     // A newly saved area has to appear without restarting the app.
-    LaunchedEffect(styleRef, savedRevision) {
+    LaunchedEffect(styleRef, savedRevision, night) {
         val style = styleRef ?: return@LaunchedEffect
-        (style.getSource("saved-tiles") as? RasterSource)?.let {
+        (style.getSource(NewMap.SAVED_SOURCE) as? RasterSource)?.let {
             // Raster tiles are keyed by path; MapLibre re-reads them when the
             // layer is toggled, which is cheaper than rebuilding the source.
-            style.getLayer("saved-raster")?.setProperties(PropertyFactory.visibility("none"))
-            style.getLayer("saved-raster")?.setProperties(PropertyFactory.visibility("visible"))
+            val layer = style.getLayer(NewMap.SAVED_RASTER_LAYER)
+            layer?.setProperties(PropertyFactory.visibility("none"))
+            layer?.setProperties(PropertyFactory.visibility("visible"))
+            applyNightDimming(style, night)
         }
     }
 }
@@ -799,8 +965,8 @@ internal fun NewMapScreen(
  * upgrade keep showing the areas somebody saved before the move instead of
  * silently losing them. Nothing is deleted or converted.
  */
-private fun addSavedAreaRaster(style: Style, filesDir: File) {
-    if (style.getSource("saved-tiles") != null) return
+private fun addSavedAreaRaster(style: Style, filesDir: File, night: Boolean) {
+    if (style.getSource(NewMap.SAVED_SOURCE) != null) return
     val dir = File(filesDir, MapTiles.SAVED_DIR)
     val template = "file://${dir.absolutePath}/{z}/{x}/{y}${MapTiles.SAVED_EXT}"
     // TileSet is a Kotlin class, so these are properties - setScheme(...) is
@@ -810,14 +976,74 @@ private fun addSavedAreaRaster(style: Style, filesDir: File) {
         minZoom = MapTiles.SAVED_MIN_ZOOM.toFloat()
         maxZoom = MapTiles.SAVED_MAX_ZOOM.toFloat()
     }
-    style.addSource(RasterSource("saved-tiles", tileSet, 256))
+    style.addSource(RasterSource(NewMap.SAVED_SOURCE, tileSet, 256))
     // Above the coarse overview, below the labels: a saved city covers the
     // rough base but never hides a place name.
     style.addLayerBelow(
-        RasterLayer("saved-raster", "saved-tiles")
-            .withProperties(PropertyFactory.rasterOpacity(1.0f)),
+        RasterLayer(NewMap.SAVED_RASTER_LAYER, NewMap.SAVED_SOURCE)
+            .withProperties(*savedRasterNightProperties(night)),
         NewMap.PLACES_LAYER,
     )
+}
+
+/**
+ * How the saved street tiles are drawn, day or night.
+ *
+ * These are ordinary OpenStreetMap PNGs - a bright paper-white basemap - and
+ * they are the one thing on this map that is not drawn from the style. Left
+ * alone at night they would punch a glaring white rectangle through a dark red
+ * map, exactly over the area the user cares most about, which is the one place
+ * they saved.
+ *
+ * Three properties rather than opacity alone: opacity fades the tiles toward
+ * the background and keeps their internal contrast, brightness pulls the whole
+ * range down, and saturation drags their blues and greens toward the red the
+ * rest of the map is in. Dropping only the opacity leaves a pale grey haze
+ * that still reads as "a light patch".
+ */
+private fun savedRasterNightProperties(night: Boolean): Array<PropertyValue<*>> = if (night) {
+    arrayOf(
+        PropertyFactory.rasterOpacity(NewMap.NIGHT_RASTER_OPACITY),
+        PropertyFactory.rasterBrightnessMax(NewMap.NIGHT_RASTER_BRIGHTNESS_MAX),
+        PropertyFactory.rasterSaturation(NewMap.NIGHT_RASTER_SATURATION),
+    )
+} else {
+    arrayOf(
+        PropertyFactory.rasterOpacity(1.0f),
+        PropertyFactory.rasterBrightnessMax(1.0f),
+        PropertyFactory.rasterSaturation(0f),
+    )
+}
+
+/**
+ * Dims the camera pins and their count labels at night.
+ *
+ * MapLibre draws these from colour literals the dataset's own palette fixes, so
+ * the app-wide night filter never sees them - a surface renders outside the
+ * view hierarchy's draw pass. Without this the pins stay at full brightness on
+ * a dark red map: a field of bright blue and orange dots, which is both the
+ * glare night mode exists to remove and a loss of the ordering the mode is
+ * built on.
+ *
+ * Dimmed, not recoloured. The pin colours are what tell a plate reader from a
+ * speed camera, and collapsing them to one red would take that away on the one
+ * screen whose job is to show it.
+ */
+private fun applyNightDimming(style: Style, night: Boolean) {
+    val opacity = if (night) NewMap.NIGHT_PIN_OPACITY else 1f
+    for (id in NewMap.pinLayerIds()) {
+        (style.getLayer(id) as? CircleLayer)?.setProperties(
+            PropertyFactory.circleOpacity(opacity),
+            PropertyFactory.circleStrokeOpacity(opacity),
+        )
+    }
+    for (id in NewMap.countLayerIds()) {
+        (style.getLayer(id) as? SymbolLayer)?.setProperties(
+            PropertyFactory.textOpacity(opacity),
+        )
+    }
+    (style.getLayer(NewMap.SAVED_RASTER_LAYER) as? RasterLayer)
+        ?.setProperties(*savedRasterNightProperties(night))
 }
 
 /**
