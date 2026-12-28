@@ -31,22 +31,39 @@ data class RadioAlertBanner(
 )
 
 /**
- * How long the banner stays up after the alert fires.
+ * How long the banner stays up after the device was LAST HEARD.
  *
- * At least 30 s, because the alert that prompted it may have happened while
- * the phone was in a cup holder. A banner that vanishes before the driver
+ * Measured from the last advertisement, not from the first alert. Measuring
+ * from the first alert meant the warning expired 30 s later even with the
+ * device still sitting beside you transmitting - which is precisely the
+ * situation the banner exists for. A police car at a long light outlasts 30
+ * seconds easily.
+ *
+ * 30 s of grace after it goes quiet, because the alert may have fired while
+ * the phone was in a cup holder: a banner that vanishes before the driver
  * looks down is the same as no banner.
+ *
+ * It also absorbs the duty cycle. The scan rests for 7 s in every 15, and no
+ * advertisements arrive during the rest - so anything shorter than that gap
+ * would make the banner flicker in time with the scan window.
  */
 const val RADIO_ALERT_HOLD_MS: Long = 30_000L
 
-/** Whether an alert raised at [raisedAtElapsed] should still be shown. */
+/**
+ * Whether a device last heard at [lastHeardElapsed] should still be warned
+ * about.
+ *
+ * While the device keeps advertising, [lastHeardElapsed] keeps advancing and
+ * this keeps returning true - so the banner stays up for as long as the thing
+ * is actually there.
+ */
 fun radioAlertVisible(
-    raisedAtElapsed: Long?,
+    lastHeardElapsed: Long?,
     nowElapsed: Long,
     holdMs: Long = RADIO_ALERT_HOLD_MS,
 ): Boolean {
-    if (raisedAtElapsed == null) return false
-    return nowElapsed - raisedAtElapsed < holdMs
+    if (lastHeardElapsed == null) return false
+    return nowElapsed - lastHeardElapsed < holdMs
 }
 
 /**
@@ -63,9 +80,9 @@ internal fun radioAlertHeadline(match: SignatureMatch?): String = when (match?.c
     else -> match?.label?.let { "Possible $it nearby" } ?: "Possible surveillance device nearby"
 }
 
-/** "Strong signal · 4s ago", the two facts a driver can act on. */
+/** "Strong signal · heard just now", the two facts a driver can act on. */
 internal fun radioAlertDetail(rssi: Int, ageMs: Long): String =
-    "${signalWord(rssi)} signal \u00b7 ${agoWord(ageMs)}"
+    "${signalWord(rssi)} signal \u00b7 heard ${agoWord(ageMs)}"
 
 private fun signalWord(rssi: Int): String = when (Closeness.fromRssi(rssi)) {
     Closeness.NEAR -> "Strong"
@@ -93,19 +110,23 @@ private fun agoWord(ageMs: Long): String {
  */
 fun buildRadioAlertBanner(
     device: DetectedDevice?,
-    raisedAtElapsed: Long?,
     nowElapsed: Long,
 ): RadioAlertBanner? {
     val subject = device ?: return null
     if (subject.match?.mayAlert != true) return null
-    if (!radioAlertVisible(raisedAtElapsed, nowElapsed)) return null
+    // Measured from the LAST sighting, so a device still in range keeps the
+    // warning up instead of having it time out from under the driver.
+    if (!radioAlertVisible(subject.lastSeenElapsed, nowElapsed)) return null
     val headline = radioAlertHeadline(subject.match)
     return RadioAlertBanner(
         // A synthetic alert must never be mistaken for a real one. It took
         // the real matcher, the real store and the real buzz to get here, so
         // the ONLY thing distinguishing it on screen is this label.
         headline = if (subject.isTest) "$headline (test)" else headline,
-        detail = radioAlertDetail(subject.rssi, nowElapsed - (raisedAtElapsed ?: nowElapsed)),
+        // Both facts come from the LIVE record, so the signal and the age
+        // move as the device is re-heard rather than freezing at the moment
+        // the alert fired.
+        detail = radioAlertDetail(subject.rssi, nowElapsed - subject.lastSeenElapsed),
         deviceKey = subject.key,
         isTest = subject.isTest,
     )

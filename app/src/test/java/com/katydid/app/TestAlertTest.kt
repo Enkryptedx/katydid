@@ -148,7 +148,6 @@ class TestAlertTest {
     fun `the banner says it is a test`() {
         val banner = buildRadioAlertBanner(
             device = testProbe(1L),
-            raisedAtElapsed = 1_000L,
             nowElapsed = 2_000L,
         )
         assertNotNull(banner)
@@ -160,7 +159,6 @@ class TestAlertTest {
     fun `a real detection is not labelled as a test`() {
         val banner = buildRadioAlertBanner(
             device = realBodyCamera(),
-            raisedAtElapsed = 1_000L,
             nowElapsed = 2_000L,
         )
         assertNotNull(banner)

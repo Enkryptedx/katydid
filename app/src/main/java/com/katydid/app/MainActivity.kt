@@ -574,16 +574,6 @@ fun KatydidScreen() {
         LocationPolicy.ageMs(userLocation, fixClockNanos)
     }
 
-    // The radio banner expires on its own, so it needs the same ticking clock
-    // the stale-fix check uses - both are ages measured against elapsedRealtime.
-    val radioAlertBanner = remember(radioAlertDevice, radioAlertAt, fixClockNanos) {
-        buildRadioAlertBanner(
-            device = radioAlertDevice,
-            raisedAtElapsed = radioAlertAt,
-            nowElapsed = fixClockNanos / 1_000_000L,
-        )
-    }
-
     val banner = remember(
         userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays, fixAgeMs,
     ) {
@@ -702,6 +692,41 @@ fun KatydidScreen() {
             droneWatch.offer(device)
         },
     )
+
+    // The banner follows the LIVE device record, not the snapshot captured
+    // when the alert fired.
+    //
+    // Two reasons. The signal and the "heard" age have to move as the device
+    // is re-heard - a frozen "-55 dBm, 2s ago" from thirty seconds back is
+    // worse than nothing. And the hold is measured from the last sighting, so
+    // the record has to be the one that keeps advancing: otherwise the warning
+    // times out while the thing is still sitting beside you, which is exactly
+    // the situation it exists for.
+    //
+    // Declared AFTER rememberRadioScan, because it reads radio.flagged - my
+    // first attempt put it above and cost a build.
+    val liveAlertDevice = radioAlertDevice?.let { captured ->
+        radio.flagged.firstOrNull { it.key == captured.key } ?: captured
+    }
+
+    // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
+    // stale-fix check uses is too coarse for a 30 s banner, and this one only
+    // runs while an alert is actually being held.
+    var radioAlertTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(radioAlertDevice?.key) {
+        if (radioAlertDevice == null) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            radioAlertTick++
+        }
+    }
+
+    val radioAlertBanner = remember(liveAlertDevice, radioAlertTick) {
+        buildRadioAlertBanner(
+            device = liveAlertDevice,
+            nowElapsed = SystemClock.elapsedRealtime(),
+        )
+    }
 
     // The middle of the current viewport - which is what "this area" means.
     // Deliberately the map centre and not the user's fix: saving an area is
