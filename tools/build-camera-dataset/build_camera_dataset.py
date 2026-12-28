@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -284,6 +285,100 @@ def load_existing(path: str) -> list:
     return data if isinstance(data, list) else []
 
 
+# ---------------------------------------------------------------------------
+# Manufacturer cleaning
+#
+# Three separate problems, deliberately handled by three different mechanisms,
+# because the safe answer differs for each:
+#
+#  1. NON-NAMES ('?', 'N/A', 'Unkn', 'POLICE', a URL, a Wikidata id). These
+#     carry no vendor information and are dropped outright.
+#  2. CASE AND SPACING variants ('FLOCK SAFETY', 'Flock safety', 'FlockSafety').
+#     Safe to fold automatically: fold to lowercase-without-punctuation and
+#     keep the most common spelling as the canonical one.
+#  3. MISSPELLINGS ('Flock Saftey', 'Mortorola Solutions', 'Genetech'). These
+#     are curated BY HAND below and never guessed.
+#
+# Why 3 is not automated: a similarity matcher pairs 'Axon communications'
+# with 'Axis communications' at 0.85, and those are two different companies -
+# Axon Enterprise (the Taser firm) and Axis Communications (the Swedish camera
+# maker). Auto-merging would silently attribute one vendor's cameras to
+# another, which is worse than leaving a typo in the table. Anything not on
+# this list keeps its own entry.
+MANUFACTURER_DROP = frozenset(
+    {
+        "?", "??", "-", "--", "n/a", "na", "none", "null", "nil", "no", "yes",
+        "unknown", "unkn", "unk", "other", "various", "misc",
+        # Not vendors: an operator category, or the word for the thing itself.
+        "police", "camera", "cameras", "cctv", "surveillance", "anpr", "alpr",
+        "private", "city", "county", "government",
+    }
+)
+
+# Hand-curated. Key is the folded form (lowercase, alphanumerics only).
+MANUFACTURER_ALIASES = {
+    # Flock Safety and its misspellings / suffixed forms.
+    "flocksaftey": "Flock Safety",
+    "flowsafety": "Flock Safety",
+    "flocksafetyinc": "Flock Safety",
+    "flockgroupinc": "Flock Safety",
+    "flocksurveillance": "Flock Safety",
+    "flock": "Flock Safety",
+    # Motorola.
+    "mortorolasolutions": "Motorola Solutions",
+    "motorolasolution": "Motorola Solutions",
+    "motorola": "Motorola Solutions",
+    # Genetec.
+    "genetech": "Genetec",
+    "gentec": "Genetec",
+    # Axon Enterprise.
+    "axonenterprice": "Axon Enterprise",
+    "axonenterprises": "Axon Enterprise",
+    # Axis Communications. 'axis' alone is unambiguous in this dataset.
+    "axis": "Axis Communications",
+    # Ekin.
+    "ekinxspotter": "Ekin Box Spotter",
+    "ekinspotter": "Ekin Box Spotter",
+    # LiveView Technologies, which also appears as its initials.
+    "lvt": "LiveView Technologies",
+    "liveviewtechnologies": "LiveView Technologies",
+}
+
+
+def fold_manufacturer(name: str) -> str:
+    """Lowercase, alphanumerics only - the key case/spacing variants share."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def clean_manufacturer(value) -> str | None:
+    """A usable vendor name, or None to record no manufacturer at all."""
+    name = clean_tag(value)
+    if not name:
+        return None
+    # Trailing separators from multi-value tags ('Motorola Solutions;').
+    name = name.strip().strip(";,/|").strip()
+    if not name:
+        return None
+    lowered = name.lower()
+    if lowered in MANUFACTURER_DROP:
+        return None
+    if lowered.startswith(("http://", "https://", "www.")):
+        return None
+    if re.fullmatch(r"q\d+", lowered):          # a Wikidata id, not a name
+        return None
+    if not re.search(r"[a-z]", lowered):        # digits/punctuation only
+        return None
+    folded = fold_manufacturer(name)
+    if not folded:
+        return None
+    if folded in MANUFACTURER_ALIASES:
+        return MANUFACTURER_ALIASES[folded]
+    # Two letters or fewer and not a known alias: too ambiguous to attribute.
+    if len(folded) <= 2:
+        return None
+    return name
+
+
 def clean_tag(value) -> str | None:
     if not isinstance(value, str):
         return None
@@ -374,7 +469,9 @@ def main() -> int:
         if bearing is not None and bearing not in slot["dirs"]:
             slot["dirs"].append(bearing)
         if slot["mf"] is None:
-            maker = clean_tag(tags.get("manufacturer")) or clean_tag(tags.get("brand"))
+            maker = clean_manufacturer(tags.get("manufacturer")) or clean_manufacturer(
+                tags.get("brand")
+            )
             if maker:
                 slot["mf"] = maker
 
