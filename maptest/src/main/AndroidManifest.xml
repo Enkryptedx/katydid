@@ -5,9 +5,10 @@
     <!--
         PROVING THE OFFLINE CLAIM BY REMOVING THE ABILITY TO CHEAT.
 
-        The MapLibre Native AAR (org.maplibre.gl:android-sdk:11.13.5) declares
+        The MapLibre Native AAR (org.maplibre.gl:android-sdk:13.8.1) declares
         FIVE permissions in its own manifest, which manifest-merging would
-        otherwise fold straight into this APK:
+        otherwise fold straight into this APK (11.13.5 declared the same five;
+        re-verified after the upgrade):
 
             android.permission.INTERNET
             android.permission.ACCESS_NETWORK_STATE
@@ -29,6 +30,13 @@
 
         tools:node="remove" is required rather than simply omitting them -
         omission does nothing, because the library's declaration wins the merge.
+
+        CONSEQUENCE, handled in MapTestActivity: stripping ACCESS_NETWORK_STATE
+        means MapLibre's ConnectivityReceiver cannot query the active network,
+        which can throw SecurityException when MapView.onStart registers it.
+        MapLibre.setConnected(false) is called before any MapView exists, so the
+        library never asks. The fix is to stop it asking, not to hand the
+        permission back.
     -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />

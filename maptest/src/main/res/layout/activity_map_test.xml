@@ -9,10 +9,33 @@
         android:layout_height="match_parent" />
 
     <!--
+        Status line, top of screen.
+
+        Exists so a launch problem is readable from the phone itself rather than
+        needing logcat: it shows "Map loaded" on success, or the verbatim error
+        string from onDidFailLoadingMap(String) on failure. That matters most
+        for the ConnectivityReceiver / SecurityException risk this build is
+        guarding against - if it still crashes or fails to load, the reason is
+        on screen.
+    -->
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="#CC000000"
+        android:paddingStart="10dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="6dp"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp" />
+
+    <!--
         Required attribution. OpenStreetMap is the data; Protomaps built the
-        daily planet archive this extract came from. Both are named because
-        both are owed credit, and it sits over the map rather than in an
-        about-screen so it cannot be missed.
+        daily planet archive this extract came from. Both are named, and it
+        sits over the map rather than in an about-screen so it cannot be
+        missed. Bottom-start, clear of the status line at the top.
     -->
     <TextView
         android:id="@+id/credit"

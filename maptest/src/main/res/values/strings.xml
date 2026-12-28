@@ -7,4 +7,13 @@
         cut from.
     -->
     <string name="credit">© OpenStreetMap contributors, Protomaps</string>
+
+    <!--
+        Status line. The failure case carries the verbatim string from
+        onDidFailLoadingMap(String) rather than a friendly summary, because the
+        point is to diagnose a launch problem from the phone screen alone.
+    -->
+    <string name="status_loading">Loading bundled map…</string>
+    <string name="status_loaded">Map loaded</string>
+    <string name="status_failed">Map FAILED: %1$s</string>
 </resources>

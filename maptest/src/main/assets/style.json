@@ -101,6 +101,34 @@
       }
     },
     {
+      "id": "road-labels",
+      "type": "symbol",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 13,
+      "filter": ["has", "name"],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 250,
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "text-rotation-alignment": "map",
+        "text-pitch-alignment": "viewport",
+        "text-max-angle": 35,
+        "text-padding": 2,
+        "text-size": [
+          "interpolate", ["linear"], ["zoom"],
+          13, 9,
+          15, 12
+        ]
+      },
+      "paint": {
+        "text-color": "#53504a",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.5
+      }
+    },
+    {
       "id": "places",
       "type": "symbol",
       "source": "protomaps",
