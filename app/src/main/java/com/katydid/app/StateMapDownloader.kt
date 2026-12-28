@@ -1,0 +1,287 @@
+package com.katydid.app
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Where one state's download is, for the row. */
+sealed interface StateMapStatus {
+    data object NotInstalled : StateMapStatus
+    data object Installed : StateMapStatus
+    data class Downloading(val bytesOnDisk: Long, val total: Long) : StateMapStatus {
+        val fraction: Float get() = StateMapPolicy.fraction(bytesOnDisk, total)
+    }
+    /** Verifying the SHA-256 after the last byte, which takes a few seconds. */
+    data object Verifying : StateMapStatus
+    /** A resumable partial is on disk; the row offers Resume. */
+    data class Paused(val bytesOnDisk: Long, val total: Long, val reason: String) : StateMapStatus
+    data class Failed(val reason: String) : StateMapStatus
+}
+
+/**
+ * Downloads one state archive the way the owner specified: only on a tap,
+ * WiFi by default, size shown and space checked first, resumable after a
+ * drop, written beside any installed map, hashed, and only then installed.
+ */
+class StateMapDownloader(
+    private val store: StateMapStore,
+    private val network: () -> NetworkState,
+) {
+    data class NetworkState(val online: Boolean, val metered: Boolean)
+
+    /**
+     * Runs the transfer on IO and reports through [onStatus] (called on the
+     * caller's dispatcher is NOT guaranteed; the composable wrapper hops to
+     * main). Honors cancellation at every chunk: a cancelled download keeps
+     * its `.part` so it can resume.
+     */
+    suspend fun download(
+        entry: StateMapEntry,
+        allowMetered: Boolean,
+        onStatus: (StateMapStatus) -> Unit,
+    ): StateMapStatus = withContext(Dispatchers.IO) {
+        val net = network()
+        val check = StateMapPolicy.startCheck(
+            entry = entry,
+            partialBytes = store.partialBytes(entry),
+            freeBytes = store.usableBytes(),
+            online = net.online,
+            metered = net.metered,
+            allowMetered = allowMetered,
+        )
+        when (check) {
+            is StateMapPolicy.StartCheck.Offline -> return@withContext fail(entry, "No internet connection.", onStatus)
+            is StateMapPolicy.StartCheck.MeteredNetwork ->
+                return@withContext fail(entry, "Waiting for WiFi. This download is ${StateMapCatalog.sizeLabel(entry.sizeBytes)}.", onStatus)
+            is StateMapPolicy.StartCheck.NotEnoughSpace ->
+                return@withContext fail(
+                    entry,
+                    "Not enough free space: needs ${StateMapCatalog.sizeLabel(check.neededBytes)}, " +
+                        "${StateMapCatalog.sizeLabel(check.freeBytes)} free.",
+                    onStatus,
+                )
+            StateMapPolicy.StartCheck.Ok -> Unit
+        }
+
+        val part = store.partFile(entry)
+        var from = store.partialBytes(entry)
+        onStatus(StateMapStatus.Downloading(from, entry.sizeBytes))
+
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(entry.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Katydid state maps")
+                if (from > 0L) setRequestProperty("Range", "bytes=$from-")
+            }
+            val status = conn.responseCode
+            val decision = StateMapPolicy.resumeDecision(
+                requestedFrom = from,
+                httpStatus = status,
+                contentRange = conn.getHeaderField("Content-Range"),
+                contentLength = conn.contentLengthLong,
+                expectedTotal = entry.sizeBytes,
+            )
+            val append = when (decision) {
+                is StateMapPolicy.Resume.Append -> true
+                StateMapPolicy.Resume.Restart -> {
+                    store.discardPartial(entry)
+                    from = 0L
+                    false
+                }
+                is StateMapPolicy.Resume.Refuse -> {
+                    if (status == 404) {
+                        return@withContext fail(entry, "Not published yet (HTTP 404).", onStatus, keepPartial = true)
+                    }
+                    return@withContext fail(entry, "Download refused: ${decision.reason}.", onStatus, keepPartial = true)
+                }
+            }
+
+            var onDisk = from
+            conn.inputStream.use { input ->
+                FileOutputStream(part, append).use { out ->
+                    val buffer = ByteArray(1 shl 16)
+                    var sinceReport = 0L
+                    while (true) {
+                        ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        onDisk += n
+                        sinceReport += n
+                        // Hard stop: a server that keeps sending past the
+                        // catalog size is not sending the file the catalog
+                        // describes.
+                        if (onDisk > entry.sizeBytes) {
+                            return@withContext fail(entry, "Server sent more than the catalog size.", onStatus)
+                        }
+                        if (sinceReport >= REPORT_EVERY_BYTES) {
+                            sinceReport = 0L
+                            onStatus(StateMapStatus.Downloading(onDisk, entry.sizeBytes))
+                        }
+                    }
+                    out.fd.sync()
+                }
+            }
+            // A clean EOF short of the catalog size is still a dropped
+            // connection (a proxy or a 1.0 server closes without an error).
+            // Keep the part and offer Resume rather than hashing a stub.
+            if (onDisk < entry.sizeBytes) {
+                val paused = StateMapStatus.Paused(onDisk, entry.sizeBytes, "Connection dropped")
+                onStatus(paused)
+                return@withContext paused
+            }
+        } catch (e: CancellationException) {
+            // The user's Cancel, or the screen went away: keep the part for
+            // Resume and say so.
+            val kept = store.partialBytes(entry)
+            onStatus(StateMapStatus.Paused(kept, entry.sizeBytes, "Cancelled"))
+            throw e
+        } catch (e: IOException) {
+            // A dropped connection: the part stays, the row offers Resume.
+            val kept = store.partialBytes(entry)
+            val paused = StateMapStatus.Paused(kept, entry.sizeBytes, "Connection dropped")
+            onStatus(paused)
+            return@withContext paused
+        } finally {
+            conn?.disconnect()
+        }
+
+        onStatus(StateMapStatus.Verifying)
+        return@withContext when (val verdict = store.promote(entry)) {
+            StateMapStore.Verdict.Installed -> StateMapStatus.Installed.also(onStatus)
+            StateMapStore.Verdict.Missing -> fail(entry, "The download vanished before it could be checked.", onStatus)
+            is StateMapStore.Verdict.WrongSize ->
+                fail(entry, "Size check failed (${verdict.actual} of ${verdict.expected} bytes). The file was deleted.", onStatus)
+            is StateMapStore.Verdict.WrongHash ->
+                fail(entry, "SHA-256 check failed. The file was deleted; the map you had is unchanged.", onStatus)
+            is StateMapStore.Verdict.IoFailure -> fail(entry, verdict.reason, onStatus, keepPartial = true)
+        }
+    }
+
+    private fun fail(
+        entry: StateMapEntry,
+        reason: String,
+        onStatus: (StateMapStatus) -> Unit,
+        keepPartial: Boolean = false,
+    ): StateMapStatus {
+        if (!keepPartial) store.discardPartial(entry)
+        return StateMapStatus.Failed(reason).also(onStatus)
+    }
+
+    companion object {
+        const val REPORT_EVERY_BYTES = 512L * 1024
+
+        /** Reads the live network state. ACCESS_NETWORK_STATE is already declared. */
+        fun networkState(context: Context): NetworkState {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return NetworkState(online = false, metered = true)
+            val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+                ?: return NetworkState(online = false, metered = true)
+            val online = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            // isActiveNetworkMetered honours the user's own "metered" setting
+            // on a hotspot, which the transport type alone would miss.
+            val metered = runCatching { cm.isActiveNetworkMetered }.getOrDefault(true)
+            return NetworkState(online = online, metered = metered)
+        }
+    }
+}
+
+/**
+ * Compose-facing state for the map list: one status per state code, the
+ * running job (one at a time), and the actions the rows call.
+ */
+class StateMapsState internal constructor(
+    val store: StateMapStore,
+    internal val downloader: StateMapDownloader,
+) {
+    val status = mutableStateMapOf<String, StateMapStatus>()
+
+    /** Bumped whenever an archive is installed or deleted, so the map reloads its sources. */
+    var installedRevision by mutableStateOf(0)
+        internal set
+
+    internal var job: Job? = null
+    internal var activeCode: String? = null
+
+    val isBusy: Boolean get() = job?.isActive == true
+
+    internal var launch: (StateMapEntry, Boolean) -> Unit = { _, _ -> }
+
+    fun refresh() {
+        for (entry in StateMapCatalog.available) {
+            val current = status[entry.code]
+            // Do not stamp over a live transfer.
+            if (current is StateMapStatus.Downloading || current is StateMapStatus.Verifying) continue
+            status[entry.code] = when {
+                store.isInstalled(entry) -> StateMapStatus.Installed
+                store.partialBytes(entry) > 0L ->
+                    StateMapStatus.Paused(store.partialBytes(entry), entry.sizeBytes, "Resume")
+                current is StateMapStatus.Failed -> current
+                else -> StateMapStatus.NotInstalled
+            }
+        }
+    }
+
+    /** Only ever called from a tap. */
+    fun download(entry: StateMapEntry, allowMetered: Boolean = false) = launch(entry, allowMetered)
+
+    fun cancel() {
+        job?.cancel()
+    }
+
+    fun delete(entry: StateMapEntry) {
+        if (activeCode == entry.code) cancel()
+        store.delete(entry)
+        status[entry.code] = StateMapStatus.NotInstalled
+        installedRevision++
+    }
+}
+
+@Composable
+fun rememberStateMaps(): StateMapsState {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val state = remember {
+        val store = StateMapStore(context)
+        StateMapsState(store, StateMapDownloader(store) { StateMapDownloader.networkState(context) })
+            .also { it.refresh() }
+    }
+    state.launch = { entry, allowMetered ->
+        if (!state.isBusy) {
+            state.activeCode = entry.code
+            state.job = scope.launch {
+                try {
+                    val result = state.downloader.download(entry, allowMetered) { s ->
+                        scope.launch { state.status[entry.code] = s }
+                    }
+                    if (result is StateMapStatus.Installed) state.installedRevision++
+                } finally {
+                    state.activeCode = null
+                    state.refresh()
+                }
+            }
+        }
+    }
+    return state
+}
