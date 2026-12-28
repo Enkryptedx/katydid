@@ -38,6 +38,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -273,10 +274,17 @@ fun NewMapSwitch(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Night: a bright blue box is a bright RED box once the overlay filter
+    // collapses it to luminance, and this one sits permanently on the map.
+    val night = LocalNightMode.current.enabled
     Column(
         modifier = modifier
             .background(
-                if (enabled) Color(0xE61F6FEB) else Color(0xCC101418),
+                when {
+                    night -> NightPalette.CONTROL_FILL_NIGHT
+                    enabled -> Color(0xE61F6FEB)
+                    else -> Color(0xCC101418)
+                },
                 RoundedCornerShape(10.dp),
             )
             .clickable { onToggle() }
@@ -284,11 +292,15 @@ fun NewMapSwitch(
     ) {
         Text(
             text = if (enabled) "New map (test): ON" else "New map (test): off",
-            color = Color(0xFFFFFFFF),
+            color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFFFFFFFF),
             fontSize = 12.sp,
         )
         if (enabled && readout.isNotEmpty()) {
-            Text(text = readout, color = Color(0xFFD7E3F4), fontSize = 11.sp)
+            Text(
+                text = readout,
+                color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFFD7E3F4),
+                fontSize = 11.sp,
+            )
         }
     }
 }

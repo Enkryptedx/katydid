@@ -1722,6 +1722,10 @@ fun KatydidScreen() {
  */
 @Composable
 private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
+    // Near-white on a dark map is the brightest block on screen, and this one
+    // is always present. Dark red fill with legible red text instead - the
+    // credit is a licence requirement, so it is dimmed, never hidden.
+    val night = LocalNightMode.current.enabled
     Text(
         // The two maps are built from DIFFERENT data and must credit
         // different people. The old map's base really is Natural Earth; the
@@ -1733,10 +1737,12 @@ private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
         } else {
             "Map data © OpenStreetMap contributors · Base: Natural Earth"
         },
-        color = Color.Black,
+        color = if (night) NightPalette.CREDIT_TEXT_NIGHT else Color.Black,
         fontSize = 11.sp,
         modifier = modifier
-            .background(Color(0xCCFFFFFF))
+            .background(
+                if (night) NightPalette.CREDIT_FILL_NIGHT else Color(0xCCFFFFFF),
+            )
             .padding(horizontal = 6.dp, vertical = 3.dp),
     )
 }
@@ -1810,15 +1816,22 @@ private fun ZoomButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Lighter red on the dark fill at night, so the button is findable without
+    // being a light source. The warning band keeps the top of the range.
+    val tint = if (LocalNightMode.current.enabled) {
+        NightPalette.CONTROL_GLYPH_NIGHT
+    } else {
+        Tuning.GreenBanner
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
-        contentColor = Tuning.GreenBanner,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
+        contentColor = tint,
         modifier = modifier.semantics { contentDescription = description },
     ) {
         Text(
             text = glyph,
-            color = Tuning.GreenBanner,
+            color = tint,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -1850,10 +1863,17 @@ private fun StatusPill(
 /** Small floating "Locate me" control: re-centres and asks for a fresh fix. */
 @Composable
 private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    // One local, so the fill, the content colour and all eight Canvas strokes
+    // of the crosshair follow the same decision.
+    val tint = if (LocalNightMode.current.enabled) {
+        NightPalette.CONTROL_GLYPH_NIGHT
+    } else {
+        Tuning.GreenBanner
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
-        contentColor = Tuning.GreenBanner,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
+        contentColor = tint,
         modifier = modifier.semantics { contentDescription = "Locate me" },
     ) {
         // Drawn rather than imported so we add no material-icons-extended dependency.
@@ -1863,22 +1883,22 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val tick = half * 0.3f
             drawCircle(
-                color = Tuning.GreenBanner,
+                color = tint,
                 radius = half * 0.55f,
                 center = center,
                 style = Stroke(width = stroke),
             )
-            drawCircle(color = Tuning.GreenBanner, radius = stroke * 0.9f, center = center)
-            drawLine(Tuning.GreenBanner, Offset(center.x, 0f), Offset(center.x, tick), stroke)
+            drawCircle(color = tint, radius = stroke * 0.9f, center = center)
+            drawLine(tint, Offset(center.x, 0f), Offset(center.x, tick), stroke)
             drawLine(
-                Tuning.GreenBanner,
+                tint,
                 Offset(center.x, size.height - tick),
                 Offset(center.x, size.height),
                 stroke,
             )
-            drawLine(Tuning.GreenBanner, Offset(0f, center.y), Offset(tick, center.y), stroke)
+            drawLine(tint, Offset(0f, center.y), Offset(tick, center.y), stroke)
             drawLine(
-                Tuning.GreenBanner,
+                tint,
                 Offset(size.width - tick, center.y),
                 Offset(size.width, center.y),
                 stroke,
@@ -1890,10 +1910,16 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /** Opens the camera-type filters. Tinted while any kind is hidden. */
 @Composable
 private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val glyph = if (active) Tuning.AmberBanner else Tuning.GreenBanner
+    val glyph = when {
+        // Night overrides the state colour: amber and blue are both bright
+        // once collapsed to luminance, and neither is a warning.
+        LocalNightMode.current.enabled -> NightPalette.CONTROL_GLYPH_NIGHT
+        active -> Tuning.AmberBanner
+        else -> Tuning.GreenBanner
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
         contentColor = glyph,
         modifier = modifier.semantics { contentDescription = "Filter camera types" },
     ) {
@@ -1927,10 +1953,14 @@ private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifie
  */
 @Composable
 private fun OfflineButton(busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val glyph = if (busy) Tuning.AmberBanner else Color(0xFF1B6FB8)
+    val glyph = when {
+        LocalNightMode.current.enabled -> NightPalette.CONTROL_GLYPH_NIGHT
+        busy -> Tuning.AmberBanner
+        else -> Color(0xFF1B6FB8)
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
         contentColor = glyph,
         modifier = modifier.semantics {
             contentDescription = if (busy) "Saving map area" else "Offline map"
