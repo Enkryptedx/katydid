@@ -1,5 +1,7 @@
 package com.katydid.app
 
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -488,6 +491,16 @@ fun NearbyDevicesPanel(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = rememberBuildLabel(),
+                    color = KatydidColors.TextFaint,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -505,9 +518,50 @@ fun NearbyDevicesPanel(
     }
 }
 
+/**
+ * "Katydid 0.9.28 (build 62)", read from the INSTALLED package.
+ *
+ * Read rather than typed, so it cannot drift from the APK it is printed on -
+ * a hand-written constant is exactly the thing that goes stale and then lies
+ * about which build you are holding.
+ *
+ * This exists because vc60 and vc61 both shipped as versionName 0.9.27 and
+ * the app displayed no version anywhere, so there was no way to tell from the
+ * phone which one was installed.
+ */
+@Composable
+private fun rememberBuildLabel(): String {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            val packages = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packages.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packages.getPackageInfo(context.packageName, 0)
+            }
+            val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "Katydid ${info.versionName} (build $build)"
+        }.getOrDefault("Katydid")
+    }
+}
+
 private fun verdictHeadline(verdict: Verdict, flaggedCount: Int, followingCount: Int): String =
     when (verdict) {
-        Verdict.CLEAR -> "Nothing worth worrying about"
+        // NOT "nothing worth worrying about". That is a verdict on the world,
+        // and this app can only report what it recognised. Silent devices,
+        // rotating identifiers and makers missing from the tables all look
+        // exactly like an empty room.
+        Verdict.CLEAR -> "Nothing recognized so far"
         Verdict.WORTH_A_LOOK ->
             if (flaggedCount == 1) "1 thing worth a look" else "$flaggedCount things worth a look"
         Verdict.ALERT ->
@@ -516,12 +570,17 @@ private fun verdictHeadline(verdict: Verdict, flaggedCount: Int, followingCount:
 
 private fun verdictSubline(verdict: Verdict, flaggedCount: Int, scanning: Boolean): String =
     when (verdict) {
+        // The caveat is unconditional on purpose.
+        //
+        // This used to flip to "Scanning is paused" whenever `scanning` was
+        // false, but that flag follows the 8 s on / 7 s off duty cycle - so a
+        // perfectly healthy scan announced itself as paused for seven seconds
+        // in every fifteen, and the owner read it as the app having stopped.
+        // Saying "paused" truthfully needs a signal for "scanning has really
+        // stopped", which does not exist yet; until it does, this says the one
+        // thing that is true in both halves of the cycle.
         Verdict.CLEAR ->
-            if (scanning) {
-                "Listening. Nothing in range matches a known surveillance signature."
-            } else {
-                "Scanning is paused — Katydid only listens while it is open."
-            }
+            "Listening. Some devices stay silent or can't be identified."
 
         Verdict.WORTH_A_LOOK ->
             if (flaggedCount == 1) {
