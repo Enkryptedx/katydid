@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +73,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.DelayedMapListener
@@ -221,6 +224,28 @@ fun KatydidScreen() {
     // Bumped to ask the map for a fresh fix + re-centre.
     var locateRequest by remember { mutableIntStateOf(0) }
 
+    // Location is owned HERE, above both maps, and neither map owns it.
+    //
+    // In 2A the only thing feeding `userLocation` was OsmMap's
+    // LocationDotOverlay. Switching on the new map took the old map out of
+    // composition, the fixes stopped arriving, and `userLocation` silently
+    // froze - so the alert banner kept publishing a verdict computed from a
+    // stale position, and Following and Locate inherited the same frozen
+    // point. A stale position presented as current is the "never falsely
+    // reassure" rule broken by plumbing instead of by logic.
+    // Following is the one feature that legitimately needs a position while
+    // the app is in the background. Everything else stops at ON_STOP.
+    var followingActive by remember { mutableStateOf(false) }
+    val sharedLocation = rememberSharedUserLocation(
+        granted = locationGranted,
+        requestKey = locateRequest,
+        keepAliveInBackground = followingActive,
+    )
+    LaunchedEffect(sharedLocation.value) {
+        val fix = sharedLocation.value
+        if (LocationPolicy.isBetter(fix, userLocation)) userLocation = fix
+    }
+
     val dataset = remember { CameraDatasetRepository(context.applicationContext) }
 
     // Offline map imagery. The store is app-private; the state holds the
@@ -283,6 +308,16 @@ fun KatydidScreen() {
     // Toggled by a long-press on the katydid badge: a deliberate gesture, so
     // it cannot be hit by brushing the logo while walking.
     var stealth by remember { mutableStateOf(false) }
+
+    // Stage 2A: the MapLibre map, behind a switch and OFF by default.
+    //
+    // Session state only, exactly like `stealth` and for the same reason -
+    // this app writes no SharedPreferences, and a test switch is not a good
+    // reason to start. It therefore returns to the old map on every launch,
+    // which is the safe direction for a default.
+    var newMapEnabled by remember { mutableStateOf(false) }
+    var newMapReadout by remember { mutableStateOf("") }
+    var newMapTap by remember { mutableStateOf<String?>(null) }
 
     // The device the user is hunting for with the hot/cold meter, or null when
     // the Locate view is closed. Session state in composition only - like
@@ -442,7 +477,24 @@ fun KatydidScreen() {
         }
     }
 
-    val banner = remember(userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays) {
+    // The fix ages whether or not anything else changes, so the banner needs
+    // a clock of its own. Without this tick the staleness check would only be
+    // re-evaluated when some OTHER input changed - which, on a phone that has
+    // quietly lost its fix, is precisely never.
+    var fixClockNanos by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000L)
+            fixClockNanos = SystemClock.elapsedRealtimeNanos()
+        }
+    }
+    val fixAgeMs = remember(userLocation, fixClockNanos) {
+        LocationPolicy.ageMs(userLocation, fixClockNanos)
+    }
+
+    val banner = remember(
+        userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays, fixAgeMs,
+    ) {
         resolveBanner(
             user = userLocation,
             index = index,
@@ -450,6 +502,7 @@ fun KatydidScreen() {
             downloading = dataset.isWorking,
             error = dataset.lastError,
             ageDays = ageDays,
+            fixAgeMs = fixAgeMs,
         )
     }
 
@@ -474,6 +527,9 @@ fun KatydidScreen() {
     // where the phone was; it never asks for a fix of its own and adds no
     // permission.
     val followMe = rememberFollowMe(userLocation)
+    LaunchedEffect(followMe.state.enabled) {
+        followingActive = followMe.state.enabled == true
+    }
 
     // The owner's own gear. Read by both verdicts; see MyDevices.kt.
     val myDevices = rememberMyDevices(context)
@@ -600,19 +656,55 @@ fun KatydidScreen() {
             // The map stays composed underneath the Nearby panel, so switching
             // tabs does not tear down the MapView, lose the fix, or re-fetch
             // tiles it already had.
-            OsmMap(
-                locationGranted = locationGranted,
-                locateRequest = locateRequest,
-                clusters = clusters,
-                selected = selectedCamera?.camera,
-                zoomControls = zoomControls,
-                tileStore = tileStore,
-                savedRevision = offline.revision,
-                onLocation = { userLocation = it },
-                onSelect = { selectedCamera = it },
-                onBounds = { bounds = it },
-                modifier = Modifier.fillMaxSize(),
-            )
+            //
+            // Stage 2A swaps in the MapLibre map ONLY when the test switch is
+            // on. The two are never composed at once: two map surfaces, two
+            // renderers and two copies of a 198k-point dataset is not a
+            // comparison, it is a memory problem.
+            if (newMapEnabled) {
+                NewMapScreen(
+                    index = index,
+                    enabled = enabledKinds,
+                    savedRevision = offline.revision,
+                    onSelect = { newMapTap = it },
+                    onReadout = { newMapReadout = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                OsmMap(
+                    locationGranted = locationGranted,
+                    locateRequest = locateRequest,
+                    clusters = clusters,
+                    selected = selectedCamera?.camera,
+                    zoomControls = zoomControls,
+                    tileStore = tileStore,
+                    savedRevision = offline.revision,
+                    // Still accepted from the old map, but through the same
+                    // policy, so whichever source produces the better fix wins
+                    // and neither can overwrite a newer one with an older.
+                    onLocation = { if (LocationPolicy.isBetter(it, userLocation)) userLocation = it },
+                    onSelect = { selectedCamera = it },
+                    onBounds = { bounds = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (view == MainView.MAP) {
+                NewMapSwitch(
+                    enabled = newMapEnabled,
+                    readout = newMapReadout,
+                    tapInfo = newMapTap,
+                    onToggle = {
+                        newMapEnabled = !newMapEnabled
+                        newMapTap = null
+                        newMapReadout = ""
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = 10.dp)
+                        .zIndex(4f),
+                )
+            }
 
             if (view == MainView.MAP) {
             // Stacked so a wide "Location unavailable" pill and the in-view

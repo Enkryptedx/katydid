@@ -12,7 +12,17 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
+        versionCode = 52
+
+        // MapLibre ships native .so files for four ABIs. x86 and x86_64 are
+        // emulator-only for a phone app, and they were adding ~28 MB of
+        // libmaplibre.so that no handset can execute. Dropped.
+        //
+        // armeabi-v7a stays: 32-bit ARM phones are still in use and this app
+        // is for people who keep a phone for years.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         versionName = "0.9.27"
     }
 
@@ -32,6 +42,16 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric needs the real resources, and CameraIndex.parse uses
+            // android.util.JsonReader - a stub in the plain android.jar that
+            // would silently "parse" every file into an empty index and let a
+            // broken parser pass its own test.
+            isIncludeAndroidResources = true
+        }
     }
 
     buildFeatures {
@@ -61,4 +81,13 @@ dependencies {
     implementation(libs.androidx.animation)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid.android)
+    // Stage 2A: the new map, behind the "New map (test)" switch. osmdroid
+    // stays and is still the default - both maps ship in this build so the
+    // two can be compared on one phone.
+    implementation(libs.maplibre.android.sdk)
+
+    // Test-only. These do not ship: testImplementation never reaches the APK,
+    // which the permission diff against vc47 re-confirms on the binary.
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

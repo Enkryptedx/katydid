@@ -239,6 +239,42 @@ object Tuning {
 
     /** Accuracy circle, drawn by the overlay underneath the dot. */
     val LocationAccuracy = Color(0xFF1D7FF2)
+    /**
+     * Fastest rate the shared location feed asks the platform for a fix.
+     *
+     * Matches what the map overlay was already doing, so moving location out
+     * of the map changes where fixes arrive, not how often.
+     */
+    /**
+     * Past this age, a position fix is no longer evidence about where the
+     * user is now, so the banner refuses to draw a verdict from it.
+     *
+     * 60 s is about a mile at highway speed. Shorter would flap on a phone
+     * that is simply indoors; longer would let "Clear" stand on a position
+     * the user has visibly left.
+     */
+    const val FIX_STALE_AFTER_MS = 60_000L
+
+    const val LOCATION_MIN_INTERVAL_MS = 2_000L
+
+    /**
+     * Metres of movement before the platform need send another fix.
+     *
+     * ZERO, deliberately. At 2.0 the platform is entitled to send nothing at
+     * all while the phone is not moving, so a parked car - or a phone on a
+     * table - stops receiving fixes, the held position ages past
+     * [FIX_STALE_AFTER_MS], and the banner goes grey claiming the location is
+     * stale when it is perfectly accurate and the user has simply stopped.
+     *
+     * That is the staleness guard firing on exactly the case it should not.
+     * The guard is for a phone that has LOST its fix, not one that is
+     * standing still.
+     *
+     * The cost is bounded by [LOCATION_MIN_INTERVAL_MS], which still caps the
+     * rate: 0 metres means "do not filter by distance", not "send constantly".
+     */
+    const val LOCATION_MIN_DISTANCE_M = 0.0f
+
     const val LOCATION_DOT_RADIUS_DP = 7.0f
     const val LOCATION_DOT_OUTLINE_DP = 2.5f
 

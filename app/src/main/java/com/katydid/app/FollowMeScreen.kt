@@ -706,8 +706,12 @@ private fun FollowMeWatchList(
                             "minutes.",
                     )
                     FollowMeNote(
-                        "Only works while Katydid is open. A tracker following you " +
-                            "while your phone is in your pocket will not be seen.",
+                        "Only works while Katydid is open and on screen. A tracker " +
+                            "following you while your phone is in your pocket will not " +
+                            "be seen, and no position is recorded while the screen is " +
+                            "off - Android stops sending fixes to an app that is not in " +
+                            "front of you, and Katydid asks for no permission that would " +
+                            "change that.",
                     )
                     FollowMeNote(FollowMeCrypto.describe(state.backing))
                     FollowMeNote(
