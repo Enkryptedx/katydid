@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -267,6 +268,165 @@ def tiles_for(region: tuple) -> list:
     return out
 
 
+# Types owned by the other two harvesters, which merge into the same file.
+# This script must never emit or delete them.
+RESERVED_TYPES = frozenset({"speed_camera", "red_light_camera", "traffic_monitoring_camera"})
+
+
+def load_existing(path: str) -> list:
+    """The file as it stands, or [] when there is none yet."""
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+# ---------------------------------------------------------------------------
+# Manufacturer cleaning
+#
+# Three separate problems, deliberately handled by three different mechanisms,
+# because the safe answer differs for each:
+#
+#  1. NON-NAMES ('?', 'N/A', 'Unkn', 'POLICE', a URL, a Wikidata id). These
+#     carry no vendor information and are dropped outright.
+#  2. CASE AND SPACING variants ('FLOCK SAFETY', 'Flock safety', 'FlockSafety').
+#     Safe to fold automatically: fold to lowercase-without-punctuation and
+#     keep the most common spelling as the canonical one.
+#  3. MISSPELLINGS ('Flock Saftey', 'Mortorola Solutions', 'Genetech'). These
+#     are curated BY HAND below and never guessed.
+#
+# Why 3 is not automated: a similarity matcher pairs 'Axon communications'
+# with 'Axis communications' at 0.85, and those are two different companies -
+# Axon Enterprise (the Taser firm) and Axis Communications (the Swedish camera
+# maker). Auto-merging would silently attribute one vendor's cameras to
+# another, which is worse than leaving a typo in the table. Anything not on
+# this list keeps its own entry.
+MANUFACTURER_DROP = frozenset(
+    {
+        "?", "??", "-", "--", "n/a", "na", "none", "null", "nil", "no", "yes",
+        "unknown", "unkn", "unk", "other", "various", "misc",
+        # Not vendors: an operator category, or the word for the thing itself.
+        "police", "camera", "cameras", "cctv", "surveillance", "anpr", "alpr",
+        "private", "city", "county", "government",
+    }
+)
+
+# Hand-curated. Key is the folded form (lowercase, alphanumerics only).
+MANUFACTURER_ALIASES = {
+    # Flock Safety and its misspellings / suffixed forms.
+    "flocksaftey": "Flock Safety",
+    "flowsafety": "Flock Safety",
+    "flocksafetyinc": "Flock Safety",
+    "flockgroupinc": "Flock Safety",
+    "flocksurveillance": "Flock Safety",
+    "flock": "Flock Safety",
+    # Motorola.
+    "mortorolasolutions": "Motorola Solutions",
+    "motorolasolution": "Motorola Solutions",
+    "motorola": "Motorola Solutions",
+    # Genetec.
+    "genetech": "Genetec",
+    "gentec": "Genetec",
+    # Axon Enterprise.
+    "axonenterprice": "Axon Enterprise",
+    "axonenterprises": "Axon Enterprise",
+    # Axis Communications. 'axis' alone is unambiguous in this dataset.
+    "axis": "Axis Communications",
+    # Ekin.
+    "ekinxspotter": "Ekin Box Spotter",
+    "ekinspotter": "Ekin Box Spotter",
+    # LiveView Technologies, which also appears as its initials.
+    "lvt": "LiveView Technologies",
+    "liveviewtechnologies": "LiveView Technologies",
+}
+
+
+def fold_manufacturer(name: str) -> str:
+    """Lowercase, alphanumerics only - the key case/spacing variants share."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def clean_manufacturer(value) -> str | None:
+    """A usable vendor name, or None to record no manufacturer at all."""
+    name = clean_tag(value)
+    if not name:
+        return None
+    # Trailing separators from multi-value tags ('Motorola Solutions;').
+    name = name.strip().strip(";,/|").strip()
+    if not name:
+        return None
+    lowered = name.lower()
+    if lowered in MANUFACTURER_DROP:
+        return None
+    if lowered.startswith(("http://", "https://", "www.")):
+        return None
+    if re.fullmatch(r"q\d+", lowered):          # a Wikidata id, not a name
+        return None
+    if not re.search(r"[a-z]", lowered):        # digits/punctuation only
+        return None
+    folded = fold_manufacturer(name)
+    if not folded:
+        return None
+    if folded in MANUFACTURER_ALIASES:
+        return MANUFACTURER_ALIASES[folded]
+    # Two letters or fewer and not a known alias: too ambiguous to attribute.
+    if len(folded) <= 2:
+        return None
+    return name
+
+
+# Types that must never be overwritten by a reserved row.
+#
+# Mirrors the ALPR and GUNSHOT arms of classifyCameraType in the app, and the
+# rule order matters for the same reason it does there: "ALPR;camera" is a
+# plate reader that also contains the word "camera".
+def is_protected_type(value) -> bool:
+    text = (value or "").lower().strip()
+    if not text:
+        return False
+    if "alpr" in text or "alrp" in text or "anpr" in text:
+        return True
+    for marker in (
+        "gunshot", "gun_shot", "gun shot", "gun-shot",
+        "shotspotter", "shot_spotter", "shot spotter",
+        "gunfire", "acoustic_detection",
+    ):
+        if marker in text:
+            return True
+    return False
+
+
+def clean_tag(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:48] if text else None
+
+
+def parse_bearing(tags: dict) -> int | None:
+    """A compass bearing in whole degrees, or None.
+
+    `direction` also carries cardinal words (N, SSW) and occasionally a range;
+    only a plain number is taken, because a wrong bearing is worse than none.
+    """
+    for key in ("direction", "camera:direction"):
+        raw = tags.get(key)
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if not text:
+            continue
+        try:
+            return int(round(float(text))) % 360
+        except ValueError:
+            continue
+    return None
+
+
 def camera_type(tags: dict) -> str | None:
     for key in ("surveillance:type", "surveillance"):
         value = tags.get(key)
@@ -305,31 +465,165 @@ def main() -> int:
                     continue
                 by_id[int(element["id"])] = element
 
-    # Dedupe on the rounded position too, not just the node id. Directional
-    # ALPR installations are routinely mapped as several nodes on one point,
-    # which are identical once rounded and would only bloat the file - the
-    # nearest-camera distance is unchanged by dropping them.
-    cameras = []
-    seen_positions = set()
+    # Dedupe on the rounded position, as before - ONE pin per position and
+    # kind, so the camera count does not move.
+    #
+    # What changed: the merged nodes' bearings are no longer thrown away. A
+    # directional ALPR site is routinely mapped as several nodes on one point,
+    # and measuring the cache showed 1,233 merge groups whose members DISAGREE
+    # on direction - two thirds of them by 90 degrees or more, including
+    # gantries with 0/180 and sites carrying all four approaches. Dropping
+    # those lost the only tag that says which way the camera looks. They are
+    # now collected onto the single surviving pin.
+    grouped: dict[tuple, dict] = {}
     for element in by_id.values():
+        tags = element.get("tags") or {}
         lat = round(float(element["lat"]), 5)
         lon = round(float(element["lon"]), 5)
-        kind = camera_type(element.get("tags") or {})
+        kind = camera_type(tags)
         key = (lat, lon, kind)
-        if key in seen_positions:
-            continue
-        seen_positions.add(key)
-        entry = {"lat": lat, "lon": lon}
-        if kind:
-            entry["type"] = kind
+        slot = grouped.get(key)
+        if slot is None:
+            slot = {"lat": lat, "lon": lon, "kind": kind, "dirs": [], "mf": None}
+            grouped[key] = slot
+        bearing = parse_bearing(tags)
+        if bearing is not None and bearing not in slot["dirs"]:
+            slot["dirs"].append(bearing)
+        if slot["mf"] is None:
+            maker = clean_manufacturer(tags.get("manufacturer")) or clean_manufacturer(
+                tags.get("brand")
+            )
+            if maker:
+                slot["mf"] = maker
+
+    # Manufacturer goes in a lookup table: 366 distinct names repeat across
+    # ~195k rows, so an index plus one table is far smaller than the strings.
+    mf_table: list[str] = []
+    mf_index: dict[str, int] = {}
+    cameras = []
+    for slot in grouped.values():
+        entry = {"lat": slot["lat"], "lon": slot["lon"]}
+        if slot["kind"]:
+            entry["type"] = slot["kind"]
+        if slot["mf"]:
+            name = slot["mf"]
+            if name not in mf_index:
+                mf_index[name] = len(mf_table)
+                mf_table.append(name)
+            entry["m"] = mf_index[name]
+        if slot["dirs"]:
+            entry["d"] = sorted(slot["dirs"])
         cameras.append(entry)
+
+    # Rows this harvester does not own must survive its rewrite.
+    #
+    # build_enforcement_dataset.py and build_traffic_camera_dataset.py MERGE
+    # their rows into this same file. This script rewrites the file whole, so
+    # without this it silently deletes every speed, red-light and traffic row
+    # - 12,872 of them in the current dataset - and the only symptom would be
+    # those pins quietly disappearing from the app.
+    preserved = []
+    existing = load_existing(args.out)
+    for row in existing:
+        if not isinstance(row, dict):
+            continue
+        if row.get("type") in RESERVED_TYPES:
+            preserved.append(row)
+    if preserved:
+        # A reserved row is usually a RELABEL of a row this harvester also
+        # emits, not an extra pin: the traffic harvester's own README says
+        # ~9,100 of its nodes were already in the file as surveillance rows.
+        # So the reserved row normally WINS at its position and ours is
+        # dropped, which is what stops the file gaining a duplicate pin per
+        # relabel (10,506 of them when this was first written).
+        #
+        # BUT NEVER OVER A PLATE READER OR A GUNSHOT DETECTOR.
+        #
+        # A reserved row may replace a PLAIN camera row and nothing else.
+        # 417 positions carried both an ALPR row and a reserved row (377
+        # traffic, 24 red-light, 16 speed), and letting the reserved row win
+        # there silently retyped a plate reader into a traffic camera. The
+        # consequence is not cosmetic: TRAFFIC, SPEED and RED_LIGHT all have
+        # alerts = false, so every one of those 417 plate readers stopped
+        # raising the proximity warning entirely. A camera that quietly stops
+        # alerting is the worst failure this dataset can produce.
+        #
+        # Both rows are kept at those positions instead. The map draws two
+        # pins; the alert logic sees the plate reader.
+        reserved_positions = {(row.get("lat"), row.get("lon")) for row in preserved}
+        before_drop = len(cameras)
+        kept_protected = 0
+        survivors = []
+        for c in cameras:
+            if (c["lat"], c["lon"]) not in reserved_positions:
+                survivors.append(c)
+                continue
+            if is_protected_type(c.get("type")):
+                survivors.append(c)
+                kept_protected += 1
+                continue
+            # A plain camera row: the reserved label is the better one.
+        cameras = survivors
+        superseded = before_drop - len(cameras)
+        cameras.extend(preserved)
+        log(
+            f"preserved    : {len(preserved)} reserved-type rows "
+            f"({superseded} plain rows superseded, "
+            f"{kept_protected} ALPR/gunshot rows kept alongside)"
+        )
 
     # Stable order keeps the committed file's diff meaningful between refreshes.
     cameras.sort(key=lambda c: (c["lat"], c["lon"]))
 
+    # The lookup tables ride in a header object with NO lat/lon.
+    #
+    # That shape is deliberate: the app's parser drops any row without both
+    # coordinates and skips unknown keys, so the header is invisible to the
+    # version already on people's phones. The file stays a flat JSON array and
+    # an old build reads exactly the same cameras out of it.
+    payload = [{"tables": {"mf": mf_table}}] + cameras
+
+    # BUILD-FAILING GUARD: no position may lose its ALPR or gunshot label.
+    #
+    # The only acceptable reason for one to disappear is that OSM itself no
+    # longer has a camera there. Anything else - a relabel, a dedupe rule, a
+    # reserved-row merge - is a plate reader that silently stops alerting,
+    # because TRAFFIC, SPEED and RED_LIGHT all carry alerts = false. This has
+    # already happened once, to 417 positions, and the symptom was invisible.
+    #
+    # Checked before the file is written, and a failure writes nothing.
+    harvested_positions = {
+        (round(float(e["lat"]), 5), round(float(e["lon"]), 5)) for e in by_id.values()
+    }
+    protected_now = {
+        (c["lat"], c["lon"]) for c in cameras if is_protected_type(c.get("type"))
+    }
+    regressions = []
+    for row in existing:
+        if not isinstance(row, dict) or not is_protected_type(row.get("type")):
+            continue
+        position = (row.get("lat"), row.get("lon"))
+        if position in protected_now:
+            continue
+        if position not in harvested_positions:
+            continue  # OSM dropped it: legitimate
+        regressions.append((position, row.get("type")))
+    if regressions:
+        log("")
+        log(f"REFUSING TO WRITE: {len(regressions)} positions would lose an "
+            f"ALPR/gunshot label while OSM still has a camera there.")
+        for position, was in regressions[:10]:
+            log(f"  {position[0]:.5f},{position[1]:.5f} was {was!r}")
+        log("Those cameras would stop raising the proximity alert. "
+            "Nothing was written.")
+        return 3
+    log(f"alert guard  : {len(protected_now)} ALPR/gunshot positions, 0 regressions")
+
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
-        json.dump(cameras, handle, separators=(",", ":"), ensure_ascii=False)
+        json.dump(payload, handle, separators=(",", ":"), ensure_ascii=False)
+    log(f"manufacturers: {len(mf_table)} distinct, pooled into a lookup table")
+    log(f"directions   : {sum(1 for c in cameras if c.get('d'))} rows carry at least one bearing")
 
     elapsed = time.time() - started
     size = os.path.getsize(args.out)

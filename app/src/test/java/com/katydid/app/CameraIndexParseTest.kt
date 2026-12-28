@@ -108,6 +108,51 @@ class CameraIndexParseTest {
         assertEquals(5000, index.size)
     }
 
+    // ---- the camera-details format must not break the shipped app ------
+
+    @Test
+    fun `the lookup-table header is ignored by the existing parser`() {
+        // The new dataset carries its lookup tables in a leading object with
+        // NO lat/lon. That shape is the whole compatibility trick: the parser
+        // already drops rows missing a coordinate, so the header is invisible
+        // to the build already on people's phones. If someone later moves the
+        // tables to a top-level object, this fails - and so would every
+        // installed copy of the app.
+        val index = CameraIndex.parse(
+            fileOf(
+                """
+                [
+                  {"tables":{"mf":["Flock Safety","Motorola Solutions"]}},
+                  {"lat": 38.25, "lon": -85.75, "type": "ALPR", "m": 0, "d": [90]},
+                  {"lat": 38.26, "lon": -85.76, "type": "camera", "m": 1, "d": [0, 180]}
+                ]
+                """.trimIndent(),
+            ),
+        )
+        assertEquals("header must not count as a camera", 2, index.size)
+    }
+
+    @Test
+    fun `direction and manufacturer fields are skipped, not fatal`() {
+        // `d` is an ARRAY and `m` a number - both unknown to this parser. An
+        // array is the risky one: skipValue must consume the whole thing or
+        // the stream desynchronises and the rest of the file is lost.
+        val index = CameraIndex.parse(
+            fileOf(
+                """
+                [
+                  {"tables":{"mf":["A"]}},
+                  {"lat": 38.25, "lon": -85.75, "type": "ALPR", "d": [0, 90, 180, 270], "m": 0},
+                  {"lat": 38.26, "lon": -85.76, "type": "ALPR"},
+                  {"lat": 38.27, "lon": -85.77, "type": "ALPR", "d": [45]}
+                ]
+                """.trimIndent(),
+            ),
+        )
+        assertEquals("rows after an array field must still parse", 3, index.size)
+        assertNotNull(index.nearestMeters(38.27, -85.77, 100.0))
+    }
+
     @Test
     fun `nearest finds an alerting camera and respects the radius`() {
         val index = CameraIndex.parse(
