@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.app.Activity
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -600,6 +602,23 @@ fun KatydidScreen() {
         followingActive = followMe.state.enabled == true
     }
 
+    // Keep the screen on while Following runs.
+    //
+    // Following only works while Katydid is open and on screen - Android
+    // stops sending fixes to a backgrounded app holding only while-in-use
+    // location, and this app asks for nothing more. So the screen going off
+    // silently ends the very thing the user switched on. A window flag needs
+    // no permission; it is released the moment Following stops.
+    val activityWindow = (context as? Activity)?.window
+    DisposableEffect(followingActive, activityWindow) {
+        if (followingActive && activityWindow != null) {
+            activityWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // The owner's own gear. Read by both verdicts; see MyDevices.kt.
     val myDevices = rememberMyDevices(context)
 
@@ -902,6 +921,7 @@ fun KatydidScreen() {
             // panels, so an open panel covers it the way any dialog would
             // rather than the credits covering a Delete button.
             MapAttribution(
+                newMap = newMapEnabled,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .zIndex(1f)
@@ -966,6 +986,10 @@ fun KatydidScreen() {
                     camera = selection.camera,
                     stackCount = selection.stackCount,
                     user = userLocation,
+                    details = index?.detailsAt(
+                        selection.camera.latitude,
+                        selection.camera.longitude,
+                    ),
                     onDismiss = { selectedCamera = null },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1185,9 +1209,18 @@ fun KatydidScreen() {
  * tiles from OpenStreetMap, whose licence requires the credit.
  */
 @Composable
-private fun MapAttribution(modifier: Modifier = Modifier) {
+private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
     Text(
-        text = "Map data © OpenStreetMap contributors · Base: Natural Earth",
+        // The two maps are built from DIFFERENT data and must credit
+        // different people. The old map's base really is Natural Earth; the
+        // new map's is a Protomaps extract rendered by MapLibre and has no
+        // Natural Earth in it at all, so naming it there would be a false
+        // credit as well as a missing one.
+        text = if (newMap) {
+            "Map data © OpenStreetMap contributors · Protomaps · MapLibre"
+        } else {
+            "Map data © OpenStreetMap contributors · Base: Natural Earth"
+        },
         color = Color.Black,
         fontSize = 11.sp,
         modifier = modifier
@@ -1510,6 +1543,14 @@ private fun CameraInfoPopup(
     camera: SurveillanceCamera,
     stackCount: Int,
     user: Location?,
+    /**
+     * Maker and bearings from the newer dataset, or null.
+     *
+     * Null is a normal state, not an error: the dataset already on people's
+     * phones carries neither field. No operator name is ever shown, because
+     * none ships in the dataset.
+     */
+    details: CameraDetails?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1554,6 +1595,25 @@ private fun CameraInfoPopup(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Which way it points. "Not listed" rather than silence: absence
+            // of a bearing is information the user can act on, and an empty
+            // line would read as "this camera sees everything".
+            Text(
+                text = describeDirections(details?.directions),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            details?.maker?.takeIf { it.isNotBlank() }?.let { maker ->
+                Text(
+                    text = "Maker: $maker",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             // The raw OSM tag, when it says more than the bucket does.
             camera.type?.takeIf { !it.equals(camera.kind.label, ignoreCase = true) }?.let { raw ->
                 Text(
@@ -1590,6 +1650,30 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
     CameraKind.RED_LIGHT -> Tuning.LensRedLight
     CameraKind.TRAFFIC -> Tuning.LensTraffic
     CameraKind.OTHER -> Tuning.LensOther
+}
+
+/**
+ * "Faces E (90°)", "Faces N (0°) and S (180°)", or "Direction not listed".
+ *
+ * Every bearing is shown when a position carries more than one - a gantry
+ * reading both carriageways is two cameras' worth of coverage, and reporting
+ * only the first would understate it.
+ */
+internal fun describeDirections(bearings: IntArray?): String {
+    if (bearings == null || bearings.isEmpty()) return "Direction not listed"
+    val parts = bearings.sorted().map { "${compassPoint(it)} (${it}\u00b0)" }
+    return when (parts.size) {
+        1 -> "Faces ${parts[0]}"
+        2 -> "Faces ${parts[0]} and ${parts[1]}"
+        else -> "Faces " + parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+    }
+}
+
+/** Eight-point compass label for a bearing in degrees. */
+internal fun compassPoint(degrees: Int): String {
+    val points = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    val normalised = ((degrees % 360) + 360) % 360
+    return points[(((normalised + 22) / 45) % 8)]
 }
 
 /** Metres under a kilometre, then one decimal of a kilometre. */

@@ -187,6 +187,30 @@ private val KIND_ALERTS: BooleanArray =
  * This is public OpenStreetMap data, not user data. The user's own position is
  * never stored in any of these types and never leaves the device.
  */
+/**
+ * The optional extras the newer dataset carries.
+ *
+ * Both are nullable because the dataset ALREADY on people's phones has
+ * neither - it predates the header and the per-row fields entirely. A phone
+ * that never refreshes must keep working, so absence is a normal state here
+ * rather than an error.
+ *
+ * Operator is deliberately absent: no operator name ships in the dataset.
+ */
+data class CameraDetails(
+    val maker: String?,
+    val directions: IntArray?,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CameraDetails) return false
+        return maker == other.maker && directions.contentEquals(other.directions)
+    }
+
+    override fun hashCode(): Int =
+        31 * (maker?.hashCode() ?: 0) + (directions?.contentHashCode() ?: 0)
+}
+
 data class SurveillanceCamera(
     val latitude: Double,
     val longitude: Double,
@@ -272,6 +296,17 @@ class CameraIndex(
     private val lons: DoubleArray,
     private val types: Array<String?>,
     private val kinds: ByteArray,
+    /**
+     * Index into [makers] per camera, or -1 for none.
+     *
+     * Defaulted so every existing construction site - and every existing
+     * test - keeps compiling and keeps meaning exactly what it meant.
+     */
+    private val makerIndex: IntArray = IntArray(lats.size) { -1 },
+    /** Compass bearings per camera, or null when the data has none. */
+    private val directions: Array<IntArray?> = arrayOfNulls(lats.size),
+    /** The manufacturer lookup table from the dataset header. */
+    private val makers: List<String> = emptyList(),
 ) {
     val size: Int get() = lats.size
 
@@ -284,6 +319,25 @@ class CameraIndex(
      * stays an implementation detail and nothing outside can retain or mutate
      * them.
      */
+    /**
+     * Maker and bearings for the camera at this exact position, or null.
+     *
+     * Looked up by coordinate because that is all a tapped map feature
+     * carries. The dataset rounds to five decimals (~1.1 m), so an exact-ish
+     * match is the right test; the epsilon only absorbs float round-tripping
+     * through GeoJSON.
+     */
+    fun detailsAt(latitude: Double, longitude: Double): CameraDetails? {
+        for (i in lats.indices) {
+            if (abs(lats[i] - latitude) < 1e-6 && abs(lons[i] - longitude) < 1e-6) {
+                val maker = makerIndex[i].takeIf { it >= 0 && it < makers.size }
+                    ?.let { makers[it] }
+                return CameraDetails(maker = maker, directions = directions[i])
+            }
+        }
+        return null
+    }
+
     fun forEachCamera(action: (Double, Double, CameraKind, String?) -> Unit) {
         val kindValues = CameraKind.entries
         for (i in lats.indices) {
@@ -506,6 +560,16 @@ class CameraIndex(
             // Camera types repeat heavily ("ALPR", "camera"); interning keeps
             // one copy of each instead of 100k equal strings.
             val pool = HashMap<String, String>()
+            var makerIdx = IntArray(4096) { -1 }
+            var dirs = arrayOfNulls<IntArray>(4096)
+            // The manufacturer lookup table, if this file carries one.
+            //
+            // BACK-COMPATIBILITY: the dataset already on people's phones has
+            // no header object and no m/d fields at all. Everything here is
+            // optional by construction - an older file simply leaves the
+            // table empty and every row's maker and bearings null, which is a
+            // normal state the card is written to expect.
+            val makers = ArrayList<String>()
 
             file.bufferedReader(Charsets.UTF_8).use { source ->
                 JsonReader(source).use { reader ->
@@ -514,6 +578,8 @@ class CameraIndex(
                         var latitude = Double.NaN
                         var longitude = Double.NaN
                         var type: String? = null
+                        var maker = -1
+                        var bearings: IntArray? = null
                         reader.beginObject()
                         while (reader.hasNext()) {
                             when (reader.nextName()) {
@@ -522,6 +588,31 @@ class CameraIndex(
                                 "type" -> {
                                     val raw = reader.nextString()
                                     type = pool.getOrPut(raw) { raw }
+                                }
+
+                                "m" -> maker = reader.nextInt()
+                                "d" -> {
+                                    val list = ArrayList<Int>(2)
+                                    reader.beginArray()
+                                    while (reader.hasNext()) list.add(reader.nextInt())
+                                    reader.endArray()
+                                    if (list.isNotEmpty()) bearings = list.toIntArray()
+                                }
+
+                                // The lookup-table header: an object with no
+                                // lat/lon, which the row filter below drops.
+                                "tables" -> {
+                                    reader.beginObject()
+                                    while (reader.hasNext()) {
+                                        if (reader.nextName() == "mf") {
+                                            reader.beginArray()
+                                            while (reader.hasNext()) makers.add(reader.nextString())
+                                            reader.endArray()
+                                        } else {
+                                            reader.skipValue()
+                                        }
+                                    }
+                                    reader.endObject()
                                 }
 
                                 else -> reader.skipValue()
@@ -536,7 +627,11 @@ class CameraIndex(
                             lons = lons.copyOf(grown)
                             types = types.copyOf(grown)
                             kinds = kinds.copyOf(grown)
+                            makerIdx = makerIdx.copyOf(grown)
+                            dirs = dirs.copyOf(grown)
                         }
+                        makerIdx[count] = maker
+                        dirs[count] = bearings
                         lats[count] = latitude
                         lons[count] = longitude
                         types[count] = type
@@ -553,6 +648,9 @@ class CameraIndex(
                 lons.copyOf(count),
                 types.copyOf(count),
                 kinds.copyOf(count),
+                makerIdx.copyOf(count),
+                dirs.copyOf(count),
+                makers,
             )
         }
     }
