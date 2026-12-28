@@ -278,6 +278,140 @@ object DroneRemoteId {
     }
 }
 
+/**
+ * Encoders for the ASTM message layouts [DroneRemoteId] decodes.
+ *
+ * Exist for exactly two callers: the unit tests, which need a known full
+ * message pack to prove the parser walks all of it, and the Test drone button,
+ * which has to push a realistic frame through the REAL parser rather than
+ * fabricate a sighting. Nothing here is ever transmitted - Katydid has no
+ * advertising or beacon path at all - these bytes only ever travel into
+ * [DroneRemoteId] in-process.
+ *
+ * Field positions mirror the decoder byte for byte; a drift between the two
+ * fails the pack test.
+ */
+object RemoteIdFrames {
+
+    /** Protocol version in the header's low nibble; 2 = ASTM F3411-22. */
+    private const val VERSION = 2
+
+    private fun frame(type: Int): ByteArray = ByteArray(DroneRemoteId.MESSAGE_SIZE).also {
+        it[0] = ((type shl 4) or VERSION).toByte()
+    }
+
+    private fun ByteArray.putAscii(offset: Int, length: Int, text: String) {
+        val bytes = text.toByteArray(Charsets.US_ASCII)
+        for (index in 0 until length) {
+            this[offset + index] = if (index < bytes.size) bytes[index] else 0
+        }
+    }
+
+    private fun ByteArray.putInt32(offset: Int, value: Int) {
+        this[offset] = (value and 0xFF).toByte()
+        this[offset + 1] = ((value shr 8) and 0xFF).toByte()
+        this[offset + 2] = ((value shr 16) and 0xFF).toByte()
+        this[offset + 3] = ((value shr 24) and 0xFF).toByte()
+    }
+
+    private fun ByteArray.putUint16(offset: Int, value: Int) {
+        this[offset] = (value and 0xFF).toByte()
+        this[offset + 1] = ((value shr 8) and 0xFF).toByte()
+    }
+
+    /** 1e-7 degree fixed point, the inverse of the decoder's `coordinate`. */
+    private fun coordinate(degrees: Double): Int = Math.round(degrees * 1e7).toInt()
+
+    /** 0.5 m steps from -1000 m, the inverse of the decoder's `altitude`. */
+    private fun altitude(meters: Double): Int = Math.round((meters + 1000.0) * 2).toInt()
+
+    fun basicId(idType: Int, uaType: Int, uasId: String): ByteArray =
+        frame(DroneRemoteId.TYPE_BASIC_ID).also {
+            it[1] = (((idType and 0x0F) shl 4) or (uaType and 0x0F)).toByte()
+            it.putAscii(2, 20, uasId)
+        }
+
+    fun location(
+        status: Int,
+        trackDegrees: Int,
+        speedMetersPerSecond: Double,
+        latitude: Double,
+        longitude: Double,
+        altitudeGeoMeters: Double,
+        heightMeters: Double,
+    ): ByteArray = frame(DroneRemoteId.TYPE_LOCATION).also {
+        val eastWest = if (trackDegrees >= 180) 1 else 0
+        // Speeds under the switchover use the 0.25 m/s step, multiplier 0.
+        val speedMultiplier = if (speedMetersPerSecond < 255 * 0.25) 0 else 1
+        it[1] = (((status and 0x0F) shl 4) or (eastWest shl 1) or speedMultiplier).toByte()
+        it[2] = (if (eastWest == 1) trackDegrees - 180 else trackDegrees).toByte()
+        it[3] = if (speedMultiplier == 0) {
+            Math.round(speedMetersPerSecond / 0.25).toInt().toByte()
+        } else {
+            Math.round((speedMetersPerSecond - 255 * 0.25) / 0.75).toInt().toByte()
+        }
+        it[4] = 0 // vertical speed: level
+        it.putInt32(5, coordinate(latitude))
+        it.putInt32(9, coordinate(longitude))
+        it.putUint16(13, 0) // baro altitude: not reported
+        it.putUint16(15, altitude(altitudeGeoMeters))
+        it.putUint16(17, altitude(heightMeters))
+    }
+
+    fun system(
+        operatorLocationType: Int,
+        operatorLatitude: Double,
+        operatorLongitude: Double,
+        operatorAltitudeGeoMeters: Double,
+    ): ByteArray = frame(DroneRemoteId.TYPE_SYSTEM).also {
+        it[1] = (operatorLocationType and 0x03).toByte()
+        it.putInt32(2, coordinate(operatorLatitude))
+        it.putInt32(6, coordinate(operatorLongitude))
+        it.putUint16(10, 1) // area count, default 1
+        it.putUint16(18, altitude(operatorAltitudeGeoMeters))
+    }
+
+    fun operatorId(operatorId: String): ByteArray =
+        frame(DroneRemoteId.TYPE_OPERATOR_ID).also { it.putAscii(2, 20, operatorId) }
+
+    fun selfId(description: String): ByteArray =
+        frame(DroneRemoteId.TYPE_SELF_ID).also {
+            it[1] = 0 // ODID_DESC_TYPE_TEXT
+            it.putAscii(2, 23, description)
+        }
+
+    /** An authentication page, which the decoder deliberately skips. */
+    fun authPage(page: Int): ByteArray = frame(DroneRemoteId.TYPE_AUTH).also {
+        it[1] = (page and 0x0F).toByte()
+    }
+
+    /**
+     * A message pack: header, single-message size, count, then the messages.
+     * The caller passes 1..[DroneRemoteId.PACK_MAX_MESSAGES] frames.
+     */
+    fun pack(messages: List<ByteArray>): ByteArray {
+        require(messages.size in 1..DroneRemoteId.PACK_MAX_MESSAGES)
+        require(messages.all { it.size == DroneRemoteId.MESSAGE_SIZE })
+        val out = ByteArray(3 + messages.size * DroneRemoteId.MESSAGE_SIZE)
+        out[0] = ((DroneRemoteId.TYPE_PACKED shl 4) or VERSION).toByte()
+        out[1] = DroneRemoteId.MESSAGE_SIZE.toByte()
+        out[2] = messages.size.toByte()
+        var cursor = 3
+        for (message in messages) {
+            message.copyInto(out, cursor)
+            cursor += DroneRemoteId.MESSAGE_SIZE
+        }
+        return out
+    }
+
+    /**
+     * The Bluetooth service-data value as Android hands it to the app: the
+     * application code, a counter, then the message (or pack).
+     */
+    fun bluetoothServiceData(messageArea: ByteArray, counter: Int = 0): ByteArray =
+        byteArrayOf(DroneRemoteId.APP_CODE.toByte(), counter.toByte()) + messageArea
+}
+
 /** One decoded Remote ID message. */
 sealed interface RemoteIdMessage {
     data class BasicId(val idType: Int, val uaType: Int, val uasId: String) : RemoteIdMessage
