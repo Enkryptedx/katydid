@@ -191,6 +191,30 @@ class OfflineTileStore(context: Context) {
         }
     }
 
+    /**
+     * How many of this area's tiles another saved area also needs.
+     *
+     * Deleting never removes these - [deleteArea] already skips any tile a
+     * survivor still contains - but the user cannot see that from the UI, so
+     * the confirmation says it. "Delete this area" reads like "lose all of
+     * it", and for overlapping saves that is simply not what happens.
+     */
+    fun sharedTileCount(id: Long): Int {
+        synchronized(lock) {
+            val all = areas()
+            val target = all.firstOrNull { it.id == id } ?: return 0
+            val others = all.filterNot { it.id == id }
+            if (others.isEmpty()) return 0
+            var shared = 0
+            for (range in target.ranges) {
+                range.forEachTile { z, x, y ->
+                    if (others.any { it.contains(z, x, y) }) shared++
+                }
+            }
+            return shared
+        }
+    }
+
     fun deleteArea(id: Long): Boolean {
         synchronized(lock) {
             val all = areas()

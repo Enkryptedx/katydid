@@ -170,7 +170,21 @@ class MainActivity : ComponentActivity() {
  * viewports: returning to bounds already scanned then costs nothing instead of
  * re-scanning the dataset.
  */
-private data class MapBounds(
+/**
+ * Where a map is looking, shared across the two renderers.
+ *
+ * Switching maps used to restart the incoming one at its own default - the
+ * whole United States for MapLibre, the osmdroid default otherwise - so the
+ * user lost their place every time they flipped the test switch. Both maps
+ * now report this on idle and both consume it on open.
+ */
+internal data class MapCameraPosition(
+    val latitude: Double,
+    val longitude: Double,
+    val zoom: Double,
+)
+
+internal data class MapBounds(
     val south: Double,
     val north: Double,
     val west: Double,
@@ -318,6 +332,10 @@ fun KatydidScreen() {
     var newMapEnabled by remember { mutableStateOf(false) }
     var newMapReadout by remember { mutableStateOf("") }
     var newMapTap by remember { mutableStateOf<String?>(null) }
+
+    // Shared between the two maps so flipping the switch keeps the place and
+    // the zoom, in both directions.
+    var sharedCamera by remember { mutableStateOf<MapCameraPosition?>(null) }
 
     // The device the user is hunting for with the hot/cold meter, or null when
     // the Locate view is closed. Session state in composition only - like
@@ -594,8 +612,10 @@ fun KatydidScreen() {
     // The middle of the current viewport - which is what "this area" means.
     // Deliberately the map centre and not the user's fix: saving an area is
     // about where they are looking, and must not depend on a location grant.
-    val centerLatitude = bounds?.let { (it.south + it.north) / 2.0 }
-    val centerLongitude = bounds?.let { (it.west + it.east) / 2.0 }
+    // Centre of whichever map is showing. Null until that map reports.
+    val viewportCentre = MapViewportRules.centre(bounds)
+    val centerLatitude = viewportCentre?.first
+    val centerLongitude = viewportCentre?.second
 
     // Zoomed in to street level somewhere with nothing saved. The map is
     // showing an upscale of the bundled base; offer the download rather than
@@ -661,13 +681,27 @@ fun KatydidScreen() {
             // on. The two are never composed at once: two map surfaces, two
             // renderers and two copies of a 198k-point dataset is not a
             // comparison, it is a memory problem.
+            // Switching maps invalidates the viewport: the incoming map has
+            // not reported yet, and the outgoing map's rectangle describes a
+            // view nobody is looking at. Null means "unknown", which the UI
+            // renders as nothing - never as zero cameras.
+            LaunchedEffect(newMapEnabled) {
+                bounds = null
+                clusters = emptyList()
+                inViewCount = null
+                inViewPerKind = emptyMap()
+            }
+
             if (newMapEnabled) {
                 NewMapScreen(
                     index = index,
                     enabled = enabledKinds,
                     savedRevision = offline.revision,
+                    startCamera = sharedCamera,
                     onSelect = { newMapTap = it },
                     onReadout = { newMapReadout = it },
+                    onBounds = { bounds = it },
+                    onCamera = { sharedCamera = it },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -684,7 +718,17 @@ fun KatydidScreen() {
                     // and neither can overwrite a newer one with an older.
                     onLocation = { if (LocationPolicy.isBetter(it, userLocation)) userLocation = it },
                     onSelect = { selectedCamera = it },
-                    onBounds = { bounds = it },
+                    onBounds = {
+                        bounds = it
+                        // Feed the shared camera from the old map too, or
+                        // switching back to MapLibre would jump to the US.
+                        sharedCamera = MapCameraPosition(
+                            latitude = (it.south + it.north) / 2.0,
+                            longitude = (it.west + it.east) / 2.0,
+                            zoom = it.zoom,
+                        )
+                    },
+                    startCamera = sharedCamera,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -729,10 +773,16 @@ fun KatydidScreen() {
             }
 
             // Filter control, with its panel hanging directly beneath it.
+            //
+            // zIndex 5f puts this column above the map chrome (3f) and above
+            // the "New map (test)" box (4f). Without it the offline panel sat
+            // at the default 0 and the test box could cover its Delete row -
+            // a destructive control hidden behind a debug widget.
             Column(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .zIndex(5f)
                     .padding(end = 16.dp, top = 8.dp),
             ) {
                 FilterButton(
@@ -771,8 +821,11 @@ fun KatydidScreen() {
                     OfflineMapPanel(
                         state = offline,
                         progress = saveProgress,
-                        centerLatitude = centerLatitude ?: 0.0,
-                        centerLongitude = centerLongitude ?: 0.0,
+                        // Nullable on purpose: an unknown viewport must not
+                        // be silently reported as (0, 0), which is open water
+                        // off West Africa.
+                        centerLatitude = centerLatitude,
+                        centerLongitude = centerLongitude,
                         selected = saveRadius,
                         onSelect = { saveRadius = it },
                         onSave = {
@@ -1114,18 +1167,13 @@ private fun CamerasInViewPill(
     filtered: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (count == null) return
-    val shown = String.format(Locale.US, "%,d", count)
-    val suffix = if (filtered) " (filtered)" else ""
+    // Unknown count renders nothing at all - never a confident "0".
+    val text = MapViewportRules.inViewText(count, filtered) ?: return
     // No "zoom in to see pins" any more: clusters render at every zoom, so the
     // map is never blank and the hint would be telling the user to fix a
     // problem that no longer exists.
     StatusPill(
-        text = when (count) {
-            0 -> "No cameras in view$suffix"
-            1 -> "1 camera in view$suffix"
-            else -> "$shown cameras in view$suffix"
-        },
+        text = text,
         modifier = modifier,
     )
 }
@@ -1491,6 +1539,8 @@ private fun OsmMap(
     onLocation: (Location) -> Unit,
     onSelect: (CameraSelection?) -> Unit,
     onBounds: (MapBounds) -> Unit,
+    /** Where the other map was looking, so a switch keeps the place. */
+    startCamera: MapCameraPosition?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1533,7 +1583,18 @@ private fun OsmMap(
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
 
             // osmdroid draws its own attribution-free tiles; ours is the Compose overlay.
-            controller.setZoom(Tuning.INITIAL_ZOOM)
+            //
+            // Open where the other map was looking, if it has reported. Read
+            // once at construction rather than observed: this block builds the
+            // MapView, and re-centring on every later change would fight the
+            // user's own panning.
+            val start = startCamera
+            if (start != null) {
+                controller.setZoom(start.zoom)
+                controller.setCenter(GeoPoint(start.latitude, start.longitude))
+            } else {
+                controller.setZoom(Tuning.INITIAL_ZOOM)
+            }
         }
     }
 

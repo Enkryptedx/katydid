@@ -262,14 +262,30 @@ internal fun enabledSum(enabled: Set<CameraKind>): Expression {
  * @param onSelect reports a tapped camera or cluster upward.
  * @param onReadout one line of debug state for the test switch's caption.
  */
+// internal, not public: it takes MapBounds and MapCameraPosition, which are
+// internal to this module. Nothing outside the app composes this map.
 @SuppressLint("ClickableViewAccessibility")
 @Composable
-fun NewMapScreen(
+internal fun NewMapScreen(
     index: CameraIndex?,
     enabled: Set<CameraKind>,
     savedRevision: Int,
+    /**
+     * Where to open, so switching maps lands on the same place at the same
+     * zoom instead of jumping back to the whole United States.
+     */
+    startCamera: MapCameraPosition?,
     onSelect: (String?) -> Unit,
     onReadout: (String) -> Unit,
+    /**
+     * The visible rectangle, published on every camera idle.
+     *
+     * Without this the "in view" count, the clusters and needsSave were all
+     * computed from whatever the OLD map last reported - so with the new map
+     * showing, the pill described a viewport nobody was looking at.
+     */
+    onBounds: (MapBounds) -> Unit,
+    onCamera: (MapCameraPosition) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -354,9 +370,43 @@ fun NewMapScreen(
             mapView.getMapAsync { map ->
                 libreMap = map
                 map.cameraPosition = CameraPosition.Builder()
-                    .target(LatLng(NewMap.US_CENTRE_LAT, NewMap.US_CENTRE_LON))
-                    .zoom(Tuning.INITIAL_ZOOM)
+                    .target(
+                        LatLng(
+                            startCamera?.latitude ?: NewMap.US_CENTRE_LAT,
+                            startCamera?.longitude ?: NewMap.US_CENTRE_LON,
+                        ),
+                    )
+                    .zoom(startCamera?.zoom ?: Tuning.INITIAL_ZOOM)
                     .build()
+
+                // Publish the viewport whenever it settles. Idle rather than
+                // every frame: the count is quantised by zoom step anyway, and
+                // recomputing over 198k points mid-pinch would be wasted work.
+                fun publish() {
+                    val region = map.projection.visibleRegion.latLngBounds
+                    val position = map.cameraPosition
+                    onBounds(
+                        MapBounds(
+                            south = region.latitudeSouth,
+                            north = region.latitudeNorth,
+                            west = region.longitudeWest,
+                            east = region.longitudeEast,
+                            zoom = position.zoom,
+                        ),
+                    )
+                    onCamera(
+                        MapCameraPosition(
+                            latitude = position.target?.latitude ?: NewMap.US_CENTRE_LAT,
+                            longitude = position.target?.longitude ?: NewMap.US_CENTRE_LON,
+                            zoom = position.zoom,
+                        ),
+                    )
+                }
+                map.addOnCameraIdleListener { publish() }
+                // Once at startup: an idle listener does not fire until the
+                // camera actually moves, so without this the first viewport is
+                // never reported and the pill stays blank until the user pans.
+                publish()
                 map.setStyle(Style.Builder().fromUri("asset://style-app.json")) { style ->
                     styleRef = style
                     addSavedAreaRaster(style, context.filesDir)
