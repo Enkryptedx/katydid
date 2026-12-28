@@ -274,13 +274,30 @@ fun rememberRadioScan(
     // kills Bluetooth - the screen went on saying "listening" over a dead
     // radio until some unrelated state change happened to repaint it.
     //
-    // Both broadcasts are protected system actions, so RECEIVER_NOT_EXPORTED
-    // is correct and no new permission is involved: this is a notification
-    // that a radio changed state, not access to anything.
+    // WHY RECEIVER_EXPORTED AND NOT RECEIVER_NOT_EXPORTED.
+    //
+    // RECEIVER_NOT_EXPORTED only accepts broadcasts sent from our own UID and
+    // from the system UID. Android's own documentation warns that Bluetooth
+    // state broadcasts are not guaranteed to be sent by the system UID - on
+    // many devices they originate from the Bluetooth stack running under its
+    // own identity - so a NOT_EXPORTED registration can silently drop them and
+    // we are back to showing "listening" over a radio the user just killed.
+    //
+    // Exporting is safe here because both actions are protected system
+    // broadcasts: the platform refuses to let an ordinary app send
+    // BluetoothAdapter.ACTION_STATE_CHANGED or WifiManager
+    // .WIFI_STATE_CHANGED_ACTION, so no third party can forge one to make us
+    // report a radio state that is not real. onReceive below also ignores any
+    // action other than those two, so an unexpected delivery cannot move our
+    // state at all. Still no new permission: this is a notification that a
+    // radio changed state, not access to anything.
     var radioStateTick by remember { mutableIntStateOf(0) }
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                // Exported receivers can be handed anything, so act only on the
+                // two actions we registered for and drop everything else.
+                if (!isRadioStateAction(intent?.action)) return
                 // Any transition at all, including the intermediate TURNING_OFF
                 // and TURNING_ON states: a radio on its way down has already
                 // stopped delivering, and waiting for the terminal state would
@@ -297,7 +314,7 @@ fun rememberRadioScan(
                 context.applicationContext,
                 receiver,
                 filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED,
+                ContextCompat.RECEIVER_EXPORTED,
             )
         }.isSuccess
         onDispose {
@@ -555,6 +572,21 @@ fun rememberRadioScan(
  * Results prove a scan WAS working. Only the radio can say whether it still
  * is, so it is asked first.
  */
+/**
+ * The only two broadcast actions the radio-state receiver acts on.
+ *
+ * The receiver is registered RECEIVER_EXPORTED because Bluetooth state
+ * broadcasts do not reliably come from the system UID (Android's own guidance),
+ * and a NOT_EXPORTED registration can drop them. Both actions are protected
+ * system broadcasts that no ordinary app is allowed to send, so exporting
+ * cannot be used to feed us a fake radio state - but an exported receiver can
+ * still be handed some other action, and anything that is not one of these two
+ * must not move our state.
+ */
+internal fun isRadioStateAction(action: String?): Boolean =
+    action == BluetoothAdapter.ACTION_STATE_CHANGED ||
+        action == WifiManager.WIFI_STATE_CHANGED_ACTION
+
 private fun resolveWifiAvailability(
     context: Context,
     scanner: WifiRadioScanner,
