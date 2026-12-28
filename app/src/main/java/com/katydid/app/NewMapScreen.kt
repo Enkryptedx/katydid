@@ -3,6 +3,7 @@ package com.katydid.app
 import android.annotation.SuppressLint
 import android.graphics.PointF
 import android.graphics.RectF
+import android.location.Location
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,12 +33,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.RasterLayer
@@ -46,8 +49,12 @@ import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.Point
 import java.io.File
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * The MapLibre map, Stage 2A.
@@ -93,6 +100,15 @@ object NewMap {
 
     /** Lone, unclustered cameras on the combined source at national zoom. */
     const val ALL_POINT_LAYER = "cam-all-point"
+
+    /** The user's own position: source and its three layers. */
+    const val ME_SOURCE = "me"
+    const val ME_ACCURACY_LAYER = "me-accuracy"
+    const val ME_DOT_LAYER = "me-dot"
+
+    /** Live blue, and the grey used when the fix has gone stale. */
+    const val ME_LIVE = "#1F6FEB"
+    const val ME_STALE = "#8A9199"
 
     /**
      * Minimum points before supercluster makes a cluster. MUST be >= 2.
@@ -145,7 +161,6 @@ object NewMap {
 fun NewMapSwitch(
     enabled: Boolean,
     readout: String,
-    tapInfo: String?,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -165,9 +180,6 @@ fun NewMapSwitch(
         )
         if (enabled && readout.isNotEmpty()) {
             Text(text = readout, color = Color(0xFFD7E3F4), fontSize = 11.sp)
-        }
-        if (enabled && tapInfo != null) {
-            Text(text = tapInfo, color = Color(0xFFFFFFFF), fontSize = 11.sp)
         }
     }
 }
@@ -211,16 +223,21 @@ private fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, Stri
     }
     all.append("""{"type":"FeatureCollection","features":[""")
 
-    index.forEachCamera { lat, lon, kind ->
+    index.forEachCamera { lat, lon, kind, rawType ->
         val target = perKind.getValue(kind)
         if (firstOf[kind] == true) firstOf[kind] = false else target.append(',')
-        target.append("""{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[""")
+        // The raw type travels with the feature so a tap can rebuild the same
+        // SurveillanceCamera the old map's card is built from, rather than
+        // inventing a label from the layer name.
+        target.append("""{"type":"Feature","properties":{"t":""")
+            .append(jsonEscape(rawType)).append(""""},"geometry":{"type":"Point","coordinates":[""")
             .append(lon).append(',').append(lat).append("]}}")
 
         if (firstAll) firstAll = false else all.append(',')
         // The combined source carries the kind, so one cluster can report how
         // many of each type it holds and the filters can still apply.
         all.append("""{"type":"Feature","properties":{"kind":"""").append(kind.name)
+            .append("""","t":"""").append(jsonEscape(rawType))
             .append(""""},"geometry":{"type":"Point","coordinates":[""")
             .append(lon).append(',').append(lat).append("]}}")
     }
@@ -232,6 +249,63 @@ private fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, Stri
     CameraKind.entries.forEach { perKind.getValue(it).append("]}") }
     all.append("]}")
     return perKind.mapValues { it.value.toString() } to all.toString()
+}
+
+/** Minimal JSON string escaping for a tag value going into a feature. */
+private fun jsonEscape(value: String?): String {
+    if (value.isNullOrEmpty()) return ""
+    val out = StringBuilder(value.length + 4)
+    for (c in value) {
+        when (c) {
+            '"' -> out.append("\\\"")
+            '\\' -> out.append("\\\\")
+            '\n', '\r', '\t' -> out.append(' ')
+            else -> if (c.code >= 0x20) out.append(c)
+        }
+    }
+    return out.toString()
+}
+
+/** What a tap landed on. */
+private sealed interface Tapped {
+    data class Single(val selection: CameraSelection) : Tapped
+    data object Cluster : Tapped
+}
+
+/**
+ * The user's position as GeoJSON: the dot, plus a ring approximating the
+ * accuracy circle.
+ *
+ * The ring is a real polygon in metres rather than a styled circle, because
+ * `circle-radius` is in SCREEN pixels - a pixel circle would claim the same
+ * accuracy at every zoom, which is the one thing an accuracy indicator must
+ * never do.
+ */
+private fun meGeoJson(fix: Location?): String {
+    if (fix == null) return """{"type":"FeatureCollection","features":[]}"""
+    val lat = fix.latitude
+    val lon = fix.longitude
+    val out = StringBuilder(2048)
+    out.append("""{"type":"FeatureCollection","features":[""")
+    out.append("""{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[""")
+        .append(lon).append(',').append(lat).append("]}}")
+    val accuracy = if (fix.hasAccuracy()) fix.accuracy.toDouble() else 0.0
+    if (accuracy > 1.0) {
+        val latDeg = accuracy / 111_320.0
+        val lonDeg = accuracy / (111_320.0 * cos(Math.toRadians(lat)).coerceAtLeast(1e-6))
+        out.append(""",{"type":"Feature","properties":{"ring":true},"geometry":""")
+            .append("""{"type":"Polygon","coordinates":[[""")
+        val steps = 48
+        for (i in 0..steps) {
+            val angle = 2.0 * Math.PI * i / steps
+            if (i > 0) out.append(',')
+            out.append('[').append(lon + lonDeg * cos(angle)).append(',')
+                .append(lat + latDeg * sin(angle)).append(']')
+        }
+        out.append("]]}}")
+    }
+    out.append("]}")
+    return out.toString()
 }
 
 /**
@@ -270,12 +344,20 @@ internal fun NewMapScreen(
     index: CameraIndex?,
     enabled: Set<CameraKind>,
     savedRevision: Int,
+    /** Shared position - the same state the old map and the banner use. */
+    userLocation: Location?,
+    /** Age of that fix, so a stale one can be drawn as stale. */
+    fixAgeMs: Long?,
+    /** Bumped by the locate button; re-centres on the current fix. */
+    locateRequest: Int,
+    /** Compose zoom buttons drive the camera through this. */
+    zoomControls: MapZoomControls,
     /**
      * Where to open, so switching maps lands on the same place at the same
      * zoom instead of jumping back to the whole United States.
      */
     startCamera: MapCameraPosition?,
-    onSelect: (String?) -> Unit,
+    onSelect: (CameraSelection?) -> Unit,
     onReadout: (String) -> Unit,
     /**
      * The visible rectangle, published on every camera idle.
@@ -445,7 +527,24 @@ internal fun NewMapScreen(
                 val slopPx = NewMap.TAP_SLOP_DP * context.resources.displayMetrics.density
                 map.addOnMapClickListener { point ->
                     val screen = map.projection.toScreenLocation(point)
-                    onSelect(describeTap(map, screen, slopPx))
+                    val hit = cameraAt(map, screen, slopPx)
+                    when (hit) {
+                        is Tapped.Single -> onSelect(hit.selection)
+                        is Tapped.Cluster -> {
+                            // A cluster is a region, not a camera: zoom into
+                            // it rather than pretending to describe one of
+                            // the cameras inside. Same behaviour as the old
+                            // map's CLUSTER_TAP_ZOOM_STEP.
+                            onSelect(null)
+                            map.animateCamera(
+                                CameraUpdateFactory.newLatLngZoom(
+                                    point,
+                                    map.cameraPosition.zoom + Tuning.CLUSTER_TAP_ZOOM_STEP,
+                                ),
+                            )
+                        }
+                        null -> onSelect(null)
+                    }
                     true
                 }
             }
@@ -453,6 +552,78 @@ internal fun NewMapScreen(
         },
         modifier = modifier,
     )
+
+    // ---- the user's own position ---------------------------------------
+    //
+    // Our own layer, fed by the shared location. Deliberately NOT
+    // LocationComponent: its default engine pulls in Play Services location,
+    // which this app does not ship and must not start shipping for a dot.
+    LaunchedEffect(styleRef, userLocation, fixAgeMs) {
+        val style = styleRef ?: return@LaunchedEffect
+        val json = meGeoJson(userLocation)
+        val source = style.getSource(NewMap.ME_SOURCE) as? GeoJsonSource
+        if (source == null) {
+            style.addSource(GeoJsonSource(NewMap.ME_SOURCE, json))
+            // Accuracy ring first, dot on top, both ABOVE the cameras so the
+            // user can always find themselves in a field of pins.
+            style.addLayerBelow(
+                FillLayer(NewMap.ME_ACCURACY_LAYER, NewMap.ME_SOURCE).withProperties(
+                    PropertyFactory.fillColor(NewMap.ME_LIVE),
+                    PropertyFactory.fillOpacity(0.16f),
+                ).withFilter(Expression.eq(Expression.get("ring"), Expression.literal(true))),
+                NewMap.PLACES_LAYER,
+            )
+            style.addLayerBelow(
+                CircleLayer(NewMap.ME_DOT_LAYER, NewMap.ME_SOURCE).withProperties(
+                    PropertyFactory.circleColor(NewMap.ME_LIVE),
+                    PropertyFactory.circleRadius(Tuning.LOCATION_DOT_RADIUS_DP),
+                    PropertyFactory.circleStrokeColor("#FFFFFF"),
+                    PropertyFactory.circleStrokeWidth(Tuning.LOCATION_DOT_OUTLINE_DP),
+                ).withFilter(Expression.not(Expression.has("ring"))),
+                NewMap.PLACES_LAYER,
+            )
+        } else {
+            source.setGeoJson(json)
+        }
+        // A stale fix must LOOK stale. Grey, not blue: the dot is the single
+        // most trusted thing on the screen, and a confident blue dot on a
+        // position the phone stopped updating is a lie told in colour.
+        val stale = fixAgeMs != null && fixAgeMs > Tuning.FIX_STALE_AFTER_MS
+        val tint = if (stale) NewMap.ME_STALE else NewMap.ME_LIVE
+        (style.getLayer(NewMap.ME_DOT_LAYER) as? CircleLayer)
+            ?.setProperties(PropertyFactory.circleColor(tint))
+        (style.getLayer(NewMap.ME_ACCURACY_LAYER) as? FillLayer)
+            ?.setProperties(PropertyFactory.fillColor(tint))
+    }
+
+    // Locate button: re-centre on the current fix, same as the old map.
+    LaunchedEffect(locateRequest) {
+        if (locateRequest == 0) return@LaunchedEffect
+        val fix = userLocation ?: return@LaunchedEffect
+        val map = libreMap ?: return@LaunchedEffect
+        val density = context.resources.displayMetrics.density
+        map.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(
+                LatLng(fix.latitude, fix.longitude),
+                MapZoomScale.libreFromOsm(Tuning.RECENTER_ZOOM, density),
+            ),
+        )
+    }
+
+    // Compose zoom buttons drive this map while it is the one showing.
+    DisposableEffect(libreMap, zoomControls) {
+        val map = libreMap
+        if (map != null) {
+            zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }
+            zoomControls.zoomOut = { map.animateCamera(CameraUpdateFactory.zoomOut()) }
+        }
+        onDispose {
+            // Cleared so a stale lambda cannot drive a destroyed map after a
+            // switch back to osmdroid.
+            zoomControls.zoomIn = null
+            zoomControls.zoomOut = null
+        }
+    }
 
     // Camera layers land once the style and the dataset are both ready.
     //
@@ -760,7 +931,7 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
  * already knows what it drew where, and asking it is both shorter and correct
  * at every zoom.
  */
-private fun describeTap(map: MapLibreMap, screen: PointF, slopPx: Float): String? {
+private fun cameraAt(map: MapLibreMap, screen: PointF, slopPx: Float): Tapped? {
     // A box, not the point. A single camera draws as a 5 px circle; requiring
     // an exact hit on that with a fingertip is asking the user to be a mouse.
     val box = RectF(
@@ -770,33 +941,47 @@ private fun describeTap(map: MapLibreMap, screen: PointF, slopPx: Float): String
     val perKindPoint = CameraKind.entries.map { NewMap.pointLayer(it) }
     val perKindCluster = CameraKind.entries.map { NewMap.clusterLayer(it) }
 
+    // Individual cameras first: a pin under the finger beats a cluster.
     val points = map.queryRenderedFeatures(box, *perKindPoint.toTypedArray())
     if (points.isNotEmpty()) {
-        val layerKind = CameraKind.entries.firstOrNull { kind ->
-            map.queryRenderedFeatures(box, NewMap.pointLayer(kind)).isNotEmpty()
-        }
-        val label = layerKind?.label ?: "Camera"
-        return if (points.size > 1) "$label - ${points.size} here" else label
+        selectionFrom(points)?.let { return Tapped.Single(it) }
     }
 
-    val clusters = map.queryRenderedFeatures(box, *perKindCluster.toTypedArray())
-    if (clusters.isNotEmpty()) {
-        val count = clusters.firstNotNullOfOrNull { feature ->
-            feature.getNumberProperty("point_count")?.toInt()
-        }
-        return if (count != null) "$count cameras here - zoom in" else "Cluster - zoom in"
-    }
-
-    // Lone cameras at national zoom are real cameras, not an "area total".
+    // Lone cameras at national zoom are real cameras too, not an area total.
     val lone = map.queryRenderedFeatures(box, NewMap.ALL_POINT_LAYER)
     if (lone.isNotEmpty()) {
-        val kindName = lone.firstNotNullOfOrNull { it.getStringProperty("kind") }
-        val kind = CameraKind.entries.firstOrNull { it.name == kindName }
-        return kind?.label ?: "Camera"
+        selectionFrom(lone)?.let { return Tapped.Single(it) }
     }
 
+    // Anything else under the finger is a region, so the caller zooms in.
+    val clusters = map.queryRenderedFeatures(box, *perKindCluster.toTypedArray())
+    if (clusters.isNotEmpty()) return Tapped.Cluster
+
     val combined = map.queryRenderedFeatures(box, "cam-all-cluster")
-    if (combined.isNotEmpty()) return "Area total - zoom in to split by type"
+    if (combined.isNotEmpty()) return Tapped.Cluster
 
     return null
+}
+
+/**
+ * Rebuilds a [CameraSelection] from tapped features.
+ *
+ * The same type the old map's card is built from, so tapping a camera opens
+ * the real card rather than a string invented from the layer name. The raw
+ * `type` rides on the feature and is re-classified here through the very same
+ * [classifyCameraType] the dataset used, so the card cannot disagree with the
+ * pin's colour.
+ */
+private fun selectionFrom(features: List<Feature>): CameraSelection? {
+    val first = features.firstOrNull() ?: return null
+    val point = first.geometry() as? Point ?: return null
+    val rawType = first.getStringProperty("t")?.takeIf { it.isNotEmpty() }
+    val camera = SurveillanceCamera(
+        latitude = point.latitude(),
+        longitude = point.longitude(),
+        type = rawType,
+        kind = classifyCameraType(rawType),
+    )
+    // "N here" means coincident cameras, matching the old map's stackCount.
+    return CameraSelection(camera = camera, stackCount = features.size)
 }

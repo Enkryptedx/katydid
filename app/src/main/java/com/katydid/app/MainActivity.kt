@@ -201,7 +201,7 @@ internal data class MapBounds(
  * until it does.
  */
 @Stable
-private class MapZoomControls {
+internal class MapZoomControls {
     internal var zoomIn: (() -> Unit)? = null
     internal var zoomOut: (() -> Unit)? = null
 }
@@ -340,7 +340,6 @@ fun KatydidScreen() {
     // which is the safe direction for a default.
     var newMapEnabled by remember { mutableStateOf(false) }
     var newMapReadout by remember { mutableStateOf("") }
-    var newMapTap by remember { mutableStateOf<String?>(null) }
 
     // Shared between the two maps so flipping the switch keeps the place and
     // the zoom, in both directions.
@@ -708,7 +707,15 @@ fun KatydidScreen() {
                     enabled = enabledKinds,
                     savedRevision = offline.revision,
                     startCamera = sharedCamera,
-                    onSelect = { newMapTap = it },
+                    // The SAME shared state the old map and the banner use,
+                    // so the dot, the banner and Following cannot disagree.
+                    userLocation = userLocation,
+                    fixAgeMs = fixAgeMs,
+                    locateRequest = locateRequest,
+                    zoomControls = zoomControls,
+                    // The real card, not a string: tapping a camera on the
+                    // new map opens exactly what the old map opens.
+                    onSelect = { selectedCamera = it },
                     onReadout = { newMapReadout = it },
                     onBounds = {
                         rawBounds = it
@@ -751,10 +758,10 @@ fun KatydidScreen() {
                 NewMapSwitch(
                     enabled = newMapEnabled,
                     readout = newMapReadout,
-                    tapInfo = newMapTap,
                     onToggle = {
                         newMapEnabled = !newMapEnabled
-                        newMapTap = null
+                        // A camera card belongs to the map that was showing.
+                        selectedCamera = null
                         newMapReadout = ""
                     },
                     modifier = Modifier

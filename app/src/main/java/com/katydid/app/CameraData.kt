@@ -284,10 +284,13 @@ class CameraIndex(
      * stays an implementation detail and nothing outside can retain or mutate
      * them.
      */
-    fun forEachCamera(action: (Double, Double, CameraKind) -> Unit) {
+    fun forEachCamera(action: (Double, Double, CameraKind, String?) -> Unit) {
         val kindValues = CameraKind.entries
         for (i in lats.indices) {
-            action(lats[i], lons[i], kindValues[kinds[i].toInt()])
+            // The raw type travels too: the new map puts it on the GeoJSON
+            // feature so a tap can rebuild the same SurveillanceCamera the
+            // old map's card is built from.
+            action(lats[i], lons[i], kindValues[kinds[i].toInt()], types[i])
         }
     }
 
