@@ -369,6 +369,9 @@ internal fun NewMapScreen(
         factory = {
             mapView.getMapAsync { map ->
                 libreMap = map
+                // startCamera.zoom is on the OSMDROID scale, like every zoom
+                // value that crosses this boundary. Convert on the way in.
+                val density = context.resources.displayMetrics.density
                 map.cameraPosition = CameraPosition.Builder()
                     .target(
                         LatLng(
@@ -376,7 +379,12 @@ internal fun NewMapScreen(
                             startCamera?.longitude ?: NewMap.US_CENTRE_LON,
                         ),
                     )
-                    .zoom(startCamera?.zoom ?: Tuning.INITIAL_ZOOM)
+                    .zoom(
+                        MapZoomScale.libreFromOsm(
+                            startCamera?.zoom ?: Tuning.INITIAL_ZOOM,
+                            density,
+                        ),
+                    )
                     .build()
 
                 // ROTATION AND TILT OFF, so the published rectangle is the
@@ -402,20 +410,26 @@ internal fun NewMapScreen(
                 fun publish() {
                     val region = map.projection.visibleRegion.latLngBounds
                     val position = map.cameraPosition
+                    // Published on the OSMDROID scale. Every threshold in the
+                    // app - STREET_ZOOM, needsSave, the cluster cell step -
+                    // is calibrated in it, so handing over a raw MapLibre
+                    // zoom shifts all of them by log2(2 * density): about 2.4
+                    // levels on a Pixel.
+                    val osmZoom = MapZoomScale.osmFromLibre(position.zoom, density)
                     onBounds(
                         MapBounds(
                             south = region.latitudeSouth,
                             north = region.latitudeNorth,
                             west = region.longitudeWest,
                             east = region.longitudeEast,
-                            zoom = position.zoom,
+                            zoom = osmZoom,
                         ),
                     )
                     onCamera(
                         MapCameraPosition(
                             latitude = position.target?.latitude ?: NewMap.US_CENTRE_LAT,
                             longitude = position.target?.longitude ?: NewMap.US_CENTRE_LON,
-                            zoom = position.zoom,
+                            zoom = osmZoom,
                         ),
                     )
                 }

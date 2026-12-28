@@ -277,7 +277,16 @@ fun KatydidScreen() {
     var lastMatchLon by remember { mutableStateOf(Double.NaN) }
 
     // Map view state: what is drawn, how many are in view, what is tapped.
-    var bounds by remember { mutableStateOf<MapBounds?>(null) }
+    // The last rectangle ANY map reported, plus which map reported it.
+    //
+    // Staleness across a map switch is DERIVED from the tag rather than
+    // cleared by an effect. Clearing in a LaunchedEffect keyed on the switch
+    // was a race: MapLibre publishes once at construction, and nothing orders
+    // that first report against the effect, so on launch or on a switch the
+    // clear could land afterwards and wipe the viewport the incoming map had
+    // just correctly reported - leaving the pill blank until the user panned.
+    var rawBounds by remember { mutableStateOf<MapBounds?>(null) }
+    var boundsSource by remember { mutableStateOf<MapSource?>(null) }
     var clusters by remember { mutableStateOf<List<CameraCluster>>(emptyList()) }
     /**
      * Whether the user has dismissed the "no street detail saved here" hint.
@@ -336,6 +345,18 @@ fun KatydidScreen() {
     // Shared between the two maps so flipping the switch keeps the place and
     // the zoom, in both directions.
     var sharedCamera by remember { mutableStateOf<MapCameraPosition?>(null) }
+
+    // The viewport, but only if the map currently on screen is the one that
+    // reported it.
+    //
+    // Derived, not cleared. An effect keyed on the switch could not be
+    // ordered against MapLibre's publish-at-construction, so it could wipe
+    // the incoming map's first and only report and leave the pill blank until
+    // the user panned. Reading the tag has no such window: the instant the
+    // switch flips, the other map's rectangle simply stops being current.
+    val currentMapSource = if (newMapEnabled) MapSource.LIBRE else MapSource.OSM
+    val bounds: MapBounds? =
+        if (boundsSource == currentMapSource) rawBounds else null
 
     // The device the user is hunting for with the hot/cold meter, or null when
     // the Locate view is closed. Session state in composition only - like
@@ -681,17 +702,6 @@ fun KatydidScreen() {
             // on. The two are never composed at once: two map surfaces, two
             // renderers and two copies of a 198k-point dataset is not a
             // comparison, it is a memory problem.
-            // Switching maps invalidates the viewport: the incoming map has
-            // not reported yet, and the outgoing map's rectangle describes a
-            // view nobody is looking at. Null means "unknown", which the UI
-            // renders as nothing - never as zero cameras.
-            LaunchedEffect(newMapEnabled) {
-                bounds = null
-                clusters = emptyList()
-                inViewCount = null
-                inViewPerKind = emptyMap()
-            }
-
             if (newMapEnabled) {
                 NewMapScreen(
                     index = index,
@@ -700,7 +710,10 @@ fun KatydidScreen() {
                     startCamera = sharedCamera,
                     onSelect = { newMapTap = it },
                     onReadout = { newMapReadout = it },
-                    onBounds = { bounds = it },
+                    onBounds = {
+                        rawBounds = it
+                        boundsSource = MapSource.LIBRE
+                    },
                     onCamera = { sharedCamera = it },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -719,7 +732,8 @@ fun KatydidScreen() {
                     onLocation = { if (LocationPolicy.isBetter(it, userLocation)) userLocation = it },
                     onSelect = { selectedCamera = it },
                     onBounds = {
-                        bounds = it
+                        rawBounds = it
+                        boundsSource = MapSource.OSM
                         // Feed the shared camera from the old map too, or
                         // switching back to MapLibre would jump to the US.
                         sharedCamera = MapCameraPosition(
