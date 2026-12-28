@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -885,13 +886,26 @@ fun KatydidScreen() {
                 modifier = Modifier.zIndex(3f),
             )
         }
-        Box(
+        // BoxWithConstraints, not Box: the floating controls have to know how
+        // tall the map actually is. This Box is weight(1f) under a fixed block
+        // that grows by a VerdictBand for each warning shown, so its height is
+        // the one input that decides whether the zoom buttons and the save
+        // prompt still fit. See [MapControlLayout].
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 // Stops the map drawing outside its own bounds mid-zoom.
                 .clipToBounds(),
         ) {
+            val controls = MapControlLayout.layout(
+                mapWidthDp = maxWidth.value,
+                mapHeightDp = maxHeight.value,
+                // Whether the prompt is RELEVANT is decided below, exactly as
+                // before; this only asks whether it would fit.
+                wantSavePrompt = true,
+            )
+
             // The map stays composed underneath the Nearby panel, so switching
             // tabs does not tear down the MapView, lose the fix, or re-fetch
             // tiles it already had.
@@ -1088,24 +1102,39 @@ fun KatydidScreen() {
             // with anything. So they come off the screen entirely.
             val panelOpen = offlineOpen || filtersOpen
             if (!panelOpen) {
-                // Bottom-right, lifted clear of the attribution strip.
-                LocateMeButton(
-                    onClick = locateMe,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 32.dp),
-                )
+                // One bottom anchor for everything on this edge, at distances
+                // MapControlLayout fixes, and shown only when it says the slot
+                // fits. NOTHING here is vertically centred any more: the zoom
+                // column used to be CenterEnd, and centring is precisely what
+                // walked it down into the bottom-docked save prompt as each
+                // warning made the map shorter.
+                if (controls.zoomIn != null) {
+                    ZoomButtons(
+                        onZoomIn = { zoomControls.zoomIn?.invoke() },
+                        onZoomOut = { zoomControls.zoomOut?.invoke() },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = MapControlLayout.EDGE_DP.dp,
+                                bottom = MapControlLayout.ZOOM_COLUMN_BOTTOM_DP.dp,
+                            ),
+                    )
+                }
 
-                // Zoom controls live on the right edge, vertically centred, so
-                // they cannot collide with the required attribution at the
-                // bottom-left nor with the locate button at the bottom-right.
-                ZoomButtons(
-                    onZoomIn = { zoomControls.zoomIn?.invoke() },
-                    onZoomOut = { zoomControls.zoomOut?.invoke() },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp),
-                )
+                // Above the zoom pair, so if the map gets too short for three
+                // slots this is the one that goes. A map without a zoom control
+                // is barely a map; locate is recoverable by panning.
+                if (controls.locate != null) {
+                    LocateMeButton(
+                        onClick = locateMe,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = MapControlLayout.EDGE_DP.dp,
+                                bottom = MapControlLayout.LOCATE_BOTTOM_DP.dp,
+                            ),
+                    )
+                }
             }
 
             // Replaces the silent network fetch an online map would do here.
@@ -1118,15 +1147,27 @@ fun KatydidScreen() {
             // it without leaving a gap. Also dismissible, because an advisory
             // that cannot be got rid of is a permanent obstruction on the one
             // screen the user came to look at.
+            //
+            // BottomStart with an explicit width, not BottomCenter stretched to
+            // both edges. As a full-width row it covered the locate button at
+            // EVERY map height - unnoticed only because the prompt appears just
+            // when the user is zoomed in with nothing saved. It now stops short
+            // of the control column, so the two can never share any x range and
+            // the prompt's own height stops mattering: it may wrap freely.
+            val promptRect = controls.savePrompt
             if (needsSave && selectedCamera == null && !offlineOpen &&
-                !offline.saving && !saveHintDismissed
+                !offline.saving && !saveHintDismissed && promptRect != null
             ) {
                 SaveThisAreaPrompt(
                     onClick = { offlineOpen = true },
                     onDismiss = { saveHintDismissed = true },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
+                        .align(Alignment.BottomStart)
+                        .padding(
+                            start = MapControlLayout.EDGE_DP.dp,
+                            bottom = MapControlLayout.SAVE_PROMPT_BOTTOM_DP.dp,
+                        )
+                        .width((promptRect.right - promptRect.left).dp),
                 )
             }
 
