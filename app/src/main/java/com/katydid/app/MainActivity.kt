@@ -271,25 +271,41 @@ private enum class MainView { MAP, NEARBY, FOLLOWING }
  * immutable native object: rebuilding one per recomposition would allocate on
  * every frame of a pan for a value that never changes.
  *
- * [NIGHT_TILE_BRIGHTNESS] is the one number here worth arguing about. It is a
- * straight multiply on all three channels, so it preserves the tiles' internal
- * contrast - roads still read against land, water still reads against both -
- * while taking the sheet of paper-white down to something a dark-adapted eye
- * can look at. Low enough and the map stops being usable; the value below keeps
- * major roads visible at arm's length in a dark car.
+ * ## It used to be a multiply, and that was the bug
+ *
+ * vc68 multiplied every channel by 0.42. A multiply can only darken
+ * proportionally, so paper-white land (0.95) came out at 0.40 - still
+ * mid-bright - and the night filter then collapsed that to luminance and
+ * emitted it as RED. Mid-bright red across the biggest area on the screen is
+ * exactly the glare night mode exists to remove, and it drowned the warning
+ * band. This map is also still the DEFAULT, so it was the one that mattered
+ * most.
+ *
+ * It is now an INVERSION, like the new map's raster: see [OldMapTiles], which
+ * holds the constants and the arithmetic so the result can be measured after
+ * BOTH this filter and the app's night filter rather than after this one alone.
+ * Measuring after this one alone is precisely how a "dark" tile value became a
+ * bright red screen.
  */
 private object NightTiles {
 
-    /** Multiplier on every channel of a map tile at night. */
-    const val NIGHT_TILE_BRIGHTNESS = 0.42f
-
+    /**
+     * The inverting remap, built from [OldMapTiles].
+     *
+     * Android's `ColorMatrix` multiplies 0..255 values and adds the fifth
+     * column as-is, which is why the offset is scaled and the slope is not.
+     * Getting that wrong gives a filter that looks plausible and is off by a
+     * factor of 255.
+     */
     val DARKEN: ColorMatrixColorFilter by lazy {
+        val s = OldMapTiles.SCALE
+        val o = OldMapTiles.offset255()
         ColorMatrixColorFilter(
             AndroidColorMatrix(
                 floatArrayOf(
-                    NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f, 0f,
-                    0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f,
-                    0f, 0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f,
+                    s, 0f, 0f, 0f, o,
+                    0f, s, 0f, 0f, o,
+                    0f, 0f, s, 0f, o,
                     0f, 0f, 0f, 1f, 0f,
                 ),
             ),
@@ -883,6 +899,11 @@ fun KatydidScreen() {
             identify.offer(device)
             droneWatch.offer(device)
         },
+        // A new Test alert replaces the last one, so the keys it retires have to
+        // leave this map too. Without it the old probes would sit here until
+        // each one's own 30 s hold expired, which is exactly the pile-up: four
+        // taps gave "5 things worth a look, 4 of these are the test alert".
+        onRetireAlerts = { keys -> radioAlerts.keys.removeAll(keys.toSet()) },
     )
 
     // The banner follows the LIVE device record, not the snapshot captured
@@ -1177,7 +1198,25 @@ fun KatydidScreen() {
                     },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 10.dp, bottom = 10.dp)
+                        // ABOVE the credits, and above the save prompt too.
+                        //
+                        // At 10dp this box sat straight on top of the
+                        // OpenStreetMap credit strip, which is a licence
+                        // requirement and has to stay readable - a debug widget
+                        // is the last thing that may cover it. Raising it only
+                        // past the attribution would then have put it on the
+                        // save prompt, which shares this corner, so the offset
+                        // is derived from where MapControlLayout actually ends
+                        // that prompt rather than from a number that happens to
+                        // look right today.
+                        .padding(
+                            start = MapControlLayout.EDGE_DP.dp,
+                            bottom = (
+                                MapControlLayout.ATTRIBUTION_CLEARANCE_DP +
+                                    MapControlLayout.SAVE_PROMPT_HEIGHT_DP +
+                                    MapControlLayout.GAP_DP
+                                ).dp,
+                        )
                         .zIndex(4f),
                 )
             }
@@ -1471,9 +1510,31 @@ fun KatydidScreen() {
                     // family off says "stop surfacing this as a finding", not
                     // "pretend the radio heard nothing", which is the same
                     // distinction the camera filters draw on the map.
-                    flagged = remember(radio.flagged, enabledCategories, myDevices.revision) {
+                    // THE TEST PROBE LEAVES SCAN WHEN ITS MAP WARNING ENDS.
+                    //
+                    // "Test alert" injects a synthetic Axon sighting through the
+                    // real detection path, which is what makes it a trustworthy
+                    // test - and also why it was sitting in this list looking
+                    // exactly like a real body camera long after the Map had
+                    // stopped warning about one. The Map banner expires on the
+                    // 30 s hold; the probe stayed in the store until the scan
+                    // was torn down.
+                    //
+                    // Keyed on radioAlertTick, the same once-a-second clock the
+                    // banner's own age line uses, so the card disappears on the
+                    // tick that crosses the expiry rather than at the next
+                    // radio sweep. Real devices are never dropped by this.
+                    flagged = remember(
+                        radio.flagged,
+                        enabledCategories,
+                        myDevices.revision,
+                        radioAlertTick,
+                    ) {
                         AlertVisibility.visible(
-                            devices = radio.flagged,
+                            devices = TestDevicePolicy.withoutExpired(
+                                radio.flagged,
+                                SystemClock.elapsedRealtime(),
+                            ),
                             enabledCategories = enabledCategories,
                             // Scan draws its own "mine"/snoozed treatment per
                             // card lower down and needs the full list for that,
@@ -1484,7 +1545,15 @@ fun KatydidScreen() {
                             suppressed = { false },
                         )
                     },
-                    bluetooth = radio.bluetooth,
+                    // The same expiry on the full device lists, so the card is
+                    // gone from the Bluetooth section too rather than merely
+                    // dropping out of the flagged count and lingering below.
+                    bluetooth = remember(radio.bluetooth, radioAlertTick) {
+                        TestDevicePolicy.withoutExpired(
+                            radio.bluetooth,
+                            SystemClock.elapsedRealtime(),
+                        )
+                    },
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
                     wifiState = radio.wifiState,
@@ -1692,6 +1761,10 @@ fun KatydidScreen() {
  */
 @Composable
 private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
+    // Near-white on a dark map is the brightest block on screen, and this one
+    // is always present. Dark red fill with legible red text instead - the
+    // credit is a licence requirement, so it is dimmed, never hidden.
+    val night = LocalNightMode.current.enabled
     Text(
         // The two maps are built from DIFFERENT data and must credit
         // different people. The old map's base really is Natural Earth; the
@@ -1703,10 +1776,12 @@ private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
         } else {
             "Map data © OpenStreetMap contributors · Base: Natural Earth"
         },
-        color = Color.Black,
+        color = if (night) NightPalette.CREDIT_TEXT_NIGHT else Color.Black,
         fontSize = 11.sp,
         modifier = modifier
-            .background(Color(0xCCFFFFFF))
+            .background(
+                if (night) NightPalette.CREDIT_FILL_NIGHT else Color(0xCCFFFFFF),
+            )
             .padding(horizontal = 6.dp, vertical = 3.dp),
     )
 }
@@ -1780,15 +1855,22 @@ private fun ZoomButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Lighter red on the dark fill at night, so the button is findable without
+    // being a light source. The warning band keeps the top of the range.
+    val tint = if (LocalNightMode.current.enabled) {
+        NightPalette.CONTROL_GLYPH_NIGHT
+    } else {
+        Tuning.GreenBanner
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
-        contentColor = Tuning.GreenBanner,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
+        contentColor = tint,
         modifier = modifier.semantics { contentDescription = description },
     ) {
         Text(
             text = glyph,
-            color = Tuning.GreenBanner,
+            color = tint,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -1820,10 +1902,17 @@ private fun StatusPill(
 /** Small floating "Locate me" control: re-centres and asks for a fresh fix. */
 @Composable
 private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    // One local, so the fill, the content colour and all eight Canvas strokes
+    // of the crosshair follow the same decision.
+    val tint = if (LocalNightMode.current.enabled) {
+        NightPalette.CONTROL_GLYPH_NIGHT
+    } else {
+        Tuning.GreenBanner
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
-        contentColor = Tuning.GreenBanner,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
+        contentColor = tint,
         modifier = modifier.semantics { contentDescription = "Locate me" },
     ) {
         // Drawn rather than imported so we add no material-icons-extended dependency.
@@ -1833,22 +1922,22 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val tick = half * 0.3f
             drawCircle(
-                color = Tuning.GreenBanner,
+                color = tint,
                 radius = half * 0.55f,
                 center = center,
                 style = Stroke(width = stroke),
             )
-            drawCircle(color = Tuning.GreenBanner, radius = stroke * 0.9f, center = center)
-            drawLine(Tuning.GreenBanner, Offset(center.x, 0f), Offset(center.x, tick), stroke)
+            drawCircle(color = tint, radius = stroke * 0.9f, center = center)
+            drawLine(tint, Offset(center.x, 0f), Offset(center.x, tick), stroke)
             drawLine(
-                Tuning.GreenBanner,
+                tint,
                 Offset(center.x, size.height - tick),
                 Offset(center.x, size.height),
                 stroke,
             )
-            drawLine(Tuning.GreenBanner, Offset(0f, center.y), Offset(tick, center.y), stroke)
+            drawLine(tint, Offset(0f, center.y), Offset(tick, center.y), stroke)
             drawLine(
-                Tuning.GreenBanner,
+                tint,
                 Offset(size.width - tick, center.y),
                 Offset(size.width, center.y),
                 stroke,
@@ -1860,10 +1949,16 @@ private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /** Opens the camera-type filters. Tinted while any kind is hidden. */
 @Composable
 private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val glyph = if (active) Tuning.AmberBanner else Tuning.GreenBanner
+    val glyph = when {
+        // Night overrides the state colour: amber and blue are both bright
+        // once collapsed to luminance, and neither is a warning.
+        LocalNightMode.current.enabled -> NightPalette.CONTROL_GLYPH_NIGHT
+        active -> Tuning.AmberBanner
+        else -> Tuning.GreenBanner
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
         contentColor = glyph,
         modifier = modifier.semantics { contentDescription = "Filter camera types" },
     ) {
@@ -1897,10 +1992,14 @@ private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifie
  */
 @Composable
 private fun OfflineButton(busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val glyph = if (busy) Tuning.AmberBanner else Color(0xFF1B6FB8)
+    val glyph = when {
+        LocalNightMode.current.enabled -> NightPalette.CONTROL_GLYPH_NIGHT
+        busy -> Tuning.AmberBanner
+        else -> Color(0xFF1B6FB8)
+    }
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = Color.White,
+        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
         contentColor = glyph,
         modifier = modifier.semantics {
             contentDescription = if (busy) "Saving map area" else "Offline map"

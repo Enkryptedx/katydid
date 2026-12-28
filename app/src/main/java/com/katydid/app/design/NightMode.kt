@@ -152,6 +152,52 @@ object NightPalette {
     }
 
     /**
+     * Fill for a floating map control at night.
+     *
+     * The map buttons, the credit strip and the test box are WHITE, and white
+     * is the single worst input to a luminance filter: it comes out as the
+     * brightest red the screen can make, so a dark map ended up with five
+     * glowing blocks on it. The warning band has to be the brightest thing in
+     * night mode, and it was competing with the zoom buttons.
+     *
+     * Dark enough to sit back on the map, not black: a control the user cannot
+     * find is not an improvement on one that glares.
+     */
+    val CONTROL_FILL_NIGHT = Color(0xFF140607)
+
+    /** Glyph, text and outline on [CONTROL_FILL_NIGHT]. Readable, not bright. */
+    val CONTROL_GLYPH_NIGHT = Color(0xFFDE9298)
+
+    /** The OpenStreetMap credit strip's background at night. */
+    val CREDIT_FILL_NIGHT = Color(0xE6140607)
+
+    /**
+     * The credit text itself.
+     *
+     * Lighter than [CONTROL_GLYPH_NIGHT] because the credit is a licence
+     * requirement and must stay legible, and it is small type.
+     */
+    val CREDIT_TEXT_NIGHT = Color(0xFFE89CA2)
+
+    /**
+     * Ceiling for anything that is not a warning, as post-filter relative
+     * luminance.
+     *
+     * Asserted by the test suite against every control colour above. The
+     * warning foregrounds are lifted to [WARNING_TARGET_LUMA] before the
+     * filter, which lands a boosted alert accent at about 0.168, so this keeps
+     * the gap between "a button" and "something is following you" from closing.
+     *
+     * 0.15 is not a free choice. WCAG's +0.05 offset means a glyph on a
+     * near-black fill needs about 0.105 of post-filter luminance to reach 3:1
+     * at all, so anything lower than that makes a readable control impossible -
+     * the first attempt at this used 0.085 and could not be satisfied. The
+     * window between "readable" and "quieter than a warning" is genuinely
+     * narrow, and these colours sit inside it.
+     */
+    const val FURNITURE_LUMA_CEILING = 0.15f
+
+    /**
      * Contrast ratio of [foreground] against [background] AS THE USER WILL SEE
      * IT - after the night filter when [night], before it otherwise.
      *

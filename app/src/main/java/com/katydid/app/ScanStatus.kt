@@ -30,7 +30,69 @@ import com.katydid.app.design.Verdict
  *    thing on the screen - stayed green and said everything was clear. The
  *    element people actually read contradicted the small one beside it.
  */
+/**
+ * How loudly one device's row is drawn on Scan.
+ *
+ * Three states, because there are three kinds of thing in the list and only two
+ * were being distinguished.
+ */
+enum class ScanEmphasis {
+    /** Alerting family: ringed on the radar, amber chip, counted in the verdict. */
+    ALERT,
+
+    /**
+     * Recognised surveillance in a family that does not alert - a neighbour's
+     * doorbell, a shop's label printer. Named, listed, and deliberately quiet.
+     */
+    INFO,
+
+    /** Nothing recognised, or nothing worth remarking on. */
+    NONE,
+}
+
 object ScanStatus {
+
+    /**
+     * Which of the three [ScanEmphasis] states a match deserves.
+     *
+     * ## The bug this fixes
+     *
+     * Scan ringed two dots on the radar and said "1 thing worth a look"
+     * underneath them. Both statements came from the same device list and
+     * disagreed because they asked different questions of it: the ring and the
+     * "Worth a look" chip tested `match.surveillance`, while the verdict count
+     * tested `mayAlert`.
+     *
+     * Those are not the same question. `mayAlert` is
+     * `surveillance && (category?.alerts ?: true)`, so every quiet family -
+     * home cameras, public-safety radios, mobile printers - is surveillance
+     * that deliberately does NOT alert. A neighbour's doorbell was therefore
+     * ringed like a threat and then excluded from the count that explains the
+     * rings, leaving the screen contradicting itself with no way for the user
+     * to tell which half was right.
+     *
+     * The count was right. A ring is the loudest mark on the radar and belongs
+     * only to what the app is actually warning about; a quiet family still gets
+     * said out loud, in the list, with a calmer badge.
+     */
+    fun emphasis(match: SignatureMatch?): ScanEmphasis = when {
+        match == null -> ScanEmphasis.NONE
+        // Exactly what the verdict count uses, so the ring and the number can
+        // no longer come apart.
+        match.mayAlert -> ScanEmphasis.ALERT
+        // Recognised, named, and not alarming. "For info" rather than silence:
+        // a category missing from the screen reads as "nothing like that is
+        // out there", which is the opposite of what was found.
+        match.surveillance -> ScanEmphasis.INFO
+        else -> ScanEmphasis.NONE
+    }
+
+    /** The chip on a device row, or null when there is nothing to say. */
+    fun chipLabel(emphasis: ScanEmphasis): String? = when (emphasis) {
+        ScanEmphasis.ALERT -> "Worth a look"
+        ScanEmphasis.INFO -> "For info"
+        ScanEmphasis.NONE -> null
+    }
 
     /**
      * The verdict the band is drawn in.
@@ -60,6 +122,46 @@ object ScanStatus {
         ListeningKind.PARTIAL -> true
         ListeningKind.LISTENING -> false
         ListeningKind.PAUSED -> false
+    }
+
+    /**
+     * The clause appended to the verdict summary when the test probe is one of
+     * the things being counted.
+     *
+     * ## Why the summary needs it too
+     *
+     * The card got "(test)" and that is most of the fix, but the summary is the
+     * sentence that tells the user what the screen MEANS - "A device in range
+     * matches a known surveillance signature" - and that sentence was simply
+     * false after tapping Test alert. Marking the card and leaving the summary
+     * claiming a real match would still have the app asserting something it
+     * knows is not true, just in smaller type.
+     *
+     * ## It does NOT carry the "(test)" suffix
+     *
+     * The first version read "This is the test alert (test) - not a real
+     * device", which says the same thing twice in one sentence. The suffix
+     * belongs on the CARD TITLE, where it labels a thing - "Body camera (Axon)
+     * (test)" distinguishes that row from a real body camera. Here the sentence
+     * already IS the statement, so the parenthetical adds nothing but noise.
+     *
+     * [TestDevicePolicy.SUFFIX] is therefore still the single source of the
+     * marker, and still used by the card and the Map banner; this sentence
+     * simply is not one of the places that needs it.
+     *
+     * Returns null when there is nothing to say, so the caller appends nothing
+     * rather than an empty separator.
+     */
+    fun testClause(flaggedCount: Int, testCount: Int): String? = when {
+        testCount <= 0 -> null
+        // Everything being counted is synthetic. Say so plainly rather than
+        // qualifying a claim that has no real subject left.
+        testCount >= flaggedCount ->
+            "This is the test alert - not a real device."
+        testCount == 1 ->
+            "One of these is the test alert."
+        else ->
+            "$testCount of these are the test alert."
     }
 
     /**

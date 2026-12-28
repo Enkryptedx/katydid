@@ -38,10 +38,12 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Layer
@@ -202,6 +204,7 @@ object NewMap {
         add(ME_ACCURACY_LAYER)
         add(ME_DOT_LAYER)
         add(SAVED_RASTER_LAYER)
+        add(SAVED_TINT_LAYER)
     }
 
     /** Every source the app adds. */
@@ -215,6 +218,15 @@ object NewMap {
     /** The saved-tile raster, which predates the per-kind naming scheme. */
     const val SAVED_SOURCE = "saved-tiles"
     const val SAVED_RASTER_LAYER = "saved-raster"
+
+    /**
+     * The dark red wash over the saved tiles at night.
+     *
+     * Sits directly above the raster, which puts it below the pins, clusters,
+     * count labels and the location dot - every one of those is inserted below
+     * the basemap's label layer, which is above this.
+     */
+    const val SAVED_TINT_LAYER = "saved-night-tint"
 
     /** The camera circle layers, which are the ones dimmed at night. */
     fun pinLayerIds(): List<String> = buildList {
@@ -262,10 +274,17 @@ fun NewMapSwitch(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Night: a bright blue box is a bright RED box once the overlay filter
+    // collapses it to luminance, and this one sits permanently on the map.
+    val night = LocalNightMode.current.enabled
     Column(
         modifier = modifier
             .background(
-                if (enabled) Color(0xE61F6FEB) else Color(0xCC101418),
+                when {
+                    night -> NightPalette.CONTROL_FILL_NIGHT
+                    enabled -> Color(0xE61F6FEB)
+                    else -> Color(0xCC101418)
+                },
                 RoundedCornerShape(10.dp),
             )
             .clickable { onToggle() }
@@ -273,11 +292,15 @@ fun NewMapSwitch(
     ) {
         Text(
             text = if (enabled) "New map (test): ON" else "New map (test): off",
-            color = Color(0xFFFFFFFF),
+            color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFFFFFFFF),
             fontSize = 12.sp,
         )
         if (enabled && readout.isNotEmpty()) {
-            Text(text = readout, color = Color(0xFFD7E3F4), fontSize = 11.sp)
+            Text(
+                text = readout,
+                color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFFD7E3F4),
+                fontSize = 11.sp,
+            )
         }
     }
 }
@@ -791,6 +814,11 @@ internal fun NewMapScreen(
         styleRef = null
         map.setStyle(Style.Builder().fromUri(NewMap.styleUri(night))) { style ->
             addSavedAreaRaster(style, context.filesDir, night)
+            // Added in both modes and switched off in day, rather than added
+            // only at night: a style swap would otherwise have to remember to
+            // create it, and a missing layer is harder to notice than an
+            // invisible one.
+            addSavedAreaNightTint(style)
             styleRef = style
         }
     }
@@ -1003,15 +1031,63 @@ private fun addSavedAreaRaster(style: Style, filesDir: File, night: Boolean) {
  */
 private fun savedRasterNightProperties(night: Boolean): Array<PropertyValue<*>> = if (night) {
     arrayOf(
-        PropertyFactory.rasterOpacity(NewMap.NIGHT_RASTER_OPACITY),
-        PropertyFactory.rasterBrightnessMax(NewMap.NIGHT_RASTER_BRIGHTNESS_MAX),
-        PropertyFactory.rasterSaturation(NewMap.NIGHT_RASTER_SATURATION),
+        PropertyFactory.rasterOpacity(NightRaster.OPACITY),
+        PropertyFactory.rasterSaturation(NightRaster.SATURATION),
+        // MIN ABOVE MAX, deliberately. MapLibre's raster shader evaluates
+        // `out = min + in * (max - min)`, so a descending ramp INVERTS the
+        // tile: paper-white land goes near-black and the dark road names baked
+        // into the PNG come out light. That is what makes them readable at all
+        // - and it is why the wash over the top only has to supply hue instead
+        // of darkness, which is what was crushing the labels before.
+        PropertyFactory.rasterBrightnessMin(NightRaster.BRIGHTNESS_MIN),
+        PropertyFactory.rasterBrightnessMax(NightRaster.BRIGHTNESS_MAX),
     )
 } else {
+    // Identity. Day colours must not change, so every property set above is
+    // explicitly returned to its default rather than left wherever night put
+    // it - a half-restored raster is how a day map ends up subtly inverted.
     arrayOf(
         PropertyFactory.rasterOpacity(1.0f),
-        PropertyFactory.rasterBrightnessMax(1.0f),
         PropertyFactory.rasterSaturation(0f),
+        PropertyFactory.rasterBrightnessMin(0f),
+        PropertyFactory.rasterBrightnessMax(1.0f),
+    )
+}
+
+/**
+ * Adds the dark red wash that gives the saved tiles their hue.
+ *
+ * ## Why a layer and not a property
+ *
+ * `rasterOpacity`, `rasterBrightnessMax` and `rasterSaturation` can only ever
+ * REMOVE light, so the best they can do to white tiles is grey - which is
+ * exactly what Charlie saw, a grey rectangle in a dark red map over the one
+ * area he had saved. MapLibre 11.13.5 has no `raster-color` ramp to map
+ * luminance onto a colour with, so the hue has to be composited over the top.
+ *
+ * ## Where it sits
+ *
+ * Directly above the saved raster, which puts it BELOW the camera pins, the
+ * cluster bubbles, the count labels and the location dot - all of those are
+ * inserted below the basemap's own label layer, which is above this. So the
+ * wash tints the tiles and the basemap under them and touches nothing the app
+ * draws on top.
+ *
+ * It does tint the basemap as well, which is a `BackgroundLayer`'s nature -
+ * it covers the viewport. That is acceptable here and was checked: the night
+ * basemap is already dark red, so the wash shifts it slightly without changing
+ * what it is. Tinting the raster alone would need per-tile geometry the new
+ * map does not have.
+ */
+private fun addSavedAreaNightTint(style: Style) {
+    if (style.getLayer(NewMap.SAVED_TINT_LAYER) != null) return
+    style.addLayerAbove(
+        BackgroundLayer(NewMap.SAVED_TINT_LAYER).withProperties(
+            PropertyFactory.backgroundColor(NightRaster.TINT_HEX),
+            PropertyFactory.backgroundOpacity(0f),
+            PropertyFactory.visibility("none"),
+        ),
+        NewMap.SAVED_RASTER_LAYER,
     )
 }
 
@@ -1044,6 +1120,13 @@ private fun applyNightDimming(style: Style, night: Boolean) {
     }
     (style.getLayer(NewMap.SAVED_RASTER_LAYER) as? RasterLayer)
         ?.setProperties(*savedRasterNightProperties(night))
+    // The wash that actually makes the tiles RED. Without it the three raster
+    // properties above can only ever reach grey, which is what they did.
+    (style.getLayer(NewMap.SAVED_TINT_LAYER) as? BackgroundLayer)?.setProperties(
+        PropertyFactory.backgroundColor(NightRaster.TINT_HEX),
+        PropertyFactory.backgroundOpacity(if (night) NightRaster.TINT_OPACITY else 0f),
+        PropertyFactory.visibility(if (night) "visible" else "none"),
+    )
 }
 
 /**
