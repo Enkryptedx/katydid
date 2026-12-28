@@ -381,11 +381,12 @@ fun NearbyDevicesPanel(
             item {
                 VerdictBand(
                     verdict = bandVerdict,
-                    headline = if (!listening.listening) {
-                        "Not listening"
-                    } else {
-                        verdictHeadline(verdict, liveFlagged.size, followingFlaggedCount)
-                    },
+                    headline = bandHeadline(
+                        verdict = verdict,
+                        listening = listening,
+                        flaggedCount = liveFlagged.size,
+                        followingCount = followingFlaggedCount,
+                    ),
                     subline = verdictSubline(verdict, liveFlagged.size, listening),
                     onClick = if (verdict == Verdict.ALERT) onOpenFollowing else null,
                 )
@@ -587,6 +588,34 @@ private fun rememberBuildLabel(): String {
     }
 }
 
+/**
+ * The headline on the verdict band.
+ *
+ * ## An alert headline ALWAYS wins
+ *
+ * f42e4ba showed "Not listening" whenever both radios were down, which
+ * replaced "Something is following you" - hiding the single most important
+ * sentence in the app behind a status message. That was my own regression from
+ * the listening-signal change, and it is exactly the wrong trade: a tracker
+ * that has followed you is a fact about the world, while a dead radio is a
+ * fact about the phone, and the phone's problem must never evict the world's.
+ *
+ * The fault is still reported - the chip reads "not listening" in red and the
+ * subline carries the reason - but it never takes the headline from an alert.
+ *
+ * Extracted from the composable so the rule is testable rather than asserted.
+ */
+internal fun bandHeadline(
+    verdict: Verdict,
+    listening: ListeningStatus,
+    flaggedCount: Int,
+    followingCount: Int,
+): String = when {
+    // Only a resting screen may be taken over by the listening fault.
+    !listening.listening && verdict == Verdict.CLEAR -> "Not listening"
+    else -> verdictHeadline(verdict, flaggedCount, followingCount)
+}
+
 private fun verdictHeadline(verdict: Verdict, flaggedCount: Int, followingCount: Int): String =
     when (verdict) {
         // NOT "nothing worth worrying about". That is a verdict on the world,
@@ -621,6 +650,15 @@ private fun verdictSubline(
 
         Verdict.ALERT ->
             "A tracker has turned up near you more than once. Open Following me for the record."
+    }.let { base ->
+        // A dead radio is appended to a real verdict rather than replacing it.
+        // The alert is the headline; this is the caveat that the sweep behind
+        // it was incomplete.
+        if (!listening.listening && verdict != Verdict.CLEAR) {
+            "$base \u00b7 ${listening.message}"
+        } else {
+            base
+        }
     }
 
 /**
