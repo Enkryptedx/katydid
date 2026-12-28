@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -140,10 +141,41 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureOsmdroid(applicationContext)
+        darkSystemBars()
         setContent {
             MaterialTheme {
                 KatydidScreen()
             }
+        }
+    }
+
+    /**
+     * Dark system bars with light icons, on every screen.
+     *
+     * The bars are the platform's, not Compose's, so no colour set inside the
+     * composition can reach them. Theme.Katydid sets them dark for the first
+     * frame; this re-asserts the ICON side, which is the half the platform will
+     * not restore if anything else touches the window later.
+     *
+     * One call covers the whole app because Katydid is a single Activity -
+     * Scan, Map, Following, Locate and Identify are all composables inside this
+     * window, not separate Activities with their own themes. If a second
+     * Activity is ever added it needs android:theme="@style/Theme.Katydid" and
+     * this call, or it will come up with white bars again.
+     *
+     * `isAppearanceLight*Bars = false` means LIGHT icons on a dark bar. The name
+     * describes the BAR, not the icons, and reading it the other way round is
+     * how this gets "fixed" into white bars a second time.
+     *
+     * WindowInsetsControllerCompat rather than the raw window flags so the
+     * API 26 / 27 / 30 differences are the library's problem: light navigation
+     * bar icons only exist from API 27 and minSdk here is 26, where the call is
+     * a documented no-op instead of a crash.
+     */
+    private fun darkSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
     }
 
