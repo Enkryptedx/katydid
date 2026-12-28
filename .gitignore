@@ -29,3 +29,8 @@ tools/build-base-tiles/.cache/
 
 # Kotlin 2.x project-level build scratch
 .kotlin/
+
+# State map archives are built by tools/build-state-maps and published as
+# release assets, never committed. The bundled US overview is the one exception.
+*.pmtiles
+!app/src/main/assets/us-overview.pmtiles

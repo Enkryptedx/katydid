@@ -1,0 +1,20 @@
+{
+  "state": "CA",
+  "name": "California",
+  "dry_run": true,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "maxzoom": 14,
+  "boundary": "Census cb_2023_us_state_500k",
+  "raw": [
+    "2026/12/28 18:41:25 extract.go:401: fetching 16 dirs, 16 chunks, 9 requests",
+    "2026/12/28 18:41:27 extract.go:441: Region tiles 147486, result tile entries 143807",
+    "2026/12/28 18:41:27 extract.go:450: fetching 143807 tiles, 1105 chunks, 60 requests",
+    "2026/12/28 18:41:27 extract.go:606: Completed in 2.354281041s with 4 download threads (61083.1905495118 tiles/s).",
+    "2026/12/28 18:41:27 extract.go:611: Extract required 72 total requests.",
+    "2026/12/28 18:41:27 extract.go:612: Extract transferred 548 MB (overfetch 0.05) for an archive size of 522 MB"
+  ],
+  "tiles": 143807,
+  "estimated_bytes": 522000000,
+  "requests": 72
+}

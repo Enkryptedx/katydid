@@ -1,0 +1,17 @@
+{
+  "state": "KY",
+  "name": "Kentucky",
+  "file": "katydid-KY-z14-20261228.pmtiles",
+  "bytes": 105729755,
+  "sha256": "4809fee4ab892f2ba77251f7126fb995f0cce63aa0f5bdfe115b03e52cb4fcff",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=KY)",
+  "built_at_utc": "2026-12-28T23:41:38Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "38407"
+}

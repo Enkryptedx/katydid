@@ -1,0 +1,19 @@
+{
+  "state": "KY",
+  "name": "Kentucky",
+  "dry_run": true,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "maxzoom": 14,
+  "boundary": "Census cb_2023_us_state_500k",
+  "raw": [
+    "2026/12/28 18:41:10 extract.go:401: fetching 10 dirs, 10 chunks, 6 requests",
+    "2026/12/28 18:41:11 extract.go:441: Region tiles 38417, result tile entries 38407",
+    "2026/12/28 18:41:11 extract.go:450: fetching 38407 tiles, 586 chunks, 174 requests",
+    "2026/12/28 18:41:11 extract.go:606: Completed in 1.662297667s with 4 download threads (23104.765677508738 tiles/s).",
+    "2026/12/28 18:41:11 extract.go:611: Extract required 183 total requests.",
+    "2026/12/28 18:41:11 extract.go:612: Extract transferred 111 MB (overfetch 0.05) for an archive size of 106 MB"
+  ],
+  "tiles": 38407,
+  "estimated_bytes": 111000000
+}

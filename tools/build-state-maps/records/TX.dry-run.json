@@ -1,0 +1,20 @@
+{
+  "state": "TX",
+  "name": "Texas",
+  "dry_run": true,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "maxzoom": 14,
+  "boundary": "Census cb_2023_us_state_500k",
+  "raw": [
+    "2026/12/28 18:41:23 extract.go:401: fetching 18 dirs, 18 chunks, 7 requests",
+    "2026/12/28 18:41:24 extract.go:441: Region tiles 215371, result tile entries 213832",
+    "2026/12/28 18:41:24 extract.go:450: fetching 213832 tiles, 1485 chunks, 106 requests",
+    "2026/12/28 18:41:24 extract.go:606: Completed in 2.26093725s with 4 download threads (94576.70531447894 tiles/s).",
+    "2026/12/28 18:41:24 extract.go:611: Extract required 116 total requests.",
+    "2026/12/28 18:41:24 extract.go:612: Extract transferred 459 MB (overfetch 0.05) for an archive size of 438 MB"
+  ],
+  "tiles": 213832,
+  "estimated_bytes": 438000000,
+  "requests": 116
+}
