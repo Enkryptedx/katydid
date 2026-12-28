@@ -17,29 +17,62 @@ package com.katydid.app
  * radio alert, which are shown ALONGSIDE each other by design - move it twice
  * as far.
  *
- * It was also worse than Charlie saw. The save prompt was full width
- * (`start = 16, end = 16` with a `weight(1f)` child), so it covered the locate
- * button at EVERY map height, not just a short one - that one was simply
- * invisible because the prompt only appears when the user is zoomed in with
- * nothing saved.
+ * ## The miss, found reviewing vc66
+ *
+ * vc66 fixed the save prompt and left the actual button Charlie photographed
+ * alone. The thing covering the `+` was the OFFLINE button, not the prompt.
+ *
+ * Filter and offline live in a separate `TopEnd` column that this object knew
+ * nothing about, so "no control may cover another" was only ever enforced among
+ * the three it did know about. That column is top-anchored: an 8dp inset, a
+ * 40dp filter button, an 8dp gap and a 40dp offline button, so it reaches
+ * [TOP_BLOCK_STACKED_DP] down from the map's top edge. The locate button's top
+ * is [LOCATE_TOP] up from the bottom. They meet when
+ *
+ *     mapHeight < LOCATE_TOP + GAP_DP + TOP_BLOCK_STACKED_DP   // 264dp
+ *
+ * which is not an edge case: it is a normal phone with a warning showing, the
+ * exact situation the photograph was taken in.
  *
  * ## The rule
  *
- * Two independent guarantees, so neither relies on the other holding:
+ * Three guarantees, so none relies on another holding:
  *
- * 1. **Horizontal separation.** The right-hand control column and the save
- *    prompt never share any x range. The prompt stops [GAP_DP] short of the
- *    column, so no map height can bring them into contact and the prompt's own
- *    height stops mattering at all - it can grow or wrap freely.
- * 2. **One bottom anchor.** Every control in the column is placed at a fixed
- *    distance from the map's BOTTOM edge, never centred. A fixed stack cannot
- *    close up on itself when the container shrinks.
+ * 1. **Every floating control is placed here.** Not the three that were easy.
+ *    A control this object does not know about is a control the sweep cannot
+ *    protect, which is how a fix for the wrong button got shipped.
+ * 2. **Horizontal separation for the save prompt.** The prompt stops [GAP_DP]
+ *    short of the LEFTMOST button on screen, whichever that is in the chosen
+ *    arrangement, so no map height can bring them into contact and the prompt's
+ *    own height stops mattering - it can grow or wrap freely.
+ * 3. **One anchor per edge.** Bottom controls are a fixed distance up from the
+ *    bottom edge, top controls a fixed distance down from the top. Nothing is
+ *    centred. A fixed stack cannot close up on itself when the container
+ *    shrinks; only the gap BETWEEN the two blocks shrinks, and that gap is what
+ *    the arrangement below is chosen against.
  *
- * When the map is too short for a slot, the control in it is dropped rather
- * than moved or allowed to overlap. Dropping order is least-important-first,
- * which is why zoom sits at the bottom of the stack and the locate button above
- * it: a map without a zoom control is barely a map, while locate is recoverable
- * by panning.
+ * ## Shortening instead of dropping
+ *
+ * vc66 dropped a control when its slot did not fit. For the bottom column that
+ * answer is wrong at the heights that actually occur: a phone with a camera
+ * verdict and a radio alert up is around 240-300dp of map, and losing zoom or
+ * locate there is losing them in normal use, not in a corner case.
+ *
+ * So the blocks get SHORTER before anything is dropped. Each has a stacked form
+ * and a side-by-side form, and [layout] picks the tallest arrangement that
+ * fits:
+ *
+ * | arrangement                      | map height needed |
+ * |----------------------------------|-------------------|
+ * | both stacked                     | [BOTH_STACKED_MIN_HEIGHT_DP] |
+ * | top stacked, bottom side by side | [BOTTOM_ROW_MIN_HEIGHT_DP]   |
+ * | both side by side                | [ALL_CONTROLS_MIN_HEIGHT_DP] |
+ *
+ * All five buttons are present in all three. Only below
+ * [ALL_CONTROLS_MIN_HEIGHT_DP] - a map under 120dp tall, which no phone with
+ * any warning combination produces - does dropping start again, and the top
+ * pair is kept last because it is the one that is top-anchored and so always
+ * reachable.
  *
  * Distances are measured in dp UP from the bottom edge, so "bottom" and "top"
  * below are both heights above that edge and `top > bottom`.
@@ -69,8 +102,29 @@ internal object MapControlLayout {
      */
     const val ATTRIBUTION_CLEARANCE_DP = 24f
 
-    /** Space left above the topmost control so it is not flush to the map edge. */
+    /** Space left above the topmost bottom-anchored control. */
     const val TOP_MARGIN_DP = 8f
+
+    /** Inset of the filter/offline column from the map's TOP edge. */
+    const val TOP_INSET_DP = 8f
+
+    /**
+     * How far down the filter/offline pair reaches when stacked: inset, button,
+     * gap, button.
+     */
+    const val TOP_BLOCK_STACKED_DP = TOP_INSET_DP + BUTTON_DP + GAP_DP + BUTTON_DP
+
+    /** How far down the same pair reaches side by side. */
+    const val TOP_BLOCK_ROW_DP = TOP_INSET_DP + BUTTON_DP
+
+    /**
+     * How a block of buttons is folded.
+     *
+     * [STACKED] is the preferred form - a vertical column, as shipped - and
+     * [SIDE_BY_SIDE] is the short form used when the map is not tall enough for
+     * both blocks to be stacked without touching.
+     */
+    enum class Arrangement { STACKED, SIDE_BY_SIDE }
 
     /**
      * A control's rectangle, in dp, with y measured UP from the map's bottom
@@ -92,15 +146,27 @@ internal object MapControlLayout {
      * The placed controls. A null rectangle means the control is not shown at
      * this map height, which is always preferred to showing it on top of
      * something else.
+     *
+     * [topArrangement] and [bottomArrangement] are reported so the UI can
+     * compose a Row or a Column to match; the rectangles are the truth, and the
+     * UI positions every button from its own rectangle.
      */
     data class Controls(
         val zoomIn: Rect?,
         val zoomOut: Rect?,
         val locate: Rect?,
+        val filter: Rect?,
+        val offline: Rect?,
         val savePrompt: Rect?,
+        val topArrangement: Arrangement = Arrangement.STACKED,
+        val bottomArrangement: Arrangement = Arrangement.STACKED,
     ) {
         /** Every control actually on screen, for invariant checks. */
-        fun visible(): List<Rect> = listOfNotNull(zoomIn, zoomOut, locate, savePrompt)
+        fun visible(): List<Rect> =
+            listOfNotNull(zoomIn, zoomOut, locate, filter, offline, savePrompt)
+
+        /** Every button on screen - the save prompt is not one. */
+        fun buttons(): List<Rect> = listOfNotNull(zoomIn, zoomOut, locate, filter, offline)
     }
 
     // ---- vertical slots, measured up from the bottom edge --------------------
@@ -116,90 +182,212 @@ internal object MapControlLayout {
     private const val ZOOM_IN_BOTTOM = ZOOM_OUT_TOP + GAP_DP
     private const val ZOOM_IN_TOP = ZOOM_IN_BOTTOM + BUTTON_DP
 
-    /** Locate me, above the zoom pair. First to go when height runs out. */
+    /** Locate me, above the zoom pair. */
     private const val LOCATE_BOTTOM = ZOOM_IN_TOP + GAP_DP
-    private const val LOCATE_TOP = LOCATE_BOTTOM + BUTTON_DP
 
-    /**
-     * The save prompt sits beside the column, not above it, so its height is
-     * irrelevant to overlap and it may wrap to as many lines as it likes.
-     */
+    /** The top of the bottom block in its stacked form. */
+    const val LOCATE_TOP = LOCATE_BOTTOM + BUTTON_DP
+
+    /** The top of the bottom block folded into one row. */
+    const val BOTTOM_ROW_TOP = ZOOM_OUT_TOP
+
+    /** The save prompt is docked just above the attribution, like the zoom pair. */
     private const val SAVE_PROMPT_BOTTOM = ATTRIBUTION_CLEARANCE_DP
 
     /** Reserved only to decide whether the prompt fits at all. */
     const val SAVE_PROMPT_HEIGHT_DP = 52f
 
-    /** Map must be at least this tall for the zoom pair to be shown. */
-    const val ZOOM_MIN_HEIGHT_DP = ZOOM_IN_TOP + TOP_MARGIN_DP
+    /**
+     * A prompt narrower than this is not worth showing: it would wrap "No
+     * street detail saved here" into a column of single words next to a
+     * dismiss cross.
+     */
+    const val SAVE_PROMPT_MIN_WIDTH_DP = 120f
 
-    /** Map must be at least this tall for the locate button to be shown. */
-    const val LOCATE_MIN_HEIGHT_DP = LOCATE_TOP + TOP_MARGIN_DP
+    /** Map height needed for the tallest arrangement: both blocks stacked. */
+    const val BOTH_STACKED_MIN_HEIGHT_DP = LOCATE_TOP + GAP_DP + TOP_BLOCK_STACKED_DP
+
+    /** Map height needed for a stacked top pair over a single bottom row. */
+    const val BOTTOM_ROW_MIN_HEIGHT_DP = BOTTOM_ROW_TOP + GAP_DP + TOP_BLOCK_STACKED_DP
+
+    /** Map height at or above which all five buttons are shown, however folded. */
+    const val ALL_CONTROLS_MIN_HEIGHT_DP = BOTTOM_ROW_TOP + GAP_DP + TOP_BLOCK_ROW_DP
 
     /** Map must be at least this tall for the save prompt to be shown. */
     const val SAVE_PROMPT_MIN_HEIGHT_DP =
         SAVE_PROMPT_BOTTOM + SAVE_PROMPT_HEIGHT_DP + TOP_MARGIN_DP
 
-    /** Distance from the map's left edge to the left side of the column. */
+    /**
+     * A deliberately pessimistic floor for "the map on a real phone, with a
+     * real warning up".
+     *
+     * A 360x640dp phone gives about 470dp of map with nothing showing. A camera
+     * verdict band and a radio alert band are about 64dp each, the top chrome
+     * another 90dp or so, and the bottom nav 56dp. Even stacking every one of
+     * those the map does not get below ~200dp. 180dp is under that with room to
+     * spare, and the test suite asserts that NOTHING is dropped at or above it
+     * - the condition vc66 failed.
+     */
+    const val PHONE_WARNED_HEIGHT_DP = 180f
+
+    /** Distance from the map's left edge to the left side of the right column. */
     fun columnLeft(mapWidthDp: Float): Float = mapWidthDp - EDGE_DP - BUTTON_DP
 
-    /** Distance from the map's left edge to the right side of the column. */
+    /** Distance from the map's left edge to the right side of the right column. */
     fun columnRight(mapWidthDp: Float): Float = mapWidthDp - EDGE_DP
 
     /**
-     * Width available to the save prompt: from the left inset up to [GAP_DP]
-     * short of the control column.
-     *
-     * Never negative - on an absurdly narrow map this clamps to zero and
-     * [layout] drops the prompt rather than letting it run under the buttons.
+     * Left edge of the slot [index] places from the right-hand edge, counting
+     * the outermost as 0 and walking inwards.
      */
-    fun savePromptWidth(mapWidthDp: Float): Float =
-        (columnLeft(mapWidthDp) - GAP_DP - EDGE_DP).coerceAtLeast(0f)
+    private fun slotLeft(mapWidthDp: Float, index: Int): Float =
+        columnLeft(mapWidthDp) - index * (BUTTON_DP + GAP_DP)
+
+    /** Does a row of [count] buttons fit across the map without passing the inset? */
+    private fun rowFits(mapWidthDp: Float, count: Int): Boolean =
+        slotLeft(mapWidthDp, count - 1) >= EDGE_DP
+
+    /** A button-sized rectangle in slot [index], at [bottom] dp up from the bottom. */
+    private fun slot(mapWidthDp: Float, index: Int, bottom: Float): Rect {
+        val left = slotLeft(mapWidthDp, index)
+        return Rect(left = left, right = left + BUTTON_DP, bottom = bottom, top = bottom + BUTTON_DP)
+    }
+
+    /** A button-sized rectangle in slot [index], [downFromTop] dp below the top edge. */
+    private fun topSlot(
+        mapWidthDp: Float,
+        mapHeightDp: Float,
+        index: Int,
+        downFromTop: Float,
+    ): Rect = slot(mapWidthDp, index, mapHeightDp - downFromTop - BUTTON_DP)
 
     /**
      * Place the controls for a map of this size.
      *
      * [wantSavePrompt] is the caller's decision about whether the prompt is
      * relevant at all (zoomed to street level, nothing saved here, not
-     * dismissed). This function only decides whether it FITS.
+     * dismissed, no panel open). This function only decides whether it FITS.
      */
     fun layout(
         mapWidthDp: Float,
         mapHeightDp: Float,
         wantSavePrompt: Boolean,
     ): Controls {
-        val left = columnLeft(mapWidthDp)
-        val right = columnRight(mapWidthDp)
-
         // A map narrower than one button and its insets has nowhere to put a
         // column at all. Everything goes rather than overlapping in a sliver.
-        if (left < EDGE_DP) {
-            return Controls(zoomIn = null, zoomOut = null, locate = null, savePrompt = null)
+        if (columnLeft(mapWidthDp) < EDGE_DP) {
+            return Controls(
+                zoomIn = null,
+                zoomOut = null,
+                locate = null,
+                filter = null,
+                offline = null,
+                savePrompt = null,
+            )
         }
 
-        val showZoom = mapHeightDp >= ZOOM_MIN_HEIGHT_DP
-        // Both zoom buttons or neither: a lone "-" with no "+" is not a zoom
-        // control, it is a puzzle.
-        val zoomIn = if (showZoom) {
-            Rect(left = left, right = right, bottom = ZOOM_IN_BOTTOM, top = ZOOM_IN_TOP)
+        val bottomRowFits = rowFits(mapWidthDp, 3)
+        val topRowFits = rowFits(mapWidthDp, 2)
+
+        // The tallest arrangement that fits, never a shorter one: folding the
+        // buttons into a row is a concession, not a preference.
+        val topArrangement: Arrangement
+        val bottomArrangement: Arrangement
+        when {
+            mapHeightDp >= BOTH_STACKED_MIN_HEIGHT_DP -> {
+                topArrangement = Arrangement.STACKED
+                bottomArrangement = Arrangement.STACKED
+            }
+            bottomRowFits && mapHeightDp >= BOTTOM_ROW_MIN_HEIGHT_DP -> {
+                topArrangement = Arrangement.STACKED
+                bottomArrangement = Arrangement.SIDE_BY_SIDE
+            }
+            bottomRowFits && topRowFits && mapHeightDp >= ALL_CONTROLS_MIN_HEIGHT_DP -> {
+                topArrangement = Arrangement.SIDE_BY_SIDE
+                bottomArrangement = Arrangement.SIDE_BY_SIDE
+            }
+            else -> {
+                // Below every arrangement that holds all five. Fold whatever
+                // can be folded and let the drop logic below take over.
+                topArrangement = if (topRowFits) Arrangement.SIDE_BY_SIDE else Arrangement.STACKED
+                bottomArrangement =
+                    if (bottomRowFits) Arrangement.SIDE_BY_SIDE else Arrangement.STACKED
+            }
+        }
+
+        // ---- the top pair, anchored to the top edge -------------------------
+        //
+        // Filter stays nearest the edge it was on in both forms: topmost when
+        // stacked, outermost when side by side. It is kept in preference to
+        // offline for the same reason zoom outranks locate - it is the one that
+        // changes what the map SHOWS.
+        // Both forms must also clear the attribution strip, which a
+        // top-anchored button reaches on an absurdly short map. The credit is
+        // the one thing that may never be covered.
+        val topBlockDepth =
+            if (topArrangement == Arrangement.STACKED) TOP_BLOCK_STACKED_DP else TOP_BLOCK_ROW_DP
+        val filter = if (mapHeightDp >= TOP_BLOCK_ROW_DP + ATTRIBUTION_CLEARANCE_DP) {
+            topSlot(mapWidthDp, mapHeightDp, index = 0, downFromTop = TOP_INSET_DP)
         } else {
             null
         }
-        val zoomOut = if (showZoom) {
-            Rect(left = left, right = right, bottom = ZOOM_OUT_BOTTOM, top = ZOOM_OUT_TOP)
-        } else {
-            null
+        val offline = when {
+            filter == null -> null
+            topArrangement == Arrangement.SIDE_BY_SIDE ->
+                topSlot(mapWidthDp, mapHeightDp, index = 1, downFromTop = TOP_INSET_DP)
+            mapHeightDp >= TOP_BLOCK_STACKED_DP + ATTRIBUTION_CLEARANCE_DP ->
+                topSlot(
+                    mapWidthDp,
+                    mapHeightDp,
+                    index = 0,
+                    downFromTop = TOP_INSET_DP + BUTTON_DP + GAP_DP,
+                )
+            else -> null
         }
 
-        val locate = if (mapHeightDp >= LOCATE_MIN_HEIGHT_DP) {
-            Rect(left = left, right = right, bottom = LOCATE_BOTTOM, top = LOCATE_TOP)
+        // How far up from the bottom the top block's underside sits. Bottom
+        // controls may not reach past it, less a gap.
+        val topUnderside = if (filter == null) {
+            mapHeightDp
         } else {
-            null
+            mapHeightDp - (if (offline == null) TOP_BLOCK_ROW_DP else topBlockDepth)
+        }
+        val bottomCeiling = topUnderside - GAP_DP
+
+        // ---- the bottom block ----------------------------------------------
+        val zoomIn: Rect?
+        val zoomOut: Rect?
+        val locate: Rect?
+        if (bottomArrangement == Arrangement.SIDE_BY_SIDE) {
+            // One row: locate, -, + reading left to right, so the zoom pair
+            // stays adjacent with minus left of plus, and locate - the one
+            // recoverable by panning - takes the inner slot.
+            val fits = bottomRowFits && bottomCeiling >= BOTTOM_ROW_TOP
+            zoomIn = if (fits) slot(mapWidthDp, 0, ZOOM_OUT_BOTTOM) else null
+            zoomOut = if (fits) slot(mapWidthDp, 1, ZOOM_OUT_BOTTOM) else null
+            locate = if (fits) slot(mapWidthDp, 2, ZOOM_OUT_BOTTOM) else null
+        } else {
+            // Both zoom buttons or neither: a lone "-" with no "+" is not a
+            // zoom control, it is a puzzle.
+            val showZoom = bottomCeiling >= ZOOM_IN_TOP
+            zoomIn = if (showZoom) slot(mapWidthDp, 0, ZOOM_IN_BOTTOM) else null
+            zoomOut = if (showZoom) slot(mapWidthDp, 0, ZOOM_OUT_BOTTOM) else null
+            locate = if (bottomCeiling >= LOCATE_TOP) slot(mapWidthDp, 0, LOCATE_BOTTOM) else null
         }
 
-        val promptWidth = savePromptWidth(mapWidthDp)
+        // ---- the save prompt -------------------------------------------------
+        //
+        // Width is taken from the LEFTMOST button actually placed, not from a
+        // hardcoded column: the bottom row reaches three slots in, and the
+        // prompt has to clear whichever arrangement was chosen. Deriving it
+        // means a future arrangement cannot silently reintroduce the overlap.
+        val buttons = listOfNotNull(zoomIn, zoomOut, locate, filter, offline)
+        val leftmostButton = buttons.minOfOrNull { it.left } ?: mapWidthDp
+        val promptRight = leftmostButton - GAP_DP
+        val promptWidth = promptRight - EDGE_DP
         val savePrompt = if (
             wantSavePrompt &&
-            promptWidth > 0f &&
+            promptWidth >= SAVE_PROMPT_MIN_WIDTH_DP &&
             mapHeightDp >= SAVE_PROMPT_MIN_HEIGHT_DP
         ) {
             Rect(
@@ -216,16 +404,17 @@ internal object MapControlLayout {
             zoomIn = zoomIn,
             zoomOut = zoomOut,
             locate = locate,
+            filter = filter,
+            offline = offline,
             savePrompt = savePrompt,
+            topArrangement = topArrangement,
+            bottomArrangement = bottomArrangement,
         )
     }
 
-    /** Distance from the bottom edge at which to place the zoom column. */
-    const val ZOOM_COLUMN_BOTTOM_DP = ZOOM_OUT_BOTTOM
-
-    /** Distance from the bottom edge at which to place the locate button. */
-    const val LOCATE_BOTTOM_DP = LOCATE_BOTTOM
-
-    /** Distance from the bottom edge at which to place the save prompt. */
-    const val SAVE_PROMPT_BOTTOM_DP = SAVE_PROMPT_BOTTOM
+    /**
+     * Inset from the map's RIGHT edge for a control at [rect], which is how
+     * Compose places it: `align(BottomEnd)` plus an end padding.
+     */
+    fun endInset(mapWidthDp: Float, rect: Rect): Float = mapWidthDp - rect.right
 }

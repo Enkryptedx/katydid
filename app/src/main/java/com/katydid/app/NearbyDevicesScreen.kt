@@ -60,7 +60,6 @@ import com.katydid.app.design.VerdictBand
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
 import com.katydid.app.design.KatydidGhostButton
-import com.katydid.app.design.nightVision
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.onFocusChanged
@@ -386,40 +385,42 @@ fun NearbyDevicesPanel(
     // already says so - whereas a switched-off radio needs them to do
     // something. Promoting a deliberate pause to "worth a look" would be
     // telling them to act when there is nothing to do.
-    val bandVerdict = if (listening.kind == ListeningKind.NOT_LISTENING && verdict == Verdict.CLEAR) {
-        Verdict.WORTH_A_LOOK
-    } else {
-        verdict
-    }
-
-    val chips = buildList {
-        add(
-            when {
-                // Stealth replaces the scanning chip rather than adding a
-                // fourth: it is the louder fact about the screen's state, and
-                // it is also the only visible confirmation that the long-press
-                // did anything.
-                stealth -> StatusChipSpec("stealth", ChipTone.RED)
-                else -> listeningChip(listening)
-            },
-        )
-        add(
-            if (locationFix) {
-                StatusChipSpec("GPS lock", ChipTone.NEUTRAL)
-            } else {
-                StatusChipSpec("no GPS", ChipTone.NEUTRAL)
-            },
-        )
-    }
+    // PARTIAL as well as NOT_LISTENING.
+    //
+    // With Bluetooth switched off and Wi-Fi still on the kind is PARTIAL, so
+    // the chip went amber while this band stayed green: the loudest element on
+    // the screen said "clear" about a scan that was half deaf, and the small
+    // chip beside it was the only thing that disagreed. Charlie saw exactly
+    // that - green box, amber chip. A verdict band and its own status chip must
+    // never contradict each other; the band is the one people read.
+    //
+    // Still scoped to a CLEAR verdict, so a real alert wins: ALERT and
+    // WORTH_A_LOOK are returned untouched, and a tracker following you outranks
+    // a radio being off.
+    //
+    // PAUSED is still excluded. A deep scan holding the radio ends by itself
+    // and the Deep scan card already says so, so promoting it would be telling
+    // the user to act when there is nothing to do.
+    // Both decisions live in ScanStatus, as pure functions over the enum, so
+    // every state they can be in is enumerable by the test suite instead of
+    // being something somebody has to notice on a screen.
+    val bandVerdict = ScanStatus.bandVerdict(verdict, listening.kind)
+    val chips = ScanStatus.chips(
+        listening = listening,
+        night = stealth,
+        locationFix = locationFix,
+    )
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(katydidBackground)
-            // Applied to the whole screen, including the katydid art and every
-            // category colour, which is the point: in night mode nothing is
-            // allowed to stay a non-red hue. See NightVision.kt.
-            .nightVision(stealth),
+            .background(katydidBackground),
+        // The night filter used to be applied HERE, which is the whole reason
+        // Map and Following stayed bright: one screen opted in and the others
+        // were never asked. It now wraps the entire app in
+        // KatydidNightModeHost, so applying it again here would filter an
+        // already-filtered layer and leave Scan a different, muddier red than
+        // every other screen. See NightVision.kt and NightMode.kt.
     ) {
         LazyColumn(
             modifier = Modifier

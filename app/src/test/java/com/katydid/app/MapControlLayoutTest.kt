@@ -1,5 +1,6 @@
 package com.katydid.app
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,10 +11,20 @@ import org.junit.Test
 /**
  * No floating map control may cover another, at any map height.
  *
- * ## The bug
+ * ## The bug, and the vc66 miss
  *
- * On vc65, with the red camera warning showing, the map got shorter and the
- * "No street detail saved here" prompt covered the `+` zoom button.
+ * On vc65, with the red camera warning showing, the map got shorter and
+ * something covered the `+` zoom button. vc66 blamed the "No street detail
+ * saved here" prompt and fixed that - but the button in the photograph was the
+ * OFFLINE button, which lived in a `TopEnd` column [MapControlLayout] knew
+ * nothing about. The sweep below passed while the reported bug was still on
+ * screen, because the sweep could only see the controls the object placed.
+ *
+ * So the first test here is no longer about geometry at all: it asserts that
+ * every floating control the map composes is one this object places. The rest
+ * then sweep all five buttons plus the prompt.
+ *
+ * ## The original bug
  *
  * The warnings sit in the fixed block above the map and the map is
  * `weight(1f)`, so each warning shown makes the map shorter. The zoom column
@@ -34,6 +45,13 @@ import org.junit.Test
  * warning combinations (neither, camera, radio, both) are not special cases -
  * they are just four of the heights in the sweep, which is why the sweep is
  * over all heights rather than four hand-picked ones.
+ *
+ * ## And not by dropping things
+ *
+ * "No overlap" is trivially satisfiable by showing nothing, which is close to
+ * what vc66 did: locate went away as soon as a warning appeared. So the sweep
+ * is paired with a floor - [MapControlLayout.PHONE_WARNED_HEIGHT_DP] - above
+ * which every one of the five buttons must still be on screen.
  */
 class MapControlLayoutTest {
 
@@ -251,9 +269,252 @@ class MapControlLayoutTest {
             assertNotNull(controls.zoomIn)
             assertNotNull(controls.zoomOut)
             assertNotNull(controls.locate)
+            assertNotNull(controls.filter)
+            assertNotNull(controls.offline)
             assertNotNull(controls.savePrompt)
-            assertEquals(4, controls.visible().size)
+            // Five buttons and the prompt. The count is asserted, not just the
+            // nullability, so that adding a control to Controls without adding
+            // it to visible() fails here rather than silently leaving it out of
+            // every sweep in this file - which is the shape of the vc66 miss.
+            assertEquals(6, controls.visible().size)
+            assertEquals(5, controls.buttons().size)
         }
+    }
+
+    // ---- the vc66 miss -----------------------------------------------------
+
+    /**
+     * The filter/offline column must be placed from [MapControlLayout], not by
+     * hand in the UI.
+     *
+     * A geometry test cannot see a control that was never handed to the
+     * geometry, which is exactly how vc66 shipped: the sweep was green and the
+     * photographed overlap was still there. This reads the UI source instead.
+     *
+     * It proves only that the two buttons are driven by this object and that
+     * the hand-written placement is gone - not that some future third control
+     * is wired up. That remains a review question; this just closes the one
+     * that got through.
+     */
+    @Test
+    fun `the filter and offline buttons are placed from this object, not by hand`() {
+        val source = mainActivitySource()
+        assertTrue(
+            "MainActivity must gate the filter button on MapControlLayout",
+            source.contains("controls.filter"),
+        )
+        assertTrue(
+            "MainActivity must gate the offline button on MapControlLayout",
+            source.contains("controls.offline"),
+        )
+        assertTrue(
+            "MainActivity must compose the folded arrangement this object chose",
+            source.contains("controls.topArrangement"),
+        )
+        // The literal that placed the column by hand, and with it the whole
+        // class of bug: a floating control positioned from a magic number.
+        assertFalse(
+            "the hand-placed TopEnd column is back",
+            source.contains("padding(end = 16.dp, top = 8.dp)"),
+        )
+    }
+
+    @Test
+    fun `the vc66 miss itself - the offline button over the plus`() {
+        // A 392dp phone with a camera verdict and a radio alert up: about 240dp
+        // of map. This is the photograph.
+        val controls = MapControlLayout.layout(392f, 240f, wantSavePrompt = true)
+        val offline = controls.offline
+        val zoomIn = controls.zoomIn
+        assertNotNull("the offline button must still be there", offline)
+        assertNotNull("the + button must still be there", zoomIn)
+        assertFalse("the offline button covers +", offline!!.overlaps(zoomIn!!))
+        assertTrue(allPairs(controls).isEmpty())
+    }
+
+    @Test
+    fun `the vc66 geometry really did collide, so this test can tell`() {
+        // Rebuilt by hand from the shipped constants: the stacked top pair
+        // reaching 96dp down, and the stacked locate button whose top is 160dp
+        // up. On a 240dp map those overlap by 16dp. If this assertion ever
+        // fails, the regression tests above are measuring the wrong thing.
+        val height = 240f
+        val oldOffline = MapControlLayout.Rect(
+            left = 336f,
+            right = 376f,
+            bottom = height - 96f,
+            top = height - 56f,
+        )
+        val oldLocate = MapControlLayout.Rect(
+            left = 336f,
+            right = 376f,
+            bottom = 120f,
+            top = 160f,
+        )
+        assertTrue("the reported overlap must be reproducible", oldOffline.overlaps(oldLocate))
+        assertEquals(
+            MapControlLayout.BOTH_STACKED_MIN_HEIGHT_DP,
+            264f,
+            0.001f,
+        )
+    }
+
+    // ---- folding rather than dropping --------------------------------------
+
+    @Test
+    fun `nothing is dropped at any height a real phone produces`() {
+        // The condition vc66 failed. "No overlap" is trivially satisfiable by
+        // showing nothing; this is the other half of the contract.
+        for (width in widths) {
+            var height = MapControlLayout.PHONE_WARNED_HEIGHT_DP
+            while (height <= 1200f) {
+                val controls = MapControlLayout.layout(width, height, wantSavePrompt = true)
+                val why = "dropped a control at $width x $height: $controls"
+                assertNotNull(why, controls.zoomIn)
+                assertNotNull(why, controls.zoomOut)
+                assertNotNull(why, controls.locate)
+                assertNotNull(why, controls.filter)
+                assertNotNull(why, controls.offline)
+                assertEquals(why, 5, controls.buttons().size)
+                height += 1f
+            }
+        }
+    }
+
+    @Test
+    fun `the bottom block folds into a row instead of losing a button`() {
+        val controls = MapControlLayout.layout(392f, 240f, wantSavePrompt = true)
+        assertEquals(
+            MapControlLayout.Arrangement.SIDE_BY_SIDE,
+            controls.bottomArrangement,
+        )
+        val zoomIn = controls.zoomIn!!
+        val zoomOut = controls.zoomOut!!
+        val locate = controls.locate!!
+        // One row: all three share a bottom edge.
+        assertEquals(zoomIn.bottom, zoomOut.bottom, 0.001f)
+        assertEquals(zoomIn.bottom, locate.bottom, 0.001f)
+        // Reading left to right: locate, minus, plus. The zoom pair stays
+        // adjacent, with minus left of plus as a horizontal zoom control is
+        // always drawn, and locate takes the inner slot.
+        assertTrue("locate should be leftmost", locate.right <= zoomOut.left)
+        assertTrue("minus should be left of plus", zoomOut.right <= zoomIn.left)
+        assertEquals(MapControlLayout.GAP_DP, zoomIn.left - zoomOut.right, 0.001f)
+        assertEquals(MapControlLayout.GAP_DP, zoomOut.left - locate.right, 0.001f)
+    }
+
+    @Test
+    fun `the top pair folds too when the map is shorter still`() {
+        val controls = MapControlLayout.layout(392f, 130f, wantSavePrompt = false)
+        assertEquals(MapControlLayout.Arrangement.SIDE_BY_SIDE, controls.topArrangement)
+        val filter = controls.filter!!
+        val offline = controls.offline!!
+        assertEquals(filter.bottom, offline.bottom, 0.001f)
+        // Filter stays the one nearest the edge it was on: topmost when
+        // stacked, outermost when folded.
+        assertTrue("filter should be outermost", offline.right <= filter.left)
+        // And all five are still there at 130dp.
+        assertEquals(5, controls.buttons().size)
+        assertTrue(allPairs(controls).isEmpty())
+    }
+
+    @Test
+    fun `the arrangement only ever gets taller as the map grows`() {
+        // Folding is a concession. Once there is room to stack, it stacks, and
+        // it never folds back on a taller map - that would be the controls
+        // rearranging themselves under the user's thumb for no reason.
+        for (width in widths) {
+            var sawStackedBottom = false
+            var sawStackedTop = false
+            var height = 0f
+            while (height <= 1200f) {
+                val controls = MapControlLayout.layout(width, height, wantSavePrompt = true)
+                if (controls.bottomArrangement == MapControlLayout.Arrangement.STACKED &&
+                    controls.locate != null
+                ) {
+                    sawStackedBottom = true
+                }
+                if (controls.topArrangement == MapControlLayout.Arrangement.STACKED &&
+                    controls.offline != null
+                ) {
+                    sawStackedTop = true
+                }
+                if (sawStackedBottom && controls.locate != null) {
+                    assertEquals(
+                        "bottom block re-folded at $width x $height",
+                        MapControlLayout.Arrangement.STACKED,
+                        controls.bottomArrangement,
+                    )
+                }
+                if (sawStackedTop && controls.offline != null) {
+                    assertEquals(
+                        "top block re-folded at $width x $height",
+                        MapControlLayout.Arrangement.STACKED,
+                        controls.topArrangement,
+                    )
+                }
+                height += 1f
+            }
+        }
+    }
+
+    @Test
+    fun `the save prompt clears the leftmost button, whatever the arrangement`() {
+        // The structural guarantee, restated for a layout that can now reach
+        // three slots in: the prompt is measured from the leftmost button
+        // actually placed, not from a fixed column, so a folded bottom row
+        // cannot grow back under it.
+        for (width in widths) {
+            var height = 0f
+            while (height <= 1200f) {
+                val controls = MapControlLayout.layout(width, height, wantSavePrompt = true)
+                val prompt = controls.savePrompt
+                if (prompt != null) {
+                    val leftmost = controls.buttons().minOfOrNull { it.left }
+                    if (leftmost != null) {
+                        assertTrue(
+                            "prompt right ${prompt.right} reaches $leftmost at $width x $height",
+                            prompt.right <= leftmost - MapControlLayout.GAP_DP + 0.001f,
+                        )
+                    }
+                }
+                height += 1f
+            }
+        }
+    }
+
+    @Test
+    fun `the top pair is kept last, because it is always reachable`() {
+        // Below every arrangement that holds all five, dropping starts again.
+        // The top pair goes last: it is anchored to the top edge, so it is the
+        // one that a shrinking map cannot push off screen.
+        for (width in widths) {
+            var height = 0f
+            while (height <= 1200f) {
+                val controls = MapControlLayout.layout(width, height, wantSavePrompt = true)
+                if (controls.locate != null) {
+                    assertNotNull(
+                        "locate kept while filter was dropped at $width x $height",
+                        controls.filter,
+                    )
+                }
+                height += 1f
+            }
+        }
+    }
+
+    /** The UI source, found by walking up from wherever the test runner starts. */
+    private fun mainActivitySource(): String {
+        val relative = "app/src/main/java/com/katydid/app/MainActivity.kt"
+        var dir: File? = File(".").absoluteFile
+        while (dir != null) {
+            val direct = File(dir, relative)
+            if (direct.isFile) return direct.readText()
+            val fromModule = File(dir, "src/main/java/com/katydid/app/MainActivity.kt")
+            if (fromModule.isFile) return fromModule.readText()
+            dir = dir.parentFile
+        }
+        throw AssertionError("could not find MainActivity.kt from ${File(".").absolutePath}")
     }
 
     @Test

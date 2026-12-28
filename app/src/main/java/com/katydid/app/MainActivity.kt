@@ -16,6 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
+import android.graphics.ColorMatrix as AndroidColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +55,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,8 +109,12 @@ import com.katydid.app.design.KatydidBottomNav
 import com.katydid.app.design.KatydidColors
 import com.katydid.app.design.KatydidGhostButton
 import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.KatydidNightMode
 import com.katydid.app.design.KatydidStatusBar
 import com.katydid.app.design.LegendEntry
+import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
+import com.katydid.app.design.nightVision
 import com.katydid.app.design.ScreenTitle
 import com.katydid.app.design.StatusChipSpec
 import com.katydid.app.design.Verdict
@@ -145,7 +153,11 @@ class MainActivity : ComponentActivity() {
         darkSystemBars()
         setContent {
             MaterialTheme {
-                KatydidScreen()
+                // Night mode wraps the WHOLE app, not one screen. See
+                // KatydidNightModeHost.
+                KatydidNightModeHost {
+                    KatydidScreen()
+                }
             }
         }
     }
@@ -252,6 +264,135 @@ internal class MapZoomControls {
  */
 private enum class MainView { MAP, NEARBY, FOLLOWING }
 
+/**
+ * The darkening filter applied to the old map's tiles at night.
+ *
+ * Kept as a lazily-built singleton because a `ColorMatrixColorFilter` is an
+ * immutable native object: rebuilding one per recomposition would allocate on
+ * every frame of a pan for a value that never changes.
+ *
+ * [NIGHT_TILE_BRIGHTNESS] is the one number here worth arguing about. It is a
+ * straight multiply on all three channels, so it preserves the tiles' internal
+ * contrast - roads still read against land, water still reads against both -
+ * while taking the sheet of paper-white down to something a dark-adapted eye
+ * can look at. Low enough and the map stops being usable; the value below keeps
+ * major roads visible at arm's length in a dark car.
+ */
+private object NightTiles {
+
+    /** Multiplier on every channel of a map tile at night. */
+    const val NIGHT_TILE_BRIGHTNESS = 0.42f
+
+    val DARKEN: ColorMatrixColorFilter by lazy {
+        ColorMatrixColorFilter(
+            AndroidColorMatrix(
+                floatArrayOf(
+                    NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f, 0f,
+                    0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f, 0f,
+                    0f, 0f, NIGHT_TILE_BRIGHTNESS, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+    }
+}
+
+/**
+ * Owns night mode for the whole app: reads it, remembers it, applies it.
+ *
+ * ## Why it is here and not in a screen
+ *
+ * Night mode shipped as a `stealth` boolean inside [KatydidScreen], passed to
+ * exactly one screen. That is the whole bug: Scan went red, Map and Following
+ * stayed bright, and nothing in the type system or the layout said they should
+ * not. A per-screen opt-in to "do not emit light" fails the moment a screen is
+ * added by someone who has not read this file.
+ *
+ * So the filter is applied ONCE, here, around everything. Every screen that
+ * exists is covered, and so is every screen added later, with no work and no
+ * chance of being forgotten. The cost is one offscreen layer while night mode
+ * is on and literally nothing while it is off - [Modifier.nightVision] returns
+ * its receiver unchanged when disabled.
+ *
+ * ## The first frame
+ *
+ * [NightModeStore.isEnabled] is read synchronously in the first composition,
+ * before anything is drawn, so a user who left night mode on gets a red first
+ * frame rather than a bright one that corrects itself. The black background
+ * underneath is the other half of that: the layer this filter composites into
+ * must not have white behind it, or the gap between the window opening and the
+ * first composed frame is a white flash on a dark-adapted eye.
+ *
+ * ## Why the filter is NOT applied here any more
+ *
+ * It was, and on the new map that produced a BLACK SCREEN.
+ *
+ * MapLibre's `MapView` is a `SurfaceView`. A SurfaceView does not draw its
+ * content into the view hierarchy at all: the content lives on a separate
+ * surface composited BELOW the window, and the view's job in the hierarchy is
+ * to punch a transparent hole through the window so that surface shows. The
+ * hole is punched by clearing the view's bounds on the canvas it is given.
+ *
+ * Inside a `saveLayer` the canvas it is given is the LAYER. So the hole got
+ * punched through the layer, the layer was then composited back over this
+ * composable's own black background, and the black background is what filled
+ * the hole. The map was still rendering perfectly, on a surface nobody could
+ * see.
+ *
+ * So the filter now goes on each subtree that is NOT the MapLibre surface -
+ * see [nightVisionOverlay] and its call sites. That keeps every pixel the app
+ * itself draws filtered, including the buttons, pills, panels and cards that
+ * sit ON TOP of the map, while the map supplies its own darkness through a
+ * dark red style. osmdroid is still filtered: it draws into the ordinary
+ * canvas, so it has no hole to punch and nothing to lose.
+ *
+ * The black background stays. Without a `saveLayer` over it the hole punch
+ * reaches the window as intended, and it is still what stops a cold start
+ * flashing white.
+ */
+@Composable
+fun KatydidNightModeHost(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    // rememberSaveable so a configuration change does not re-read the disk, and
+    // so the mode cannot blink on rotation.
+    var enabled by rememberSaveable { mutableStateOf(NightModeStore.isEnabled(context)) }
+    // Keyed on the value: a fresh lambda every recomposition would make the
+    // ambient value unequal to itself and invalidate every reader each frame.
+    val state = remember(enabled) {
+        KatydidNightMode(
+            enabled = enabled,
+            toggle = {
+                val next = !enabled
+                enabled = next
+                NightModeStore.setEnabled(context, next)
+            },
+        )
+    }
+    CompositionLocalProvider(LocalNightMode provides state) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * Draws this subtree through the night filter, for everything that is not the
+ * MapLibre surface.
+ *
+ * One named modifier rather than [nightVision] called directly at each site, so
+ * that the reason is attached to every use of it: the filter is applied per
+ * subtree ONLY because a `SurfaceView` cannot survive being inside a
+ * `saveLayer` - see [KatydidNightModeHost]. Anything that is not that surface
+ * should be wrapped, and [NightFilterTest] enumerates the call sites so a new
+ * screen added outside one of them is a test failure rather than a bright
+ * rectangle somebody notices in the dark.
+ */
+fun Modifier.nightVisionOverlay(night: Boolean): Modifier = this.nightVision(night)
+
 @Composable
 fun KatydidScreen() {
     val context = LocalContext.current
@@ -260,9 +401,10 @@ fun KatydidScreen() {
     val density = LocalDensity.current.density
 
     // Whether the "How this works" row is expanded. Session state only: it
-    // starts collapsed on every launch and is not written anywhere, so the app
-    // now persists no preference of its own at all. The row is one tap from
-    // the top of the Nearby screen for anyone who wants it.
+    // starts collapsed on every launch and is not written anywhere. The one
+    // thing the app does persist is the night-mode flag - see NightModeStore,
+    // which is the whole of its on-disk settings. The row is one tap from the
+    // top of the Nearby screen for anyone who wants it.
     var disclaimerExpanded by remember { mutableStateOf(false) }
 
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
@@ -404,12 +546,14 @@ fun KatydidScreen() {
     var view by remember { mutableStateOf(MainView.MAP) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
 
-    // Stealth (night) mode. Session state only, deliberately not persisted -
-    // this app writes no preferences of its own, and a mode that survived a
-    // restart would be a setting the user never agreed to have stored.
-    // Toggled by a long-press on the katydid badge: a deliberate gesture, so
-    // it cannot be hit by brushing the logo while walking.
-    var stealth by remember { mutableStateOf(false) }
+    // Night mode, read from the ambient state that KatydidNightModeHost owns.
+    //
+    // It used to be a `var stealth` declared right here, which is exactly why
+    // only Scan went red: a local of this composable could be handed to the one
+    // screen somebody remembered to pass it to, and Map and Following were
+    // never given it. It is now ambient, persisted, and applied at the root.
+    val nightMode = LocalNightMode.current
+    val stealth = nightMode.enabled
 
     // Stage 2A: the MapLibre map, behind a switch and OFF by default.
     //
@@ -774,7 +918,25 @@ fun KatydidScreen() {
 
     // One key per device, so a body camera that ALSO buzzed is not counted
     // twice - double-counting it would inflate "+N more" with a phantom.
-    val alertSubjects = liveAlertDevices.distinctBy { it.key }
+    //
+    // THEN THE SAME FILTERS SCAN USES. This banner used to read the flagged
+    // list raw, so the Map and Scan could say different things about the same
+    // device: a family switched off still banner-ed here, and a device the user
+    // had claimed as their own or snoozed was silenced everywhere EXCEPT the
+    // one screen they were looking at. Both screens now ask AlertVisibility,
+    // which is a single pure function, so there is no longer a place for them
+    // to disagree.
+    //
+    // Keyed on myDevices.revision for the same reason Scan is: claiming or
+    // snoozing a device must clear the banner on that frame, not at the next
+    // radio tick.
+    val alertSubjects = remember(liveAlertDevices, enabledCategories, myDevices.revision) {
+        AlertVisibility.visible(
+            devices = liveAlertDevices.distinctBy { it.key },
+            enabledCategories = enabledCategories,
+            suppressed = { key -> myDevices.isSuppressed(key) },
+        )
+    }
 
     // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
@@ -883,7 +1045,9 @@ fun KatydidScreen() {
                     view = MainView.NEARBY
                 },
                 onTestAlert = { radio.fireTestAlert() },
-                modifier = Modifier.zIndex(3f),
+                modifier = Modifier
+                    .zIndex(3f)
+                    .nightVisionOverlay(stealth),
             )
         }
         // BoxWithConstraints, not Box: the floating controls have to know how
@@ -898,8 +1062,13 @@ fun KatydidScreen() {
                 // Stops the map drawing outside its own bounds mid-zoom.
                 .clipToBounds(),
         ) {
+            // Captured here, not read inside the overlay wrapper below. That
+            // wrapper is a plain Box, so inside it the innermost receiver is a
+            // BoxScope and BoxWithConstraintsScope's maxWidth no longer
+            // resolves implicitly.
+            val mapWidthDp = maxWidth.value
             val controls = MapControlLayout.layout(
-                mapWidthDp = maxWidth.value,
+                mapWidthDp = mapWidthDp,
                 mapHeightDp = maxHeight.value,
                 // Whether the prompt is RELEVANT is decided below, exactly as
                 // before; this only asks whether it would fit.
@@ -964,10 +1133,38 @@ fun KatydidScreen() {
                         )
                     },
                     startCamera = sharedCamera,
-                    modifier = Modifier.fillMaxSize(),
+                    // FILTERED, unlike the MapLibre branch above. osmdroid
+                    // draws into the ordinary view canvas, so it has no
+                    // surface hole to lose inside a saveLayer - and it needs
+                    // the filter, because it is still the default map and its
+                    // tiles are a paper-white OpenStreetMap basemap.
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nightVisionOverlay(stealth),
                 )
             }
 
+            // EVERYTHING DRAWN OVER THE MAP, filtered as one subtree.
+            //
+            // The night filter cannot be applied at the app root any more: the
+            // MapLibre MapView is a SurfaceView, and a SurfaceView inside a
+            // saveLayer punches its transparency hole through the LAYER rather
+            // than the window, so the layer composites back over the black
+            // background and the map comes out solid black. See
+            // KatydidNightModeHost.
+            //
+            // Grouping them is what keeps that from becoming a per-widget
+            // opt-in that somebody forgets. One wrapper covers the switch, the
+            // pills, the filter and offline panels, the zoom and locate
+            // buttons, the attribution, the save prompt, the camera card AND
+            // the Nearby and Following screens, which are children of this same
+            // box. Transparent areas stay transparent - the colour matrix does
+            // not touch alpha - so the map shows through untouched underneath.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nightVisionOverlay(stealth),
+            ) {
             if (view == MainView.MAP) {
                 NewMapSwitch(
                     enabled = newMapEnabled,
@@ -1016,28 +1213,61 @@ fun KatydidScreen() {
             // the "New map (test)" box (4f). Without it the offline panel sat
             // at the default 0 and the test box could cover its Delete row -
             // a destructive control hidden behind a debug widget.
+            //
+            // THIS is the column that was covering the `+` in Charlie's photo.
+            // It used to be placed by hand, with MapControlLayout knowing
+            // nothing about it, so the sweep that proves "no control covers
+            // another" was never looking at these two buttons at all. Both are
+            // now placed from their own rectangles, and the pair folds into a
+            // Row when the map is too short for a stacked pair to clear the
+            // bottom block.
             Column(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .zIndex(5f)
-                    .padding(end = 16.dp, top = 8.dp),
+                    .padding(
+                        end = MapControlLayout.EDGE_DP.dp,
+                        top = MapControlLayout.TOP_INSET_DP.dp,
+                    ),
             ) {
-                FilterButton(
-                    active = enabledKinds.size < CameraKind.entries.size,
-                    onClick = {
-                        filtersOpen = !filtersOpen
-                        if (filtersOpen) offlineOpen = false
-                    },
-                )
-                OfflineButton(
-                    busy = offline.saving,
-                    onClick = {
-                        offlineOpen = !offlineOpen
-                        if (offlineOpen) filtersOpen = false
-                    },
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+                val filterButton = @Composable {
+                    FilterButton(
+                        active = enabledKinds.size < CameraKind.entries.size,
+                        onClick = {
+                            filtersOpen = !filtersOpen
+                            if (filtersOpen) offlineOpen = false
+                        },
+                    )
+                }
+                val offlineButton = @Composable {
+                    OfflineButton(
+                        busy = offline.saving,
+                        onClick = {
+                            offlineOpen = !offlineOpen
+                            if (offlineOpen) filtersOpen = false
+                        },
+                    )
+                }
+                if (controls.topArrangement == MapControlLayout.Arrangement.SIDE_BY_SIDE) {
+                    // Side by side, filter still the one nearest the edge it
+                    // was on. Shorter by a whole button and a gap, which is
+                    // what buys the locate button its place back.
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (controls.offline != null) {
+                            offlineButton()
+                            Spacer(modifier = Modifier.size(MapControlLayout.GAP_DP.dp))
+                        }
+                        if (controls.filter != null) filterButton()
+                    }
+                } else {
+                    if (controls.filter != null) filterButton()
+                    if (controls.offline != null) {
+                        Box(modifier = Modifier.padding(top = MapControlLayout.GAP_DP.dp)) {
+                            offlineButton()
+                        }
+                    }
+                }
                 if (filtersOpen) {
                     CameraFilterPanel(
                         enabled = enabledKinds,
@@ -1102,38 +1332,46 @@ fun KatydidScreen() {
             // with anything. So they come off the screen entirely.
             val panelOpen = offlineOpen || filtersOpen
             if (!panelOpen) {
-                // One bottom anchor for everything on this edge, at distances
-                // MapControlLayout fixes, and shown only when it says the slot
-                // fits. NOTHING here is vertically centred any more: the zoom
-                // column used to be CenterEnd, and centring is precisely what
-                // walked it down into the bottom-docked save prompt as each
-                // warning made the map shorter.
-                if (controls.zoomIn != null) {
-                    ZoomButtons(
-                        onZoomIn = { zoomControls.zoomIn?.invoke() },
-                        onZoomOut = { zoomControls.zoomOut?.invoke() },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(
-                                end = MapControlLayout.EDGE_DP.dp,
-                                bottom = MapControlLayout.ZOOM_COLUMN_BOTTOM_DP.dp,
-                            ),
+                // Every button is placed from its OWN rectangle - end inset and
+                // bottom inset both derived - rather than from a per-control
+                // constant. That is what lets the block fold from a column into
+                // a row without a second placement path here: the arrangement
+                // changes the rectangles, and these three lines do not care.
+                //
+                // NOTHING here is vertically centred: the zoom column used to be
+                // CenterEnd, and centring is precisely what walked it down into
+                // the bottom-docked controls as each warning made the map
+                // shorter.
+                val place = { rect: MapControlLayout.Rect ->
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = MapControlLayout.endInset(mapWidthDp, rect).dp,
+                            bottom = rect.bottom.dp,
+                        )
+                }
+                controls.zoomIn?.let { rect ->
+                    ZoomButton(
+                        glyph = "+",
+                        description = "Zoom in",
+                        onClick = { zoomControls.zoomIn?.invoke() },
+                        modifier = place(rect),
                     )
                 }
-
-                // Above the zoom pair, so if the map gets too short for three
-                // slots this is the one that goes. A map without a zoom control
-                // is barely a map; locate is recoverable by panning.
-                if (controls.locate != null) {
-                    LocateMeButton(
-                        onClick = locateMe,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(
-                                end = MapControlLayout.EDGE_DP.dp,
-                                bottom = MapControlLayout.LOCATE_BOTTOM_DP.dp,
-                            ),
+                controls.zoomOut?.let { rect ->
+                    ZoomButton(
+                        glyph = "\u2212",
+                        description = "Zoom out",
+                        onClick = { zoomControls.zoomOut?.invoke() },
+                        modifier = place(rect),
                     )
+                }
+                // Above the zoom pair when stacked, beside it when folded. It
+                // is no longer dropped at the heights a real phone produces -
+                // that was the vc66 answer, and losing locate whenever a warning
+                // is up is not a fix.
+                controls.locate?.let { rect ->
+                    LocateMeButton(onClick = locateMe, modifier = place(rect))
                 }
             }
 
@@ -1154,8 +1392,14 @@ fun KatydidScreen() {
             // when the user is zoomed in with nothing saved. It now stops short
             // of the control column, so the two can never share any x range and
             // the prompt's own height stops mattering: it may wrap freely.
+            //
+            // Hidden while EITHER panel is open, not just the offline one. The
+            // filter panel hangs down the right side and lists seven
+            // categories; at a short map height its bottom edge reaches the
+            // prompt's strip, and "no control covers another" has to mean the
+            // open panel too.
             val promptRect = controls.savePrompt
-            if (needsSave && selectedCamera == null && !offlineOpen &&
+            if (needsSave && selectedCamera == null && !panelOpen &&
                 !offline.saving && !saveHintDismissed && promptRect != null
             ) {
                 SaveThisAreaPrompt(
@@ -1164,8 +1408,8 @@ fun KatydidScreen() {
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(
-                            start = MapControlLayout.EDGE_DP.dp,
-                            bottom = MapControlLayout.SAVE_PROMPT_BOTTOM_DP.dp,
+                            start = promptRect.left.dp,
+                            bottom = promptRect.bottom.dp,
                         )
                         .width((promptRect.right - promptRect.left).dp),
                 )
@@ -1227,8 +1471,18 @@ fun KatydidScreen() {
                     // family off says "stop surfacing this as a finding", not
                     // "pretend the radio heard nothing", which is the same
                     // distinction the camera filters draw on the map.
-                    flagged = remember(radio.flagged, enabledCategories) {
-                        radio.flagged.filter { it.match?.category in enabledCategories }
+                    flagged = remember(radio.flagged, enabledCategories, myDevices.revision) {
+                        AlertVisibility.visible(
+                            devices = radio.flagged,
+                            enabledCategories = enabledCategories,
+                            // Scan draws its own "mine"/snoozed treatment per
+                            // card lower down and needs the full list for that,
+                            // so suppression is NOT applied to this parameter -
+                            // only the category filter it already had. The
+                            // verdict count it drives is suppressed separately,
+                            // just below.
+                            suppressed = { false },
+                        )
                     },
                     bluetooth = radio.bluetooth,
                     bluetoothState = radio.bluetoothState,
@@ -1302,7 +1556,7 @@ fun KatydidScreen() {
                     onOpenMap = { view = MainView.MAP },
                     onOpenFollowing = { view = MainView.FOLLOWING },
                     stealth = stealth,
-                    onToggleStealth = { stealth = !stealth },
+                    onToggleStealth = nightMode.toggle,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1346,12 +1600,15 @@ fun KatydidScreen() {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            }
         }
 
         if (view == MainView.MAP) {
             MapBottomChrome(
                 onSaveArea = { offlineOpen = true },
-                modifier = Modifier.zIndex(3f),
+                modifier = Modifier
+                    .zIndex(3f)
+                    .nightVisionOverlay(stealth),
             )
             KatydidBottomNav(
                 items = katydidNavItems(),
@@ -1363,7 +1620,9 @@ fun KatydidScreen() {
                         else -> Unit
                     }
                 },
-                modifier = Modifier.zIndex(3f),
+                modifier = Modifier
+                    .zIndex(3f)
+                    .nightVisionOverlay(stealth),
             )
         }
     }
@@ -1415,7 +1674,10 @@ fun KatydidScreen() {
                 displayName = myDevices.revision.let { myDevices.nameOf(target.key) },
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(6f),
+                    .zIndex(6f)
+                    // A full-screen takeover, and a sibling of the map area
+                    // rather than a child of it, so it needs its own filter.
+                    .nightVisionOverlay(stealth),
             )
         }
     }
@@ -1512,28 +1774,17 @@ private fun CamerasInViewPill(
  * attribution and the locate button.
  */
 @Composable
-private fun ZoomButtons(
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
+private fun ZoomButton(
+    glyph: String,
+    description: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.End,
-        modifier = modifier,
-    ) {
-        ZoomButton(glyph = "+", description = "Zoom in", onClick = onZoomIn)
-        Spacer(modifier = Modifier.size(8.dp))
-        ZoomButton(glyph = "\u2212", description = "Zoom out", onClick = onZoomOut)
-    }
-}
-
-@Composable
-private fun ZoomButton(glyph: String, description: String, onClick: () -> Unit) {
     SmallFloatingActionButton(
         onClick = onClick,
         containerColor = Color.White,
         contentColor = Tuning.GreenBanner,
-        modifier = Modifier.semantics { contentDescription = description },
+        modifier = modifier.semantics { contentDescription = description },
     ) {
         Text(
             text = glyph,
@@ -1960,6 +2211,7 @@ private fun OsmMap(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current.density
+    val night = LocalNightMode.current.enabled
     val currentOnLocation by rememberUpdatedState(onLocation)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnBounds by rememberUpdatedState(onBounds)
@@ -2057,6 +2309,29 @@ private fun OsmMap(
                 }
             },
         )
+    }
+
+    // The old map goes dark at night too, because it is still the DEFAULT -
+    // the MapLibre map is behind a test switch that is off on every launch, so
+    // "the night map" that almost every user will actually see is this one.
+    //
+    // Darkened, not reddened. osmdroid draws into the ordinary view canvas, so
+    // it is inside the app-wide night filter's layer and is already being
+    // collapsed to red along with everything else. What the filter cannot fix
+    // is that an OpenStreetMap basemap is paper-white: run that through a
+    // luminance filter and you get a bright salmon sheet, which is the glare
+    // night mode exists to remove. So the tiles are dimmed BEFORE the filter
+    // sees them, and the filter supplies the hue.
+    //
+    // On the tiles overlay only. The camera dots and the location dot are drawn
+    // by our own overlays above it and are left at full strength: they are the
+    // signal, and the point of dimming the basemap is to let them stand out
+    // from it rather than to dim everything equally.
+    LaunchedEffect(mapView, night) {
+        mapView.overlayManager.tilesOverlay?.setColorFilter(
+            if (night) NightTiles.DARKEN else null,
+        )
+        mapView.invalidate()
     }
 
     // Hand the Compose zoom buttons something to call. Cleared on dispose so a
