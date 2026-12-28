@@ -102,8 +102,11 @@ class TestDeviceOnScanTest {
     fun `the summary says so when the only finding is the test`() {
         val clause = ScanStatus.testClause(flaggedCount = 1, testCount = 1)
         assertNotNull(clause)
-        assertTrue(clause!!.contains("(test)"))
-        assertTrue("it must say it is not real: $clause", clause.contains("not a real device"))
+        assertTrue("it must say it is not real: $clause", clause!!.contains("not a real device"))
+        // And NOT "(test)" as well. The sentence already is the statement;
+        // "This is the test alert (test)" said the same thing twice. The suffix
+        // belongs on the card title, where it labels a thing.
+        assertFalse("the summary must not repeat the marker: $clause", clause.contains("(test)"))
     }
 
     @Test
@@ -111,7 +114,7 @@ class TestDeviceOnScanTest {
         val clause = ScanStatus.testClause(flaggedCount = 3, testCount = 1)
         assertNotNull(clause)
         assertTrue("$clause", clause!!.contains("One of these"))
-        assertTrue(clause.contains("(test)"))
+        assertFalse("the summary must not repeat the marker: $clause", clause.contains("(test)"))
         // It must NOT claim everything is a test when real devices are present.
         assertFalse(clause, clause.contains("not a real device"))
     }
@@ -121,6 +124,19 @@ class TestDeviceOnScanTest {
         val clause = ScanStatus.testClause(flaggedCount = 5, testCount = 2)
         assertNotNull(clause)
         assertTrue("$clause", clause!!.contains("2 of these"))
+        assertFalse("the summary must not repeat the marker: $clause", clause.contains("(test)"))
+    }
+
+    @Test
+    fun `the marker still lives on the card title`() {
+        // Dropping it from the sentence must not drop it from the thing it
+        // actually labels: "Body camera (Axon) (test)" is what distinguishes
+        // that row from a real body camera.
+        assertEquals(
+            "Body camera (Axon) (test)",
+            TestDevicePolicy.label("Body camera (Axon)", isTest = true),
+        )
+        assertEquals(" (test)", TestDevicePolicy.SUFFIX)
     }
 
     @Test

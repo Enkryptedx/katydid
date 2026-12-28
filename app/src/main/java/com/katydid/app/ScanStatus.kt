@@ -137,6 +137,18 @@ object ScanStatus {
      * claiming a real match would still have the app asserting something it
      * knows is not true, just in smaller type.
      *
+     * ## It does NOT carry the "(test)" suffix
+     *
+     * The first version read "This is the test alert (test) - not a real
+     * device", which says the same thing twice in one sentence. The suffix
+     * belongs on the CARD TITLE, where it labels a thing - "Body camera (Axon)
+     * (test)" distinguishes that row from a real body camera. Here the sentence
+     * already IS the statement, so the parenthetical adds nothing but noise.
+     *
+     * [TestDevicePolicy.SUFFIX] is therefore still the single source of the
+     * marker, and still used by the card and the Map banner; this sentence
+     * simply is not one of the places that needs it.
+     *
      * Returns null when there is nothing to say, so the caller appends nothing
      * rather than an empty separator.
      */
@@ -145,11 +157,11 @@ object ScanStatus {
         // Everything being counted is synthetic. Say so plainly rather than
         // qualifying a claim that has no real subject left.
         testCount >= flaggedCount ->
-            "This is the test alert${TestDevicePolicy.SUFFIX} - not a real device."
+            "This is the test alert - not a real device."
         testCount == 1 ->
-            "One of these is the test alert${TestDevicePolicy.SUFFIX}."
+            "One of these is the test alert."
         else ->
-            "$testCount of these are the test alert${TestDevicePolicy.SUFFIX}."
+            "$testCount of these are the test alert."
     }
 
     /**
