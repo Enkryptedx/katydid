@@ -899,6 +899,11 @@ fun KatydidScreen() {
             identify.offer(device)
             droneWatch.offer(device)
         },
+        // A new Test alert replaces the last one, so the keys it retires have to
+        // leave this map too. Without it the old probes would sit here until
+        // each one's own 30 s hold expired, which is exactly the pile-up: four
+        // taps gave "5 things worth a look, 4 of these are the test alert".
+        onRetireAlerts = { keys -> radioAlerts.keys.removeAll(keys.toSet()) },
     )
 
     // The banner follows the LIVE device record, not the snapshot captured

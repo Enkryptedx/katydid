@@ -184,6 +184,16 @@ fun rememberRadioScan(
     onSurveillanceDetected: (DetectedDevice) -> Unit,
     onSighting: (DetectedDevice) -> Unit,
     /**
+     * Device keys that have been retired and must stop being warned about.
+     *
+     * Only the test probe uses this. Its key is unique per tap so that it fires
+     * every time, which meant four taps left four live "body cameras" on Scan;
+     * a new test now replaces the last, and the host has to be told so its own
+     * live-alert map drops the retired keys in the same frame rather than
+     * holding them until each one's 30 s hold expires.
+     */
+    onRetireAlerts: (List<String>) -> Unit = {},
+    /**
      * Suspends the live scan while something else needs the radio.
      *
      * Set while a Deep scan's Bluetooth Classic inquiry is running. A Classic
@@ -202,6 +212,7 @@ fun rememberRadioScan(
     val wifi = remember { WifiRadioScanner(context.applicationContext) }
     val currentAlert by rememberUpdatedState(onSurveillanceDetected)
     val currentSighting by rememberUpdatedState(onSighting)
+    val currentRetireAlerts by rememberUpdatedState(onRetireAlerts)
 
     // The Test alert button's entry point.
     //
@@ -220,6 +231,19 @@ fun rememberRadioScan(
     // currentSighting is deliberately not called, so the sighting never
     // reaches the Following engine at all.
     state.fireTestAlert = {
+        // A NEW TEST REPLACES THE LAST ONE.
+        //
+        // The key below is unique per tap, which is what makes the test fire
+        // every time despite the one-buzz-per-device rule and what stops it
+        // consuming a real device's alert. The cost was that every tap added a
+        // row: four taps produced "5 things worth a look, 4 of these are the
+        // test alert", the app shouting about its own demo.
+        //
+        // So the previous probe is dropped first. The unique key stays - the
+        // buzz depends on it - and because the eviction happens BEFORE the new
+        // sighting is recorded, the new one still buzzes and still raises the
+        // banner on every tap. Only the stale rows go.
+        val retired = store.removeTests()
         val address = "00:25:DF:00:00:01"
         val probe = DetectedDevice(
             key = "bt:test:${SystemClock.elapsedRealtimeNanos()}",
@@ -237,6 +261,10 @@ fun rememberRadioScan(
             lastSeenElapsed = SystemClock.elapsedRealtime(),
             isTest = true,
         )
+        // Told to the host BEFORE the new alert, so the Map's live alert map
+        // drops the retired keys in the same frame the new one arrives rather
+        // than keeping them until their own 30 s hold expires.
+        if (retired.isNotEmpty()) currentRetireAlerts(retired)
         if (store.record(probe)) currentAlert(probe)
     }
 

@@ -472,6 +472,37 @@ class RadioDeviceStore {
         .filter { it.match?.mayAlert == true }
         .sortedWith(FLAGGED_ORDER)
 
+    /**
+     * Drops every synthetic test device, returning the keys removed.
+     *
+     * ## Why the test probe needs evicting at all
+     *
+     * "Test alert" deliberately uses a UNIQUE key per tap - see
+     * [RadioScanning]'s fireTestAlert - because that is what makes it fire
+     * EVERY time despite the one-buzz-per-device rule, and what stops it
+     * consuming a real device's alert. The cost is that each tap adds a new
+     * row: four taps produced "5 things worth a look, 4 of these are the test
+     * alert", which is the app shouting about its own demo.
+     *
+     * So a new test REPLACES the last one. The unique key stays, because the
+     * buzz depends on it; the previous probe is removed just before the new one
+     * is recorded. The alerted set and the last-heard table go with it, or a
+     * stale key would keep a cooldown alive for a device that no longer exists.
+     *
+     * [lastAlertByCategory] is deliberately NOT touched: fireTestAlert already
+     * bypasses the per-category floor, and clearing it here would let a test tap
+     * reset the cooldown that governs REAL body cameras.
+     */
+    fun removeTests(): List<String> {
+        val keys = devices.values.filter { it.isTest }.map { it.key }
+        for (key in keys) {
+            devices.remove(key)
+            alerted.remove(key)
+            lastHeard.remove(key)
+        }
+        return keys
+    }
+
     fun clear() {
         devices.clear()
         alerted.clear()
