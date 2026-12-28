@@ -414,7 +414,18 @@ object Signatures {
      * Order: manufacturer data first (hardest to spoof accidentally), then
      * service UUIDs, then the advertised name.
      */
-    fun matchBluetooth(record: ScanRecord?, advertisedName: String?): SignatureMatch? {
+    fun matchBluetooth(
+        record: ScanRecord?,
+        advertisedName: String?,
+        /**
+         * The device's Bluetooth address.
+         *
+         * Without this an Axon body camera advertising from its public
+         * 00:25:DF address, with no company ID and no name, matched nothing
+         * and was listed as unknown - no buzz, no banner, nothing.
+         */
+        address: String? = null,
+    ): SignatureMatch? {
         if (record != null) {
             matchManufacturerData(record)?.let { return it }
 
@@ -427,6 +438,13 @@ object Signatures {
                 if (short != null) SERVICE_UUIDS[short]?.let { return it }
             }
         }
+
+        // The device address, before the name heuristics: an IEEE
+        // registration is registry-backed evidence, while NAME_PATTERNS is a
+        // regex over whatever the device chose to call itself. Anything that
+        // already matched by company ID or service UUID returned above, so
+        // this only ever adds matches that previously came back null.
+        matchBluetoothAddress(address)?.let { return it }
 
         val name = advertisedName?.trim()
         if (!name.isNullOrEmpty()) {
@@ -719,7 +737,22 @@ object Signatures {
      * who made the radio and nothing more, which is why the strongest tier here
      * is reserved for vendors with a single-purpose product line.
      */
-    private val OUI_SIGNATURES: Map<String, SignatureMatch> = buildMap {
+    /**
+     * The maker tables, generated once per transport.
+     *
+     * These were WiFi-only, and that was the bug behind a police body camera
+     * sitting beside the owner at a light with no alert: an Axon device
+     * advertising from its public 00:25:DF address, carrying no company ID and
+     * no name, matched nothing at all and was listed as unknown. The prefixes
+     * were right there in the table - [matchBluetooth] simply never consulted
+     * it, and never even received the address.
+     *
+     * One definition, two wordings, so a Bluetooth match says it matched the
+     * ADDRESS rather than claiming a BSSID. Every family keeps its own alert
+     * setting and confidence tier; nothing is promoted or demoted by being
+     * seen over a different radio.
+     */
+    private fun buildOuiSignatures(transport: String): Map<String, SignatureMatch> = buildMap {
         fun add(
             prefixes: Set<String>,
             label: String,
@@ -733,7 +766,7 @@ object Signatures {
                     prefix,
                     SignatureMatch(
                         label = label,
-                        evidence = "BSSID prefix $prefix is registered to $vendor " +
+                        evidence = "$transport prefix $prefix is registered to $vendor " +
                             "(IEEE OUI)$caveat",
                         surveillance = true,
                         // An OUI is never proof of a product, so every one of
@@ -792,6 +825,58 @@ object Signatures {
             caveat = ". Tuya in particular supplies modules for thousands of " +
                 "unrelated own-brand products.",
         )
+    }
+
+    private val OUI_SIGNATURES: Map<String, SignatureMatch> = buildOuiSignatures("BSSID")
+
+    /** Same families, worded for a Bluetooth device address. */
+    private val OUI_SIGNATURES_BT: Map<String, SignatureMatch> =
+        buildOuiSignatures("Bluetooth address")
+
+    /**
+     * Whether an address is KNOWN to be a random BLE identifier.
+     *
+     * A random address carries no vendor information, so matching it against
+     * the IEEE registry would be meaningless - and occasionally libellous,
+     * since a rotating phone address could collide with a body-camera prefix.
+     *
+     * Conservative on purpose. Non-resolvable private addresses (top bits
+     * 0b00) are indistinguishable from public ones, so they are NOT excluded:
+     * checking the prefix there costs nothing, because colliding with one of
+     * these registered prefixes by chance is roughly one in sixteen million,
+     * while refusing to check would reinstate exactly the miss this fixes.
+     *
+     * A missing address returns true - we cannot check what we do not have,
+     * and must not pretend otherwise.
+     */
+    internal fun isRandomBluetoothAddress(address: String?): Boolean {
+        val firstOctet = address
+            ?.replace(":", "")
+            ?.uppercase(Locale.US)
+            ?.takeIf { it.length >= 2 }
+            ?.substring(0, 2)
+            ?.toIntOrNull(16)
+            ?: return true
+        // The locally-administered bit is never set on an IEEE-registered OUI.
+        if (firstOctet and 0x02 != 0) return true
+        // BLE random address types live in the top two bits of the MSB:
+        // 0b11 random static, 0b01 resolvable private.
+        return when (firstOctet and 0xC0) {
+            0xC0, 0x40 -> true
+            else -> false
+        }
+    }
+
+    /** Maker-table lookup for a Bluetooth device address, or null. */
+    private fun matchBluetoothAddress(address: String?): SignatureMatch? {
+        if (isRandomBluetoothAddress(address)) return null
+        val prefix = address
+            ?.replace(":", "")
+            ?.uppercase(Locale.US)
+            ?.takeIf { it.length >= 6 }
+            ?.substring(0, 6)
+            ?: return null
+        return OUI_SIGNATURES_BT[prefix]
     }
 
     fun matchWifi(ssid: String?, bssid: String?): SignatureMatch? {

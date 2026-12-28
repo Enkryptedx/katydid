@@ -124,7 +124,11 @@ class BluetoothRadioScanner(private val context: Context) {
             name = advertised,
             rssi = result.rssi,
             channel = null,
-            match = Signatures.matchBluetooth(record, advertised),
+            // The address is passed so the maker tables can be consulted.
+            // Without it an Axon body camera advertising from its public
+            // 00:25:DF address, with no company ID and no name, matched
+            // nothing at all and was listed as unknown.
+            match = Signatures.matchBluetooth(record, advertised, address),
             lastSeenElapsed = SystemClock.elapsedRealtime(),
             // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
             // here because the ScanRecord does not survive into the device list.
