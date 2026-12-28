@@ -60,7 +60,6 @@ import com.katydid.app.design.VerdictBand
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
 import com.katydid.app.design.KatydidGhostButton
-import com.katydid.app.design.nightVision
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.onFocusChanged

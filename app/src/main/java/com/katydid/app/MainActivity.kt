@@ -323,12 +323,32 @@ private object NightTiles {
  * must not have white behind it, or the gap between the window opening and the
  * first composed frame is a white flash on a dark-adapted eye.
  *
- * ## What is NOT covered
+ * ## Why the filter is NOT applied here any more
  *
- * A `SurfaceView` renders outside the view hierarchy's draw pass, so a filter
- * applied here cannot reach it. osmdroid draws into the ordinary canvas and is
- * covered; MapLibre renders to a surface and is not, which is why the new map
- * needs a dark red STYLE rather than a filter over the top of a bright one.
+ * It was, and on the new map that produced a BLACK SCREEN.
+ *
+ * MapLibre's `MapView` is a `SurfaceView`. A SurfaceView does not draw its
+ * content into the view hierarchy at all: the content lives on a separate
+ * surface composited BELOW the window, and the view's job in the hierarchy is
+ * to punch a transparent hole through the window so that surface shows. The
+ * hole is punched by clearing the view's bounds on the canvas it is given.
+ *
+ * Inside a `saveLayer` the canvas it is given is the LAYER. So the hole got
+ * punched through the layer, the layer was then composited back over this
+ * composable's own black background, and the black background is what filled
+ * the hole. The map was still rendering perfectly, on a surface nobody could
+ * see.
+ *
+ * So the filter now goes on each subtree that is NOT the MapLibre surface -
+ * see [nightVisionOverlay] and its call sites. That keeps every pixel the app
+ * itself draws filtered, including the buttons, pills, panels and cards that
+ * sit ON TOP of the map, while the map supplies its own darkness through a
+ * dark red style. osmdroid is still filtered: it draws into the ordinary
+ * canvas, so it has no hole to punch and nothing to lose.
+ *
+ * The black background stays. Without a `saveLayer` over it the hole punch
+ * reaches the window as intended, and it is still what stops a cold start
+ * flashing white.
  */
 @Composable
 fun KatydidNightModeHost(content: @Composable () -> Unit) {
@@ -352,13 +372,26 @@ fun KatydidNightModeHost(content: @Composable () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
-                .nightVision(enabled),
+                .background(Color.Black),
         ) {
             content()
         }
     }
 }
+
+/**
+ * Draws this subtree through the night filter, for everything that is not the
+ * MapLibre surface.
+ *
+ * One named modifier rather than [nightVision] called directly at each site, so
+ * that the reason is attached to every use of it: the filter is applied per
+ * subtree ONLY because a `SurfaceView` cannot survive being inside a
+ * `saveLayer` - see [KatydidNightModeHost]. Anything that is not that surface
+ * should be wrapped, and [NightFilterTest] enumerates the call sites so a new
+ * screen added outside one of them is a test failure rather than a bright
+ * rectangle somebody notices in the dark.
+ */
+fun Modifier.nightVisionOverlay(night: Boolean): Modifier = this.nightVision(night)
 
 @Composable
 fun KatydidScreen() {
@@ -1012,7 +1045,9 @@ fun KatydidScreen() {
                     view = MainView.NEARBY
                 },
                 onTestAlert = { radio.fireTestAlert() },
-                modifier = Modifier.zIndex(3f),
+                modifier = Modifier
+                    .zIndex(3f)
+                    .nightVisionOverlay(stealth),
             )
         }
         // BoxWithConstraints, not Box: the floating controls have to know how
@@ -1027,8 +1062,13 @@ fun KatydidScreen() {
                 // Stops the map drawing outside its own bounds mid-zoom.
                 .clipToBounds(),
         ) {
+            // Captured here, not read inside the overlay wrapper below. That
+            // wrapper is a plain Box, so inside it the innermost receiver is a
+            // BoxScope and BoxWithConstraintsScope's maxWidth no longer
+            // resolves implicitly.
+            val mapWidthDp = maxWidth.value
             val controls = MapControlLayout.layout(
-                mapWidthDp = maxWidth.value,
+                mapWidthDp = mapWidthDp,
                 mapHeightDp = maxHeight.value,
                 // Whether the prompt is RELEVANT is decided below, exactly as
                 // before; this only asks whether it would fit.
@@ -1093,10 +1133,38 @@ fun KatydidScreen() {
                         )
                     },
                     startCamera = sharedCamera,
-                    modifier = Modifier.fillMaxSize(),
+                    // FILTERED, unlike the MapLibre branch above. osmdroid
+                    // draws into the ordinary view canvas, so it has no
+                    // surface hole to lose inside a saveLayer - and it needs
+                    // the filter, because it is still the default map and its
+                    // tiles are a paper-white OpenStreetMap basemap.
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nightVisionOverlay(stealth),
                 )
             }
 
+            // EVERYTHING DRAWN OVER THE MAP, filtered as one subtree.
+            //
+            // The night filter cannot be applied at the app root any more: the
+            // MapLibre MapView is a SurfaceView, and a SurfaceView inside a
+            // saveLayer punches its transparency hole through the LAYER rather
+            // than the window, so the layer composites back over the black
+            // background and the map comes out solid black. See
+            // KatydidNightModeHost.
+            //
+            // Grouping them is what keeps that from becoming a per-widget
+            // opt-in that somebody forgets. One wrapper covers the switch, the
+            // pills, the filter and offline panels, the zoom and locate
+            // buttons, the attribution, the save prompt, the camera card AND
+            // the Nearby and Following screens, which are children of this same
+            // box. Transparent areas stay transparent - the colour matrix does
+            // not touch alpha - so the map shows through untouched underneath.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nightVisionOverlay(stealth),
+            ) {
             if (view == MainView.MAP) {
                 NewMapSwitch(
                     enabled = newMapEnabled,
@@ -1278,7 +1346,7 @@ fun KatydidScreen() {
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(
-                            end = MapControlLayout.endInset(maxWidth.value, rect).dp,
+                            end = MapControlLayout.endInset(mapWidthDp, rect).dp,
                             bottom = rect.bottom.dp,
                         )
                 }
@@ -1532,12 +1600,15 @@ fun KatydidScreen() {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            }
         }
 
         if (view == MainView.MAP) {
             MapBottomChrome(
                 onSaveArea = { offlineOpen = true },
-                modifier = Modifier.zIndex(3f),
+                modifier = Modifier
+                    .zIndex(3f)
+                    .nightVisionOverlay(stealth),
             )
             KatydidBottomNav(
                 items = katydidNavItems(),
@@ -1549,7 +1620,9 @@ fun KatydidScreen() {
                         else -> Unit
                     }
                 },
-                modifier = Modifier.zIndex(3f),
+                modifier = Modifier
+                    .zIndex(3f)
+                    .nightVisionOverlay(stealth),
             )
         }
     }
@@ -1601,7 +1674,10 @@ fun KatydidScreen() {
                 displayName = myDevices.revision.let { myDevices.nameOf(target.key) },
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(6f),
+                    .zIndex(6f)
+                    // A full-screen takeover, and a sibling of the map area
+                    // rather than a child of it, so it needs its own filter.
+                    .nightVisionOverlay(stealth),
             )
         }
     }
