@@ -120,6 +120,13 @@ class BluetoothRadioScanner(private val context: Context) {
         val advertised = record?.deviceName?.trim()?.takeIf { it.isNotEmpty() }
         val address = runCatching { result.device?.address }.getOrNull() ?: return
 
+        // Read once and used twice: the matcher needs it to decide whether the
+        // maker registry may be consulted, and the detail page needs it to tell
+        // the user whether this address will still be this device tomorrow.
+        // Asking the platform twice could hand back two different answers for
+        // one advertisement, which would put a match and a label at odds.
+        val addressKind = bluetoothAddressKind(result)
+
         val device = DetectedDevice(
             key = "bt:$address",
             kind = RadioKind.BLUETOOTH,
@@ -141,8 +148,13 @@ class BluetoothRadioScanner(private val context: Context) {
                 record,
                 advertised,
                 address,
-                bluetoothAddressKind(result),
+                addressKind,
             ),
+            // Shown on the detail page as Public / Random / Not reported. This
+            // is the platform's answer only - the bit heuristic that stands in
+            // for matching is never displayed, because a printed guess reads
+            // exactly like a measurement.
+            addressKind = addressKind,
             lastSeenElapsed = SystemClock.elapsedRealtime(),
             // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
             // here because the ScanRecord does not survive into the device list.

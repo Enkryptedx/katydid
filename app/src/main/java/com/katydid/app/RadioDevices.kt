@@ -179,9 +179,62 @@ data class DetectedDevice(
      * and [FollowMeEngine] refuses to log it.
      */
     val isTest: Boolean = false,
+    /**
+     * What the PLATFORM said this address type is - never what we guessed.
+     *
+     * Bluetooth only. `BluetoothDevice.getAddressType()` arrived in API 35, so
+     * on older phones, when the controller declines to say, or when the call is
+     * refused, this stays [Signatures.BluetoothAddressKind.UNKNOWN] and the
+     * detail page says "Not reported" rather than inventing an answer.
+     *
+     * Deliberately NOT the bit heuristic in [Signatures.isRandomBluetoothAddress].
+     * That test is sound enough to *withhold* a maker match, because erring
+     * toward random errs toward silence; it is not sound enough to print as a
+     * fact about the device, since the top two bits being 0b01 or 0b11 is legal
+     * in a real IEEE registration. A displayed guess would be indistinguishable
+     * from a measurement.
+     */
+    val addressKind: Signatures.BluetoothAddressKind =
+        Signatures.BluetoothAddressKind.UNKNOWN,
 ) {
     val closeness: Closeness get() = Closeness.fromRssi(rssi)
     val bars: Int get() = signalBars(rssi)
+}
+
+/**
+ * How an address type reads on the device detail page.
+ *
+ * Three states and no fourth: the controller said IEEE-assigned, the
+ * controller said random, or nothing reported it. "Not reported" covers
+ * Android below API 35, a controller that answered UNKNOWN, and a call the
+ * platform refused - all of which are the same thing to the user, namely that
+ * the phone did not say.
+ */
+fun addressKindLabel(kind: Signatures.BluetoothAddressKind): String = when (kind) {
+    Signatures.BluetoothAddressKind.PUBLIC -> "Public"
+    Signatures.BluetoothAddressKind.RANDOM -> "Random"
+    Signatures.BluetoothAddressKind.UNKNOWN -> "Not reported"
+}
+
+/**
+ * What that address type means for following this device over time.
+ *
+ * The label alone is jargon. A public address is a fixed registration, so the
+ * same device answers to the same address tomorrow and a name marked against
+ * it sticks. A random address rotates - Apple Find My tags roughly daily - so
+ * it cannot be followed across days and a marked name comes loose when it
+ * turns over. "Not reported" must not be dressed up as either.
+ */
+fun addressKindCaption(kind: Signatures.BluetoothAddressKind): String = when (kind) {
+    Signatures.BluetoothAddressKind.PUBLIC ->
+        "IEEE-assigned and fixed \u2014 this device keeps this address, so it " +
+            "can be recognised again later"
+    Signatures.BluetoothAddressKind.RANDOM ->
+        "Rotates, often about once a day \u2014 it cannot be followed across " +
+            "days, and a name marked against it will come loose"
+    Signatures.BluetoothAddressKind.UNKNOWN ->
+        "This phone did not say \u2014 Android only reports address type from " +
+            "version 15, and Katydid will not guess it from the digits"
 }
 
 /**

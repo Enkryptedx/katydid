@@ -1537,6 +1537,18 @@ private fun ScanDeviceCard(
                     label = if (device.kind == RadioKind.BLUETOOTH) "Address" else "BSSID",
                     value = device.shortId,
                 )
+                // Bluetooth only, and only on purpose. Public-versus-random is
+                // a BLE address concept; a Wi-Fi BSSID is the access point's
+                // own MAC and Android reports no address type for it, so
+                // printing "Not reported" on every Wi-Fi row would invent a
+                // question the platform was never asked.
+                if (device.kind == RadioKind.BLUETOOTH) {
+                    DetailLine(
+                        label = "Address type",
+                        value = addressKindLabel(device.addressKind) + " \u2014 " +
+                            addressKindCaption(device.addressKind),
+                    )
+                }
                 device.channel?.let { DetailLine("Channel", it.toString()) }
                 device.match?.let { match ->
                     // The exact identifier that matched, verbatim. This is the
