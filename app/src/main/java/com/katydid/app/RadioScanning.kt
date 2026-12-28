@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -97,6 +98,14 @@ class RadioScanState {
         internal set
 
     /**
+     * True while the Bluetooth scan is running continuously rather than on
+     * the 8 s / 7 s duty cycle - in Locate mode, or while the phone is on
+     * power with the app open. Informational; [listening] is unaffected.
+     */
+    var bluetoothContinuous by mutableStateOf(false)
+        internal set
+
+    /**
      * The live smoothed reading for the device the user is trying to find, or
      * null when Locate is closed or nothing has been heard yet.
      *
@@ -145,6 +154,18 @@ class RadioScanState {
  *
  * Scanning is windowed rather than continuous: a window, then a rest, then the
  * stale entries are dropped.
+ *
+ * ## On power
+ *
+ * The 7 s rest in every 15 exists to spare the battery. While the phone is
+ * plugged in there is nothing to spare, so the Bluetooth scan runs continuously
+ * instead - one start, re-armed only if the platform drops it, exactly as
+ * Locate mode does. Unplugging cancels that effect and the duty cycle resumes
+ * on the next start; every start on either path first asks [ScanStartBudget]
+ * whether the platform's 5-starts-in-30-seconds limit has room, and waits if
+ * not, so a cable being plugged and unplugged cannot run the budget out. On
+ * battery nothing changes. WiFi is unaffected: its pace is set by the
+ * platform's own throttle, not by this cycle.
  *
  * ## Locate mode
  *
@@ -273,9 +294,52 @@ fun rememberRadioScan(
     // doubles and a counter for one device, and is wiped on retarget.
     val smoother = remember { ProximitySmoother() }
 
+    // Every Bluetooth scan start, on either path, passes through this first.
+    // Shared across effect restarts on purpose: a mode switch is itself a
+    // stop-and-start, and the budget has to remember the starts the previous
+    // mode spent.
+    val startBudget = remember { ScanStartBudget() }
+
     // Whether we are in Locate mode at all. Used as an effect key so the scan
     // loops re-arm with the right duty cycle on entering and leaving.
     val locating = locateKey != null
+
+    // Whether the phone is on power. Seeded from the sticky battery broadcast
+    // and moved by the connect/disconnect broadcasts; no permission is needed
+    // for any of the three. Both actions are protected system broadcasts, so
+    // the same exported-but-filtered reasoning as the radio receiver below
+    // applies, and onReceive re-reads the sticky intent rather than trusting
+    // the action name alone.
+    var charging by remember { mutableStateOf(readPluggedIn(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (!isPowerAction(intent?.action)) return
+                charging = readPluggedIn(context ?: return)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        }.isSuccess
+        onDispose {
+            if (registered) {
+                runCatching { context.applicationContext.unregisterReceiver(receiver) }
+            }
+        }
+    }
+
+    // Continuous in Locate mode, or on power. Keyed into the scan effect so a
+    // cable going in or out re-arms the loop with the right shape.
+    val continuous = bluetoothScanContinuous(locating = locating, charging = charging)
 
     // Whole-app foreground state. Seeded from the current state rather than
     // assumed, because ON_START has already fired by the time this composes.
@@ -399,16 +463,18 @@ fun rememberRadioScan(
         }
     }
 
-    LaunchedEffect(running, state.bluetoothState, locating) {
+    LaunchedEffect(running, state.bluetoothState, continuous) {
         if (!running || state.bluetoothState != RadioAvailability.READY) {
             bluetooth.stop()
             state.scanning = false
+            state.bluetoothContinuous = false
             // We never asked, so nothing refused us. Leaving the flag set
             // would read as "the Bluetooth scan was refused" over a radio
             // that is merely switched off or paused.
             state.bluetoothFailed = false
             return@LaunchedEffect
         }
+        state.bluetoothContinuous = continuous
 
         // Sightings are recorded as they arrive but NOT published here: a BLE
         // callback can fire many times a second, and writing the list into
@@ -423,17 +489,27 @@ fun rememberRadioScan(
             if (store.record(device)) currentAlert(device)
         }
 
+        // One gate for every start on either path: wait out the platform's
+        // start budget, then start and record it. A start the platform
+        // refused still counts - the platform counted it.
+        suspend fun gatedStart(): Boolean {
+            delay(startBudget.waitBeforeStart(SystemClock.elapsedRealtime()))
+            startBudget.recordStart(SystemClock.elapsedRealtime())
+            return bluetooth.start(onDevice)
+        }
+
         try {
-            if (locating) {
+            if (continuous) {
                 // One continuous scan. Re-armed only if the platform dropped it
                 // (a refusal calls onScanFailed, which clears the callback), so
                 // a healthy scan is never stopped and restarted - which both
-                // keeps every advertisement flowing to the meter and stays
-                // clear of the 5-starts-per-30-seconds limit that repeated
-                // restarts would trip.
+                // keeps every advertisement flowing and stays clear of the
+                // 5-starts-per-30-seconds limit that repeated restarts would
+                // trip. Used by Locate mode and, since the phone has nothing
+                // to save while on power, whenever it is charging.
                 while (true) {
                     if (!bluetooth.isScanning) {
-                        val started = bluetooth.start(onDevice)
+                        val started = gatedStart()
                         state.scanning = started
                         state.bluetoothFailed = !started
                     }
@@ -445,7 +521,7 @@ fun rememberRadioScan(
                 // bluetoothFailed flag since it was written, but nothing ever
                 // passed it one - so a scan the platform refused outright
                 // still read as a healthy "listening".
-                val started = bluetooth.start(onDevice)
+                val started = gatedStart()
                 state.scanning = started
                 state.bluetoothFailed = !started
                 delay(Tuning.RADIO_SCAN_WINDOW_MS)
@@ -456,10 +532,12 @@ fun rememberRadioScan(
                 delay(Tuning.RADIO_SCAN_REST_MS)
             }
         } finally {
-            // Cancellation lands here: leaving the tab or backgrounding the app
-            // must never leave a scan running.
+            // Cancellation lands here: leaving the tab, backgrounding the app
+            // or pulling the cable must never leave a scan running - the next
+            // effect starts its own, through the same budget.
             bluetooth.stop()
             state.scanning = false
+            state.bluetoothContinuous = false
             state.bluetoothFailed = false
         }
     }
@@ -614,6 +692,83 @@ fun rememberRadioScan(
 internal fun isRadioStateAction(action: String?): Boolean =
     action == BluetoothAdapter.ACTION_STATE_CHANGED ||
         action == WifiManager.WIFI_STATE_CHANGED_ACTION
+
+/** The only two broadcast actions the power receiver acts on. */
+internal fun isPowerAction(action: String?): Boolean =
+    action == Intent.ACTION_POWER_CONNECTED || action == Intent.ACTION_POWER_DISCONNECTED
+
+/**
+ * Whether the phone is on external power right now.
+ *
+ * Read from the sticky `ACTION_BATTERY_CHANGED` broadcast, which needs no
+ * permission and no receiver of our own: registering with a null receiver
+ * just returns the last sticky intent. `EXTRA_PLUGGED` is any non-zero source
+ * (AC, USB, wireless, dock) - "plugged in" rather than `isCharging`, because
+ * a full battery on a cable reports not-charging while the user's intent is
+ * plainly to have the phone on power. Unknown reads as on battery, which
+ * keeps today's duty cycle.
+ */
+internal fun readPluggedIn(context: Context): Boolean {
+    val sticky = runCatching {
+        context.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    }.getOrNull() ?: return false
+    return isPluggedIn(sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0))
+}
+
+/** Pure: any non-zero `EXTRA_PLUGGED` source is on power. */
+internal fun isPluggedIn(plugged: Int): Boolean = plugged != 0
+
+/**
+ * Whether the Bluetooth scan should run continuously instead of on the
+ * 8 s / 7 s duty cycle. Pure: Locate mode always; otherwise only on power.
+ */
+internal fun bluetoothScanContinuous(locating: Boolean, charging: Boolean): Boolean =
+    locating || charging
+
+/**
+ * Keeps Bluetooth scan starts under the platform's limit.
+ *
+ * Android silently throttles an app that starts more than 5 LE scans in 30 s
+ * (`SCAN_START_LIMIT` / `EXCESSIVE_SCANNING_PERIOD_MS` in the Bluetooth
+ * stack): the start is accepted and no results arrive, which to this app
+ * would read as a healthy scan hearing nothing. The duty cycle alone uses two
+ * starts per 30 s; a mode switch adds one, a cable plugged and unplugged in
+ * quick succession adds two more, and a fallback from extended to legacy
+ * inside the scanner is a start this class does not see. So the allowance
+ * here is [limit] = 4, leaving one in hand.
+ *
+ * Not a scheduler: it answers "how long until a start is allowed" and is
+ * told when one happened. Pure over elapsed-time longs, so it is testable.
+ */
+internal class ScanStartBudget(
+    private val limit: Int = 4,
+    private val windowMs: Long = 30_000L,
+) {
+    private val starts = ArrayDeque<Long>()
+
+    /** Milliseconds to wait before another start is within budget; 0 if now. */
+    fun waitBeforeStart(now: Long): Long {
+        prune(now)
+        if (starts.size < limit) return 0L
+        // The oldest start inside the window leaves it at oldest + windowMs.
+        return (starts.first() + windowMs - now).coerceAtLeast(0L)
+    }
+
+    fun recordStart(now: Long) {
+        prune(now)
+        starts.addLast(now)
+    }
+
+    /** Starts in the trailing window, for tests and status. */
+    fun recentStarts(now: Long): Int {
+        prune(now)
+        return starts.size
+    }
+
+    private fun prune(now: Long) {
+        while (starts.isNotEmpty() && now - starts.first() >= windowMs) starts.removeFirst()
+    }
+}
 
 private fun resolveWifiAvailability(
     context: Context,
