@@ -273,6 +273,12 @@ fun KatydidScreen() {
      */
     val radioAlerts = remember { mutableStateMapOf<String, DetectedDevice>() }
 
+    /**
+     * The device the Map's banner pointed at, handed to Scan so it opens THAT
+     * row rather than just the list.
+     */
+    var scanFocusKey by remember { mutableStateOf<String?>(null) }
+
     // Location is owned HERE, above both maps, and neither map owns it.
     //
     // In 2A the only thing feeding `userLocation` was OsmMap's
@@ -812,7 +818,14 @@ fun KatydidScreen() {
                 // different kinds of thing can be near you at once, and
                 // suppressing either one is how the original miss happened.
                 radioAlert = radioAlertBanner,
-                onOpenRadioAlert = { view = MainView.NEARBY },
+                onOpenRadioAlert = {
+                    // The banner is a pointer; the evidence is in the expanded
+                    // card. Carrying the key means the tap lands on the device
+                    // instead of on a wall of rows with the relevant one
+                    // somewhere below the fold.
+                    scanFocusKey = radioAlertBanner?.deviceKey
+                    view = MainView.NEARBY
+                },
                 onTestAlert = { radio.fireTestAlert() },
                 modifier = Modifier.zIndex(3f),
             )
@@ -1110,6 +1123,7 @@ fun KatydidScreen() {
 
             if (view == MainView.NEARBY) {
                 NearbyDevicesPanel(
+                    focusDeviceKey = scanFocusKey,
                     // Only families the user has switched on may drive the
                     // verdict. The devices themselves are NOT removed from the
                     // lists below - they are still detected, still listed and

@@ -25,6 +25,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -219,6 +220,20 @@ fun NearbyDevicesPanel(
     /** Night mode: the whole screen drawn through the red low-glare filter. */
     stealth: Boolean = false,
     onToggleStealth: () -> Unit = {},
+    /**
+     * A device to open when the screen appears, from the Map's radio banner.
+     *
+     * Tapping that banner has to land on the DEVICE, not merely on this list.
+     * The banner is a pointer - the evidence lives in the expanded card - so
+     * arriving at a wall of rows with the relevant one somewhere below the
+     * fold is most of the way to not having opened it at all.
+     *
+     * Three things happen: the All tab is selected (the device may not be on
+     * whichever tab was last used), the card is expanded, and the row is
+     * floated to the top of the list so it is on screen without needing an
+     * index into a LazyColumn whose header count would silently drift.
+     */
+    focusDeviceKey: String? = null,
     /** True when the user has claimed this device or snoozed it. */
     suppressed: (String) -> Boolean = { false },
     /** Bumped when the owner's list changes, so the verdict recomputes. */
@@ -266,6 +281,17 @@ fun NearbyDevicesPanel(
     // throttled list refresh cannot collapse what the user just opened.
     val expandedCards = remember { mutableStateMapOf<String, Boolean>() }
 
+    // Opening a device from the Map's banner: switch to the tab that is
+    // guaranteed to contain it, and expand its card.
+    //
+    // Declared AFTER expandedCards, which it writes to - my first attempt put
+    // it above the declaration and cost a build.
+    LaunchedEffect(focusDeviceKey) {
+        val key = focusDeviceKey ?: return@LaunchedEffect
+        tab = ScanTab.ALL
+        expandedCards[key] = true
+    }
+
     // Flagged, minus the user's own gear and anything snoozed.
     //
     // The devices are NOT removed from the list - they are still detected,
@@ -298,6 +324,14 @@ fun NearbyDevicesPanel(
         ScanTab.ALL -> all
         ScanTab.WIFI -> wifi
         ScanTab.BLUETOOTH -> bluetooth
+    }.let { list ->
+        // The device the Map pointed at goes to the front, so it is visible
+        // without scrolling. Deliberately not an animateScrollToItem: that
+        // needs the device's index in the LazyColumn, which depends on how
+        // many header items happen to precede the rows - a number that drifts
+        // every time this screen gains a panel.
+        val key = focusDeviceKey
+        if (key == null) list else list.sortedByDescending { it.key == key }
     }
 
     // ONE listening signal, derived from the radios rather than from the duty
