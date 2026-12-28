@@ -1016,28 +1016,61 @@ fun KatydidScreen() {
             // the "New map (test)" box (4f). Without it the offline panel sat
             // at the default 0 and the test box could cover its Delete row -
             // a destructive control hidden behind a debug widget.
+            //
+            // THIS is the column that was covering the `+` in Charlie's photo.
+            // It used to be placed by hand, with MapControlLayout knowing
+            // nothing about it, so the sweep that proves "no control covers
+            // another" was never looking at these two buttons at all. Both are
+            // now placed from their own rectangles, and the pair folds into a
+            // Row when the map is too short for a stacked pair to clear the
+            // bottom block.
             Column(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .zIndex(5f)
-                    .padding(end = 16.dp, top = 8.dp),
+                    .padding(
+                        end = MapControlLayout.EDGE_DP.dp,
+                        top = MapControlLayout.TOP_INSET_DP.dp,
+                    ),
             ) {
-                FilterButton(
-                    active = enabledKinds.size < CameraKind.entries.size,
-                    onClick = {
-                        filtersOpen = !filtersOpen
-                        if (filtersOpen) offlineOpen = false
-                    },
-                )
-                OfflineButton(
-                    busy = offline.saving,
-                    onClick = {
-                        offlineOpen = !offlineOpen
-                        if (offlineOpen) filtersOpen = false
-                    },
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+                val filterButton = @Composable {
+                    FilterButton(
+                        active = enabledKinds.size < CameraKind.entries.size,
+                        onClick = {
+                            filtersOpen = !filtersOpen
+                            if (filtersOpen) offlineOpen = false
+                        },
+                    )
+                }
+                val offlineButton = @Composable {
+                    OfflineButton(
+                        busy = offline.saving,
+                        onClick = {
+                            offlineOpen = !offlineOpen
+                            if (offlineOpen) filtersOpen = false
+                        },
+                    )
+                }
+                if (controls.topArrangement == MapControlLayout.Arrangement.SIDE_BY_SIDE) {
+                    // Side by side, filter still the one nearest the edge it
+                    // was on. Shorter by a whole button and a gap, which is
+                    // what buys the locate button its place back.
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (controls.offline != null) {
+                            offlineButton()
+                            Spacer(modifier = Modifier.size(MapControlLayout.GAP_DP.dp))
+                        }
+                        if (controls.filter != null) filterButton()
+                    }
+                } else {
+                    if (controls.filter != null) filterButton()
+                    if (controls.offline != null) {
+                        Box(modifier = Modifier.padding(top = MapControlLayout.GAP_DP.dp)) {
+                            offlineButton()
+                        }
+                    }
+                }
                 if (filtersOpen) {
                     CameraFilterPanel(
                         enabled = enabledKinds,
@@ -1102,38 +1135,46 @@ fun KatydidScreen() {
             // with anything. So they come off the screen entirely.
             val panelOpen = offlineOpen || filtersOpen
             if (!panelOpen) {
-                // One bottom anchor for everything on this edge, at distances
-                // MapControlLayout fixes, and shown only when it says the slot
-                // fits. NOTHING here is vertically centred any more: the zoom
-                // column used to be CenterEnd, and centring is precisely what
-                // walked it down into the bottom-docked save prompt as each
-                // warning made the map shorter.
-                if (controls.zoomIn != null) {
-                    ZoomButtons(
-                        onZoomIn = { zoomControls.zoomIn?.invoke() },
-                        onZoomOut = { zoomControls.zoomOut?.invoke() },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(
-                                end = MapControlLayout.EDGE_DP.dp,
-                                bottom = MapControlLayout.ZOOM_COLUMN_BOTTOM_DP.dp,
-                            ),
+                // Every button is placed from its OWN rectangle - end inset and
+                // bottom inset both derived - rather than from a per-control
+                // constant. That is what lets the block fold from a column into
+                // a row without a second placement path here: the arrangement
+                // changes the rectangles, and these three lines do not care.
+                //
+                // NOTHING here is vertically centred: the zoom column used to be
+                // CenterEnd, and centring is precisely what walked it down into
+                // the bottom-docked controls as each warning made the map
+                // shorter.
+                val place = { rect: MapControlLayout.Rect ->
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = MapControlLayout.endInset(maxWidth.value, rect).dp,
+                            bottom = rect.bottom.dp,
+                        )
+                }
+                controls.zoomIn?.let { rect ->
+                    ZoomButton(
+                        glyph = "+",
+                        description = "Zoom in",
+                        onClick = { zoomControls.zoomIn?.invoke() },
+                        modifier = place(rect),
                     )
                 }
-
-                // Above the zoom pair, so if the map gets too short for three
-                // slots this is the one that goes. A map without a zoom control
-                // is barely a map; locate is recoverable by panning.
-                if (controls.locate != null) {
-                    LocateMeButton(
-                        onClick = locateMe,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(
-                                end = MapControlLayout.EDGE_DP.dp,
-                                bottom = MapControlLayout.LOCATE_BOTTOM_DP.dp,
-                            ),
+                controls.zoomOut?.let { rect ->
+                    ZoomButton(
+                        glyph = "\u2212",
+                        description = "Zoom out",
+                        onClick = { zoomControls.zoomOut?.invoke() },
+                        modifier = place(rect),
                     )
+                }
+                // Above the zoom pair when stacked, beside it when folded. It
+                // is no longer dropped at the heights a real phone produces -
+                // that was the vc66 answer, and losing locate whenever a warning
+                // is up is not a fix.
+                controls.locate?.let { rect ->
+                    LocateMeButton(onClick = locateMe, modifier = place(rect))
                 }
             }
 
@@ -1154,8 +1195,14 @@ fun KatydidScreen() {
             // when the user is zoomed in with nothing saved. It now stops short
             // of the control column, so the two can never share any x range and
             // the prompt's own height stops mattering: it may wrap freely.
+            //
+            // Hidden while EITHER panel is open, not just the offline one. The
+            // filter panel hangs down the right side and lists seven
+            // categories; at a short map height its bottom edge reaches the
+            // prompt's strip, and "no control covers another" has to mean the
+            // open panel too.
             val promptRect = controls.savePrompt
-            if (needsSave && selectedCamera == null && !offlineOpen &&
+            if (needsSave && selectedCamera == null && !panelOpen &&
                 !offline.saving && !saveHintDismissed && promptRect != null
             ) {
                 SaveThisAreaPrompt(
@@ -1164,8 +1211,8 @@ fun KatydidScreen() {
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(
-                            start = MapControlLayout.EDGE_DP.dp,
-                            bottom = MapControlLayout.SAVE_PROMPT_BOTTOM_DP.dp,
+                            start = promptRect.left.dp,
+                            bottom = promptRect.bottom.dp,
                         )
                         .width((promptRect.right - promptRect.left).dp),
                 )
@@ -1512,28 +1559,17 @@ private fun CamerasInViewPill(
  * attribution and the locate button.
  */
 @Composable
-private fun ZoomButtons(
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
+private fun ZoomButton(
+    glyph: String,
+    description: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.End,
-        modifier = modifier,
-    ) {
-        ZoomButton(glyph = "+", description = "Zoom in", onClick = onZoomIn)
-        Spacer(modifier = Modifier.size(8.dp))
-        ZoomButton(glyph = "\u2212", description = "Zoom out", onClick = onZoomOut)
-    }
-}
-
-@Composable
-private fun ZoomButton(glyph: String, description: String, onClick: () -> Unit) {
     SmallFloatingActionButton(
         onClick = onClick,
         containerColor = Color.White,
         contentColor = Tuning.GreenBanner,
-        modifier = Modifier.semantics { contentDescription = description },
+        modifier = modifier.semantics { contentDescription = description },
     ) {
         Text(
             text = glyph,
