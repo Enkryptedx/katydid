@@ -21,6 +21,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
@@ -202,9 +203,24 @@ class MapTestActivity : Activity() {
      *
      * Layer order is deliberate: clusters first, then counts, then single
      * points, so an individual pin is never buried under a cluster bubble.
+     *
+     * All of it goes BELOW the `places` label layer. In v0.4 the camera
+     * layers were appended to the end of the style, which put 198k circles on
+     * top of every label - textIgnorePlacement stopped the counts from
+     * *evicting* city names from the collision index, but it could not stop
+     * the opaque bubbles from being painted over them. Collision and draw
+     * order are two different problems and v0.4 only fixed the first.
      */
     private fun applyCameraLayers(style: Style) {
         val data = cameras ?: return
+        // Insert below city names. addLayerBelow puts each new layer directly
+        // under `places`, i.e. above the previously inserted one, so the
+        // relative order within the camera group is preserved and ALPR still
+        // finishes on top.
+        val below = if (style.getLayer(PLACES_LAYER) != null) PLACES_LAYER else null
+        fun put(layer: Layer) {
+            if (below != null) style.addLayerBelow(layer, below) else style.addLayer(layer)
+        }
         // ITEM 4: plate readers last, so their layers sit ABOVE every other
         // family and can never be covered. Within MapLibre, draw order for
         // CircleLayers is purely the order they are added - circles do not
@@ -232,7 +248,7 @@ class MapTestActivity : Activity() {
             val visible = if (kind in enabled) "visible" else "none"
 
             // Cluster bubbles.
-            style.addLayer(
+            put(
                 CircleLayer("cam-${kind.name}-cluster", sourceId).withProperties(
                     PropertyFactory.circleColor(colour),
                     PropertyFactory.circleOpacity(0.75f),
@@ -251,7 +267,7 @@ class MapTestActivity : Activity() {
             )
 
             // Cluster counts.
-            style.addLayer(
+            put(
                 SymbolLayer("cam-${kind.name}-count", sourceId).withProperties(
                     PropertyFactory.textField(Expression.toString(Expression.get("point_count"))),
                     PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
@@ -271,7 +287,7 @@ class MapTestActivity : Activity() {
             )
 
             // Individual cameras.
-            style.addLayer(
+            put(
                 CircleLayer("cam-${kind.name}-point", sourceId).withProperties(
                     PropertyFactory.circleColor(colour),
                     PropertyFactory.circleRadius(5.0f),
@@ -403,5 +419,13 @@ class MapTestActivity : Activity() {
     private companion object {
         const val LOUISVILLE_LAT = 38.2527
         const val LOUISVILLE_LON = -85.7585
+
+        /**
+         * The city-name layer in both bundled styles. Camera layers are
+         * inserted BELOW this, so 198k circles can never be painted over
+         * "Louisville". Both styles define it, and the id is asserted
+         * identical across them at build time.
+         */
+        const val PLACES_LAYER = "places"
     }
 }

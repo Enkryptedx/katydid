@@ -28,8 +28,8 @@ android {
         applicationId = "com.katydid.maptest"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
 
         /**
          * arm64-v8a only.

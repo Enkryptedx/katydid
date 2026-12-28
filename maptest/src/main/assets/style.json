@@ -38,7 +38,7 @@
       "source": "us",
       "source-layer": "earth",
       "paint": {
-        "fill-color": "#eceae5"
+        "fill-color": "#f5f2ee"
       }
     },
     {
@@ -86,7 +86,7 @@
         "line-join": "round"
       },
       "paint": {
-        "line-color": "#7fb4d6",
+        "line-color": "#79b4d8",
         "line-width": [
           "interpolate",
           [
@@ -531,15 +531,8 @@
           ]
         ],
         [
-          "any",
-          [
-            "has",
-            "ref"
-          ],
-          [
-            "has",
-            "shield_text"
-          ]
+          "has",
+          "shield_text"
         ]
       ],
       "layout": {
@@ -548,60 +541,105 @@
         "text-field": [
           "case",
           [
-            "all",
-            [
-              "==",
-              [
-                "get",
-                "network"
-              ],
-              "US:I"
-            ],
+            "!",
             [
               "has",
-              "ref"
+              "shield_text"
             ]
+          ],
+          [
+            "coalesce",
+            [
+              "get",
+              "ref"
+            ],
+            ""
+          ],
+          [
+            "!",
+            [
+              "has",
+              "network"
+            ]
+          ],
+          [
+            "get",
+            "shield_text"
+          ],
+          [
+            "==",
+            [
+              "get",
+              "network"
+            ],
+            "US:I"
           ],
           [
             "concat",
             "I-",
             [
               "get",
-              "ref"
+              "shield_text"
             ]
           ],
           [
-            "all",
+            "==",
             [
-              "==",
-              [
-                "get",
-                "network"
-              ],
-              "US:US"
+              "get",
+              "network"
             ],
-            [
-              "has",
-              "ref"
-            ]
+            "US:US"
           ],
           [
             "concat",
             "US-",
             [
               "get",
-              "ref"
+              "shield_text"
             ]
+          ],
+          [
+            "==",
+            [
+              "get",
+              "network"
+            ],
+            "US:US:Alternate"
+          ],
+          [
+            "concat",
+            "US-",
+            [
+              "get",
+              "shield_text"
+            ],
+            " ALT"
           ],
           [
             "all",
             [
-              "has",
-              "network"
+              "==",
+              [
+                "slice",
+                [
+                  "get",
+                  "network"
+                ],
+                0,
+                3
+              ],
+              "US:"
             ],
             [
-              "has",
-              "ref"
+              "==",
+              [
+                "length",
+                [
+                  "get",
+                  "network"
+                ]
+              ],
+              5
             ]
           ],
           [
@@ -612,25 +650,18 @@
                 "get",
                 "network"
               ],
-              3
+              3,
+              5
             ],
             "-",
             [
               "get",
-              "ref"
+              "shield_text"
             ]
           ],
           [
-            "coalesce",
-            [
-              "get",
-              "shield_text"
-            ],
-            [
-              "get",
-              "ref"
-            ],
-            ""
+            "get",
+            "shield_text"
           ]
         ],
         "text-font": [
@@ -705,7 +736,12 @@
         ],
         "text-allow-overlap": false,
         "text-ignore-placement": false,
-        "text-optional": false
+        "text-optional": false,
+        "text-anchor": "bottom",
+        "text-offset": [
+          0,
+          -0.45
+        ]
       },
       "paint": {
         "text-color": "#3d3a36",

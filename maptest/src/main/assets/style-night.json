@@ -38,7 +38,7 @@
       "source": "us",
       "source-layer": "earth",
       "paint": {
-        "fill-color": "#1a0c0c"
+        "fill-color": "#160a0a"
       }
     },
     {
@@ -47,7 +47,7 @@
       "source": "us",
       "source-layer": "water",
       "paint": {
-        "fill-color": "#210f10"
+        "fill-color": "#511a2a"
       },
       "filter": [
         "in",
@@ -86,7 +86,7 @@
         "line-join": "round"
       },
       "paint": {
-        "line-color": "#3a1c1d",
+        "line-color": "#8d3850",
         "line-width": [
           "interpolate",
           [
@@ -156,7 +156,7 @@
       "source": "protomaps",
       "source-layer": "water",
       "paint": {
-        "fill-color": "#24100f"
+        "fill-color": "#511a2a"
       },
       "filter": [
         "in",
@@ -195,7 +195,7 @@
         "line-join": "round"
       },
       "paint": {
-        "line-color": "#3f1f1f",
+        "line-color": "#8d3850",
         "line-width": [
           "interpolate",
           [
@@ -531,15 +531,8 @@
           ]
         ],
         [
-          "any",
-          [
-            "has",
-            "ref"
-          ],
-          [
-            "has",
-            "shield_text"
-          ]
+          "has",
+          "shield_text"
         ]
       ],
       "layout": {
@@ -548,60 +541,105 @@
         "text-field": [
           "case",
           [
-            "all",
-            [
-              "==",
-              [
-                "get",
-                "network"
-              ],
-              "US:I"
-            ],
+            "!",
             [
               "has",
-              "ref"
+              "shield_text"
             ]
+          ],
+          [
+            "coalesce",
+            [
+              "get",
+              "ref"
+            ],
+            ""
+          ],
+          [
+            "!",
+            [
+              "has",
+              "network"
+            ]
+          ],
+          [
+            "get",
+            "shield_text"
+          ],
+          [
+            "==",
+            [
+              "get",
+              "network"
+            ],
+            "US:I"
           ],
           [
             "concat",
             "I-",
             [
               "get",
-              "ref"
+              "shield_text"
             ]
           ],
           [
-            "all",
+            "==",
             [
-              "==",
-              [
-                "get",
-                "network"
-              ],
-              "US:US"
+              "get",
+              "network"
             ],
-            [
-              "has",
-              "ref"
-            ]
+            "US:US"
           ],
           [
             "concat",
             "US-",
             [
               "get",
-              "ref"
+              "shield_text"
             ]
+          ],
+          [
+            "==",
+            [
+              "get",
+              "network"
+            ],
+            "US:US:Alternate"
+          ],
+          [
+            "concat",
+            "US-",
+            [
+              "get",
+              "shield_text"
+            ],
+            " ALT"
           ],
           [
             "all",
             [
-              "has",
-              "network"
+              "==",
+              [
+                "slice",
+                [
+                  "get",
+                  "network"
+                ],
+                0,
+                3
+              ],
+              "US:"
             ],
             [
-              "has",
-              "ref"
+              "==",
+              [
+                "length",
+                [
+                  "get",
+                  "network"
+                ]
+              ],
+              5
             ]
           ],
           [
@@ -612,25 +650,18 @@
                 "get",
                 "network"
               ],
-              3
+              3,
+              5
             ],
             "-",
             [
               "get",
-              "ref"
+              "shield_text"
             ]
           ],
           [
-            "coalesce",
-            [
-              "get",
-              "shield_text"
-            ],
-            [
-              "get",
-              "ref"
-            ],
-            ""
+            "get",
+            "shield_text"
           ]
         ],
         "text-font": [
@@ -705,10 +736,15 @@
         ],
         "text-allow-overlap": false,
         "text-ignore-placement": false,
-        "text-optional": false
+        "text-optional": false,
+        "text-anchor": "bottom",
+        "text-offset": [
+          0,
+          -0.45
+        ]
       },
       "paint": {
-        "text-color": "#e0a894",
+        "text-color": "#f0c4b0",
         "text-halo-color": "#140807",
         "text-halo-width": 1.8
       }
