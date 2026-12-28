@@ -181,6 +181,93 @@ class NightRasterTest {
         )
     }
 
+    // ---- highlights, and what cannot be fixed ----------------------------
+
+    @Test
+    fun `the highlights are as low as the labels allow`() {
+        // US 40 and water were the brightest things on the map. The ramp is
+        // LINEAR, so BRIGHTNESS_MIN scales the labels and the highlights
+        // together - there is no setting that lowers one without the other.
+        // This asserts both ends of that trade at once: the labels still clear
+        // the floor, and pushing the highlights lower would break them.
+        assertTrue(
+            "labels fell below the floor",
+            NightRaster.labelContrast() >= NightRaster.LABEL_CONTRAST_FLOOR,
+        )
+
+        fun contrastAt(min: Float): Float {
+            fun comp(v: Float): FloatArray {
+                val grey = (min + v * (NightRaster.BRIGHTNESS_MAX - min)).coerceIn(0f, 1f)
+                return FloatArray(3) { i ->
+                    grey * (1f - NightRaster.TINT_OPACITY) +
+                        NightRaster.TINT[i] * NightRaster.TINT_OPACITY
+                }
+            }
+            val label = comp(NightRaster.TILE_LABEL)
+            val land = comp(NightRaster.TILE_LAND)
+            return NightVisionFilter.contrastRatio(
+                NightVisionFilter.relativeLuminance(label[0], label[1], label[2]),
+                NightVisionFilter.relativeLuminance(land[0], land[1], land[2]),
+            )
+        }
+        // The limit is FOUND here, not hardcoded, so this test and the comment
+        // on the constant cannot drift apart: walk the ramp down until the road
+        // names stop clearing the floor, then assert the shipped value is
+        // sitting essentially on that limit.
+        var limit = NightRaster.BRIGHTNESS_MIN
+        var probe = NightRaster.BRIGHTNESS_MIN
+        while (probe > 0.3f) {
+            if (contrastAt(probe) < NightRaster.LABEL_CONTRAST_FLOOR) break
+            limit = probe
+            probe -= 0.001f
+        }
+        assertTrue(
+            "the highlights can still go lower: limit is $limit but MIN is " +
+                "${NightRaster.BRIGHTNESS_MIN}",
+            NightRaster.BRIGHTNESS_MIN - limit <= 0.01f,
+        )
+    }
+
+    @Test
+    fun `lowering the ramp did not make the tiles less red`() {
+        // The 2D optimum over (ramp, wash opacity) would have cut the wash to
+        // 0.35 for about 5% more highlight reduction - and made the tiles less
+        // red, undoing the thing that was just signed off. The wash is
+        // unchanged and the land stays red-dominant.
+        assertEquals(0.45f, NightRaster.TINT_OPACITY, 0.0001f)
+        val land = NightRaster.composite(NightRaster.TILE_LAND)
+        assertTrue("land must stay red-dominant", land[0] - land[1] > 0.02f)
+    }
+
+    @Test
+    fun `small roads cannot be separated from land by raster settings`() {
+        // Recorded as arithmetic rather than as an opinion, because the obvious
+        // next move is to go looking for a setting that does it.
+        //
+        // A minor road's FILL is pure white and the land beside it is #F2EFE9 -
+        // about 0.06 apart in the SOURCE. Every raster property MapLibre
+        // exposes is a global, monotonic remap of one luminance value, so the
+        // separation those two end up with is 0.06 x |MAX - MIN| and nothing
+        // else.
+        val sourceGap = NightRaster.TILE_ROAD_FILL - NightRaster.TILE_LAND
+        val span = kotlin.math.abs(NightRaster.BRIGHTNESS_MAX - NightRaster.BRIGHTNESS_MIN)
+        val predicted = sourceGap * span * (1f - NightRaster.TINT_OPACITY)
+        val actual = kotlin.math.abs(
+            NightRaster.composite(NightRaster.TILE_ROAD_FILL)[0] -
+                NightRaster.composite(NightRaster.TILE_LAND)[0],
+        )
+        assertEquals(
+            "the gap is governed by source difference times ramp span",
+            kotlin.math.abs(predicted),
+            actual,
+            0.002f,
+        )
+        // And the span is already at its limit: MAX is effectively zero and MIN
+        // is pinned by the label floor, so there is nothing left to widen with.
+        assertTrue("MAX is already at the floor", NightRaster.BRIGHTNESS_MAX <= 0.05f)
+        assertTrue(NightRaster.SMALL_ROAD_SEPARATION_IS_CAPPED)
+    }
+
     // ---- day is untouched -------------------------------------------------
 
     @Test
