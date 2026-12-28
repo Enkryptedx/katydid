@@ -488,6 +488,28 @@ object Tuning {
     const val ALERT_COOLDOWN_MS = 60_000L
 
     /**
+     * How long a body camera must go UNHEARD before it may buzz again.
+     *
+     * One buzz per session is right for a tracker in a bag: it is the same
+     * object, it has not done anything new, and buzzing on every reappearance
+     * is most of why the alerts used to feel constant.
+     *
+     * A body camera is the opposite case. It leaving and coming back is a
+     * genuinely new event - an officer walked away and returned, or a second
+     * car arrived on the same hardware address - and the whole reason this app
+     * exists is to tell someone that. The session-long mute meant a camera
+     * that drifted out of range and back gave no buzz for the rest of the day.
+     *
+     * Five minutes is a deliberate compromise: long enough that the 7 s rest
+     * phase, a pocket, a passing lorry or a 60 s retention drop can never
+     * manufacture a "return", short enough that a real departure and return
+     * is reported while it still matters. Measured from the LAST sighting,
+     * not the last buzz, so a camera sitting beside you for an hour stays at
+     * one buzz however long it stays.
+     */
+    const val BODY_CAMERA_REBUZZ_MS = 300_000L
+
+    /**
      * Cap on remembered "already buzzed" addresses.
      *
      * The set is in-memory only and dropped with the rest of the scan state,

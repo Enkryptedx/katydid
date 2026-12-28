@@ -720,16 +720,39 @@ fun KatydidScreen() {
     //
     // Declared AFTER rememberRadioScan, because it reads radio.flagged - my
     // first attempt put it above and cost a build.
+    //
+    // A BODY CAMERA BEING HEARD IS ENOUGH, BUZZ OR NOT.
+    //
+    // The banner used to start only from an alert, so it inherited every
+    // reason a buzz can be withheld: the device already buzzed this session,
+    // the Locate meter was open, or it was first heard inside another
+    // family's cooldown. A camera that left and came back was then both
+    // silent AND invisible - the screen said nothing while the thing was
+    // actively transmitting beside the owner.
+    //
+    // So the banner reads the live flagged list directly for body cameras.
+    // radio.flagged is already filtered to mayAlert, and selectRadioAlert
+    // still applies the 30 s hold against the last sighting, so one that has
+    // genuinely gone still falls off. Other families are unchanged: they
+    // appear here only once they have actually alerted.
     val liveAlertDevices = radioAlerts.values.map { captured ->
         radio.flagged.firstOrNull { it.key == captured.key } ?: captured
-    }
+    } + radio.flagged.filter { it.match?.category == SignatureCategory.BODY_CAMERA }
+
+    // One key per device, so a body camera that ALSO buzzed is not counted
+    // twice - double-counting it would inflate "+N more" with a phantom.
+    val alertSubjects = liveAlertDevices.distinctBy { it.key }
 
     // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
     // runs while an alert is actually being held.
+    //
+    // Keyed on the SUBJECTS, not on radioAlerts: a body camera that is being
+    // heard without ever having buzzed leaves radioAlerts empty, and keying
+    // on that map left the age line frozen and the banner unable to expire.
     var radioAlertTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(radioAlerts.isNotEmpty()) {
-        if (radioAlerts.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(alertSubjects.isNotEmpty()) {
+        if (alertSubjects.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(1_000L)
             radioAlertTick++
@@ -744,9 +767,9 @@ fun KatydidScreen() {
     }
 
     // Body cameras first, then the strongest; the rest counted as "+N more".
-    val radioAlertBanner = remember(liveAlertDevices, radioAlertTick) {
+    val radioAlertBanner = remember(alertSubjects, radioAlertTick) {
         selectRadioAlert(
-            devices = liveAlertDevices,
+            devices = alertSubjects,
             nowElapsed = SystemClock.elapsedRealtime(),
         )
     }
