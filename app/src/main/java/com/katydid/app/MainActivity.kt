@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.app.Activity
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -600,6 +602,23 @@ fun KatydidScreen() {
         followingActive = followMe.state.enabled == true
     }
 
+    // Keep the screen on while Following runs.
+    //
+    // Following only works while Katydid is open and on screen - Android
+    // stops sending fixes to a backgrounded app holding only while-in-use
+    // location, and this app asks for nothing more. So the screen going off
+    // silently ends the very thing the user switched on. A window flag needs
+    // no permission; it is released the moment Following stops.
+    val activityWindow = (context as? Activity)?.window
+    DisposableEffect(followingActive, activityWindow) {
+        if (followingActive && activityWindow != null) {
+            activityWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // The owner's own gear. Read by both verdicts; see MyDevices.kt.
     val myDevices = rememberMyDevices(context)
 
@@ -714,6 +733,15 @@ fun KatydidScreen() {
                 banner = banner,
                 perKind = inViewPerKind,
                 scanning = radio.scanning,
+                datasetAgeDays = ageDays,
+                datasetUpdating = dataset.isWorking,
+                datasetHasDetails = index?.hasDetails == true,
+                // force = true, so "Update" means update rather than
+                // "re-check whether it is stale enough to bother". The
+                // existing download already writes to a .part file and parses
+                // it BEFORE replacing the good copy, so a failure leaves the
+                // current list exactly where it was.
+                onUpdateList = { dataset.ensureReady(scope, force = true) },
                 modifier = Modifier.zIndex(3f),
             )
         }
@@ -902,6 +930,7 @@ fun KatydidScreen() {
             // panels, so an open panel covers it the way any dialog would
             // rather than the credits covering a Delete button.
             MapAttribution(
+                newMap = newMapEnabled,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .zIndex(1f)
@@ -962,10 +991,43 @@ fun KatydidScreen() {
             }
 
             selectedCamera?.let { selection ->
+                // Resolved by ROW INDEX when the new map supplied one, and
+                // NEVER falling back to a coordinate search in that case: the
+                // coordinates from queryRenderedFeatures are tile-quantised
+                // and do not equal the dataset's, so a positional lookup
+                // missed 96% of the time at MapLibre zoom 12 and then
+                // reported the miss as "Direction not listed". A failed row
+                // lookup must say "Details unavailable" instead.
+                //
+                // The old map has no row index, but its selections are built
+                // from dataset rows, so its coordinates ARE exact and the
+                // positional lookup is correct there.
+                val resolvedRow = selection.rowIndex?.let { index?.rowAt(it) }
+                val cardDetails: CameraDetails? = when {
+                    selection.rowIndex != null -> resolvedRow?.details
+                    else -> index?.detailsAt(
+                        selection.camera.latitude,
+                        selection.camera.longitude,
+                    )
+                }
+                val cardDetailsKnown = when {
+                    !selection.detailsKnown -> false
+                    selection.rowIndex != null -> resolvedRow != null
+                    else -> true
+                }
                 CameraInfoPopup(
                     camera = selection.camera,
                     stackCount = selection.stackCount,
                     user = userLocation,
+                    // Resolved by ROW INDEX when the new map provided one.
+                    // Coordinates coming back from queryRenderedFeatures are
+                    // tile-quantised and do not equal the dataset's, so a
+                    // positional search missed most of the time. The old map
+                    // has no row index but its coordinates ARE exact, so it
+                    // keeps the positional lookup.
+                    details = cardDetails,
+                    detailsKnown = cardDetailsKnown,
+                    datasetHasDetails = index?.hasDetails == true,
                     onDismiss = { selectedCamera = null },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1185,9 +1247,18 @@ fun KatydidScreen() {
  * tiles from OpenStreetMap, whose licence requires the credit.
  */
 @Composable
-private fun MapAttribution(modifier: Modifier = Modifier) {
+private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
     Text(
-        text = "Map data © OpenStreetMap contributors · Base: Natural Earth",
+        // The two maps are built from DIFFERENT data and must credit
+        // different people. The old map's base really is Natural Earth; the
+        // new map's is a Protomaps extract rendered by MapLibre and has no
+        // Natural Earth in it at all, so naming it there would be a false
+        // credit as well as a missing one.
+        text = if (newMap) {
+            "Map data © OpenStreetMap contributors · Protomaps · MapLibre"
+        } else {
+            "Map data © OpenStreetMap contributors · Base: Natural Earth"
+        },
         color = Color.Black,
         fontSize = 11.sp,
         modifier = modifier
@@ -1510,6 +1581,26 @@ private fun CameraInfoPopup(
     camera: SurveillanceCamera,
     stackCount: Int,
     user: Location?,
+    /**
+     * Maker and bearings from the newer dataset, or null.
+     *
+     * Null is a normal state, not an error: the dataset already on people's
+     * phones carries neither field. No operator name is ever shown, because
+     * none ships in the dataset.
+     */
+    details: CameraDetails?,
+    /**
+     * False when the tapped feature could not be traced back to its dataset
+     * row, so nothing is known either way.
+     *
+     * "Details unavailable" and "Direction not listed" are different claims.
+     * The first says the app failed to look something up; the second says the
+     * camera genuinely has no bearing recorded. Reporting a failed lookup as
+     * the second is a lie about the data.
+     */
+    detailsKnown: Boolean,
+    /** Whether the loaded dataset FILE carries directions at all. */
+    datasetHasDetails: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1554,6 +1645,25 @@ private fun CameraInfoPopup(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Which way it points. "Not listed" rather than silence: absence
+            // of a bearing is information the user can act on, and an empty
+            // line would read as "this camera sees everything".
+            Text(
+                text = directionLine(detailsKnown, datasetHasDetails, details?.directions),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            details?.maker?.takeIf { detailsKnown && it.isNotBlank() }?.let { maker ->
+                Text(
+                    text = "Maker: $maker",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             // The raw OSM tag, when it says more than the bucket does.
             camera.type?.takeIf { !it.equals(camera.kind.label, ignoreCase = true) }?.let { raw ->
                 Text(
@@ -1590,6 +1700,56 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
     CameraKind.RED_LIGHT -> Tuning.LensRedLight
     CameraKind.TRAFFIC -> Tuning.LensTraffic
     CameraKind.OTHER -> Tuning.LensOther
+}
+
+/**
+ * "Faces E (90°)", "Faces N (0°) and S (180°)", or "Direction not listed".
+ *
+ * Every bearing is shown when a position carries more than one - a gantry
+ * reading both carriageways is two cameras' worth of coverage, and reporting
+ * only the first would understate it.
+ */
+/**
+ * The direction line on the card, which has to tell three different stories
+ * apart.
+ *
+ *  - **"Details unavailable"** - the app could not trace this feature back to
+ *    its dataset row. A failure of ours, not a fact about the camera.
+ *  - **"Update the camera list to see direction"** - the file on this phone
+ *    predates directions entirely. Also not a fact about the camera, and the
+ *    user can actually fix it, so say how.
+ *  - **"Direction not listed"** - the file DOES carry directions and this
+ *    camera has none. The only one of the three that is a statement about
+ *    the camera itself.
+ *
+ * Collapsing these was the bug: an old dataset made every camera in the
+ * country look individually undocumented.
+ */
+internal fun directionLine(
+    detailsKnown: Boolean,
+    datasetHasDetails: Boolean,
+    bearings: IntArray?,
+): String = when {
+    !detailsKnown -> "Details unavailable"
+    !datasetHasDetails -> "Update the camera list to see direction"
+    else -> describeDirections(bearings)
+}
+
+internal fun describeDirections(bearings: IntArray?): String {
+    if (bearings == null || bearings.isEmpty()) return "Direction not listed"
+    val parts = bearings.sorted().map { "${compassPoint(it)} (${it}\u00b0)" }
+    return when (parts.size) {
+        1 -> "Faces ${parts[0]}"
+        2 -> "Faces ${parts[0]} and ${parts[1]}"
+        else -> "Faces " + parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+    }
+}
+
+/** Eight-point compass label for a bearing in degrees. */
+internal fun compassPoint(degrees: Int): String {
+    val points = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    val normalised = ((degrees % 360) + 360) % 360
+    return points[(((normalised + 22) / 45) % 8)]
 }
 
 /** Metres under a kilometre, then one decimal of a kilometre. */
@@ -1924,6 +2084,13 @@ private fun MapTopChrome(
     banner: BannerState,
     perKind: Map<CameraKind, Int>,
     scanning: Boolean,
+    /** Age of the camera list in days, or null when none is loaded. */
+    datasetAgeDays: Long?,
+    /** True while a refresh is in flight, so the button can say so. */
+    datasetUpdating: Boolean,
+    /** Whether the loaded file predates the direction/maker fields. */
+    datasetHasDetails: Boolean,
+    onUpdateList: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val verdict = when (banner.level) {
@@ -1972,6 +2139,48 @@ private fun MapTopChrome(
                     zero = count == 0,
                 )
             }
+        }
+
+        // The camera list's age, and the way to do something about it.
+        //
+        // The age was already in the banner's detail line, but only as a
+        // statement - there was no way to act on it. An old list is the one
+        // staleness in this app the user can actually fix, so the fix sits
+        // next to the fact.
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = when {
+                    datasetAgeDays == null -> "Camera list: none yet"
+                    datasetAgeDays <= 0L -> "Camera list: updated today"
+                    datasetAgeDays == 1L -> "Camera list: 1 day old"
+                    else -> "Camera list: $datasetAgeDays days old"
+                },
+                color = KatydidColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = when {
+                    datasetUpdating -> "Updating\u2026"
+                    !datasetHasDetails -> "Update camera list"
+                    else -> "Update"
+                },
+                color = if (datasetUpdating) {
+                    KatydidColors.TextMuted
+                } else {
+                    Tuning.GreenBanner
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    // Disabled while a refresh runs, so a second tap cannot
+                    // start a competing download.
+                    .clickable(enabled = !datasetUpdating) { onUpdateList() }
+                    .semantics { contentDescription = "Update the camera list" }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
 
         if (verdict != Verdict.CLEAR) {

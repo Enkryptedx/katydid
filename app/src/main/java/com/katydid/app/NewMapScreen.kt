@@ -237,15 +237,20 @@ internal fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, Str
     val allOut = StringWriter(1 shl 20)
     val allWriter = JsonWriter(allOut).apply { beginFeatureCollection() }
 
-    index.forEachCamera { lat, lon, kind, rawType ->
-        // The raw type travels with the feature so a tap can rebuild the same
-        // SurveillanceCamera the old map's card is built from.
+    index.forEachCamera { row, lat, lon, kind, rawType ->
+        // The ROW INDEX is what a tap uses to find this camera again.
+        // Coordinates cannot do it: queryRenderedFeatures returns tile-
+        // quantised positions, which do not equal the dataset's values.
         writers.getValue(kind).second.pointFeature(lat, lon) { w ->
+            w.name("i").value(row)
             if (rawType != null) w.name("t").value(rawType)
         }
         // The combined source carries the kind, so one cluster can report how
-        // many of each type it holds and the filters can still apply.
+        // many of each type it holds and the filters can still apply. It
+        // carries the row index too, so a lone pin at national zoom opens the
+        // same card as everywhere else.
         allWriter.pointFeature(lat, lon) { w ->
+            w.name("i").value(row)
             w.name("kind").value(kind.name)
             if (rawType != null) w.name("t").value(rawType)
         }
@@ -453,6 +458,26 @@ internal fun NewMapScreen(
     var libreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleRef by remember { mutableStateOf<Style?>(null) }
 
+    /**
+     * The dataset the sources on the map were actually built from.
+     *
+     * Row indices in the feature properties are indices INTO THIS, so a tap
+     * must resolve against the very same dataset the sources carry - not
+     * against whatever the composable was last passed.
+     *
+     * It is a State rather than a captured value because the click listener
+     * is registered ONCE, when the map is created. Capturing the `index`
+     * parameter there froze it at that instant: if the dataset had not
+     * downloaded yet the listener held null forever and every tap did
+     * nothing, and after a refresh it held the OLD index, so row numbers from
+     * the new sources were read against the old dataset - silently returning
+     * the wrong camera.
+     *
+     * Set in the same breath as the source data below, so the two cannot
+     * drift apart.
+     */
+    val sourceIndex = remember { mutableStateOf<CameraIndex?>(null) }
+
     // ---- frame counting -------------------------------------------------
     //
     // The v0.5 readout refreshed only when a frame ARRIVED, so a map that had
@@ -600,7 +625,8 @@ internal fun NewMapScreen(
                 val slopPx = NewMap.TAP_SLOP_DP * context.resources.displayMetrics.density
                 map.addOnMapClickListener { point ->
                     val screen = map.projection.toScreenLocation(point)
-                    val hit = cameraAt(map, screen, slopPx)
+                    // Read at TAP time, not at registration time.
+                    val hit = cameraAt(map, screen, slopPx, sourceIndex.value)
                     when (hit) {
                         is Tapped.Single -> onSelect(hit.selection)
                         is Tapped.Cluster -> {
@@ -708,7 +734,12 @@ internal fun NewMapScreen(
     LaunchedEffect(styleRef, index) {
         val style = styleRef ?: return@LaunchedEffect
         val data = index ?: return@LaunchedEffect
-        if (style.getSource(NewMap.ALL_SOURCE) != null) return@LaunchedEffect
+        // NOTE: no early return when the sources already exist.
+        //
+        // That early return meant a dataset that arrived or refreshed AFTER
+        // the sources were first built never reached the map at all - the
+        // user pulled a fresh camera list and the map kept drawing the old
+        // one, with no indication anything was stale.
         val built = withContext(Dispatchers.Default) { buildGeoJson(data) }
         // Structural check before anything is handed to MapLibre. A source it
         // rejects draws nothing and looks exactly like an empty area, so the
@@ -721,10 +752,23 @@ internal fun NewMapScreen(
             return@LaunchedEffect
         }
         // The style can be torn down while the build was running.
-        if (styleRef !== style || style.getSource(NewMap.ALL_SOURCE) != null) {
-            return@LaunchedEffect
+        if (styleRef !== style) return@LaunchedEffect
+
+        if (style.getSource(NewMap.ALL_SOURCE) == null) {
+            addCameraLayers(style, built.first, built.second)
+        } else {
+            // Already on the map: REPLACE the data rather than skipping. The
+            // layers, filters and ordering all stay exactly as they are.
+            for (kind in CameraKind.entries) {
+                (style.getSource(NewMap.sourceId(kind)) as? GeoJsonSource)
+                    ?.setGeoJson(built.first.getValue(kind))
+            }
+            (style.getSource(NewMap.ALL_SOURCE) as? GeoJsonSource)
+                ?.setGeoJson(built.second)
         }
-        addCameraLayers(style, built.first, built.second)
+        // Published together with the data, so a tap can never read row
+        // numbers against a dataset the sources were not built from.
+        sourceIndex.value = data
         applyFilters(style, enabled)
     }
 
@@ -1014,7 +1058,12 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
  * already knows what it drew where, and asking it is both shorter and correct
  * at every zoom.
  */
-private fun cameraAt(map: MapLibreMap, screen: PointF, slopPx: Float): Tapped? {
+private fun cameraAt(
+    map: MapLibreMap,
+    screen: PointF,
+    slopPx: Float,
+    index: CameraIndex?,
+): Tapped? {
     // A box, not the point. A single camera draws as a 5 px circle; requiring
     // an exact hit on that with a fingertip is asking the user to be a mouse.
     val box = RectF(
@@ -1027,13 +1076,13 @@ private fun cameraAt(map: MapLibreMap, screen: PointF, slopPx: Float): Tapped? {
     // Individual cameras first: a pin under the finger beats a cluster.
     val points = map.queryRenderedFeatures(box, *perKindPoint.toTypedArray())
     if (points.isNotEmpty()) {
-        selectionFrom(points)?.let { return Tapped.Single(it) }
+        selectionFrom(points, index)?.let { return Tapped.Single(it) }
     }
 
     // Lone cameras at national zoom are real cameras too, not an area total.
     val lone = map.queryRenderedFeatures(box, NewMap.ALL_POINT_LAYER)
     if (lone.isNotEmpty()) {
-        selectionFrom(lone)?.let { return Tapped.Single(it) }
+        selectionFrom(lone, index)?.let { return Tapped.Single(it) }
     }
 
     // Anything else under the finger is a region, so the caller zooms in.
@@ -1055,34 +1104,49 @@ private fun cameraAt(map: MapLibreMap, screen: PointF, slopPx: Float): Tapped? {
  * [classifyCameraType] the dataset used, so the card cannot disagree with the
  * pin's colour.
  */
-private fun selectionFrom(features: List<Feature>): CameraSelection? {
+private fun selectionFrom(features: List<Feature>, index: CameraIndex?): CameraSelection? {
     val first = features.firstOrNull() ?: return null
+    val rowIndex = first.getNumberProperty("i")?.toInt()
+
+    // Resolved by INDEX, never by coordinate. queryRenderedFeatures hands
+    // back tile-quantised positions, so matching them against the dataset
+    // missed most of the time - 96% at MapLibre zoom 12 - and the card then
+    // claimed "Direction not listed" for cameras whose direction is known.
+    // Matching by position also returned whichever row came first at a shared
+    // spot, so an ALPR could show a traffic camera's maker.
+    // Bound to a non-null local so the lambda below has a stable receiver;
+    // `index` is a nullable parameter and does not smart-cast inside it.
+    val data = index
+    val row = if (data != null && rowIndex != null) data.rowAt(rowIndex) else null
+    if (row != null && data != null) {
+        // Every count and every coordinate comes from the DATASET row, not
+        // from the rendered geometry.
+        val stack = features.count { other ->
+            val otherRow = other.getNumberProperty("i")?.toInt() ?: return@count false
+            data.samePosition(otherRow, row.index)
+        }
+        return CameraSelection(
+            camera = row.camera,
+            stackCount = stack.coerceAtLeast(1),
+            rowIndex = row.index,
+            detailsKnown = true,
+        )
+    }
+
+    // Fallback: the feature is drawable but its row could not be resolved.
+    // The card says "Details unavailable" for this, which is a different
+    // claim from "this camera has no direction recorded".
     val point = first.geometry() as? Point ?: return null
     val rawType = first.getStringProperty("t")?.takeIf { it.isNotEmpty() }
-    val camera = SurveillanceCamera(
-        latitude = point.latitude(),
-        longitude = point.longitude(),
-        type = rawType,
-        kind = classifyCameraType(rawType),
+    return CameraSelection(
+        camera = SurveillanceCamera(
+            latitude = point.latitude(),
+            longitude = point.longitude(),
+            type = rawType,
+            kind = classifyCameraType(rawType),
+        ),
+        stackCount = 1,
+        rowIndex = null,
+        detailsKnown = false,
     )
-    // stackCount means CAMERAS ON THE SAME SPOT, not everything the tap box
-    // caught. Using features.size counted neighbours that merely fell inside
-    // an 18 dp square, so the card could claim "4 here" for four cameras
-    // scattered across a junction - the old map's badge means coincident
-    // pins, and the two must not disagree.
-    val stack = features.count { other ->
-        val p = other.geometry() as? Point ?: return@count false
-        samePlace(p.latitude(), point.latitude()) &&
-            samePlace(p.longitude(), point.longitude())
-    }
-    return CameraSelection(camera = camera, stackCount = stack.coerceAtLeast(1))
 }
-
-/**
- * Whether two coordinates are the same spot.
- *
- * The dataset rounds to five decimals (~1.1 m), so exact equality is the
- * right test in principle; the epsilon only absorbs float round-tripping
- * through GeoJSON.
- */
-private fun samePlace(a: Double, b: Double): Boolean = abs(a - b) < 1e-7

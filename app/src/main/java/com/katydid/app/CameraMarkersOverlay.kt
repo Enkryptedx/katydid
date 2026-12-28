@@ -22,6 +22,26 @@ import kotlin.math.max
 data class CameraSelection(
     val camera: SurveillanceCamera,
     val stackCount: Int,
+    /**
+     * Dataset row this came from, when the selection was resolved by index.
+     *
+     * The new map tags every feature with its row, because the coordinates
+     * that come back from `queryRenderedFeatures` are tile-quantised and do
+     * not equal the dataset's. The old map leaves this null: its selections
+     * are built straight from dataset rows, so its coordinates are already
+     * exact.
+     */
+    val rowIndex: Int? = null,
+    /**
+     * False when a tapped feature could not be traced back to its row.
+     *
+     * Distinct from "this camera has no direction recorded". One means the
+     * app failed to look something up; the other is a fact about the camera.
+     * Telling the user the first as if it were the second is how the card
+     * ended up claiming "Direction not listed" for cameras whose direction is
+     * perfectly well known.
+     */
+    val detailsKnown: Boolean = true,
 )
 
 /**
