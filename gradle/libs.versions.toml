@@ -7,6 +7,9 @@ activityCompose = "1.9.3"
 composeBom = "2024.10.01"
 osmdroid = "6.1.20"
 coroutines = "1.8.1"
+# Prototype only, used by :maptest. BSD-2-Clause, verified from the artifact's
+# own POM. Not referenced by :app.
+maplibre = "13.8.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -22,6 +25,7 @@ androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-p
 androidx-animation = { group = "androidx.compose.animation", name = "animation" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
+maplibre-android-sdk = { group = "org.maplibre.gl", name = "android-sdk", version.ref = "maplibre" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

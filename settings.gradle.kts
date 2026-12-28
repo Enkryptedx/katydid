@@ -22,3 +22,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Katydid"
 include(":app")
+
+// Throwaway MapLibre prototype. A separate module rather than a product
+// flavour, so `:app` is provably untouched on this branch.
+include(":maptest")

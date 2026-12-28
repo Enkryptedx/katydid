@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        PROVING THE OFFLINE CLAIM BY REMOVING THE ABILITY TO CHEAT.
+
+        The MapLibre Native AAR (org.maplibre.gl:android-sdk:11.13.5) declares
+        FIVE permissions in its own manifest, which manifest-merging would
+        otherwise fold straight into this APK:
+
+            android.permission.INTERNET
+            android.permission.ACCESS_NETWORK_STATE
+            android.permission.ACCESS_WIFI_STATE
+            android.permission.ACCESS_COARSE_LOCATION
+            android.permission.ACCESS_FINE_LOCATION
+
+        All five are removed. The brief only named INTERNET, but the two
+        location permissions matter more for this app than the network one: an
+        app whose entire premise is "your location never leaves the phone"
+        must not ship a prototype that silently declares ACCESS_FINE_LOCATION
+        because a rendering library asked for it.
+
+        Removing them is also the only honest way to prove the offline claim.
+        With no INTERNET permission the process cannot open a socket at all, so
+        "it rendered Louisville" cannot secretly mean "it quietly fetched
+        tiles". The proof is `aapt dump permissions` on the finished APK, not
+        this comment.
+
+        tools:node="remove" is required rather than simply omitting them -
+        omission does nothing, because the library's declaration wins the merge.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity
+            android:name=".MapTestActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

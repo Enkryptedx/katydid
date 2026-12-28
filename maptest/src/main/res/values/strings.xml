@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Katydid Map Test</string>
+    <!--
+        Both parties are named: OpenStreetMap contributors own the data, and
+        Protomaps built the daily planet archive this Louisville extract was
+        cut from.
+    -->
+    <string name="credit">© OpenStreetMap contributors, Protomaps</string>
+</resources>

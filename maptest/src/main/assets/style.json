@@ -1,0 +1,126 @@
+{
+  "version": 8,
+  "name": "Katydid Map Test - Louisville offline",
+  "center": [-85.7585, 38.2527],
+  "zoom": 11,
+  "glyphs": "asset://fonts/{fontstack}/{range}.pbf",
+  "sprite": "asset://sprites/light",
+  "sources": {
+    "protomaps": {
+      "type": "vector",
+      "url": "pmtiles://asset://louisville.pmtiles",
+      "attribution": "© OpenStreetMap contributors, Protomaps",
+      "minzoom": 0,
+      "maxzoom": 15
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#e8e4df" }
+    },
+    {
+      "id": "earth",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "earth",
+      "paint": { "fill-color": "#f5f2ee" }
+    },
+    {
+      "id": "landuse",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "landuse",
+      "paint": { "fill-color": "#e5ebe0", "fill-opacity": 0.7 }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "water",
+      "paint": { "fill-color": "#a7cde8" }
+    },
+    {
+      "id": "roads-casing",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 7,
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "#cfc9c2",
+        "line-width": [
+          "interpolate", ["exponential", 1.6], ["zoom"],
+          7, 1.5,
+          12, 4,
+          15, 12
+        ]
+      }
+    },
+    {
+      "id": "roads",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 7,
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": [
+          "match", ["get", "kind"],
+          "highway", "#f7c948",
+          "major_road", "#ffffff",
+          "medium_road", "#ffffff",
+          "#f2f0ee"
+        ],
+        "line-width": [
+          "interpolate", ["exponential", 1.6], ["zoom"],
+          7, 0.8,
+          12, 2.5,
+          15, 9
+        ]
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "buildings",
+      "minzoom": 12,
+      "paint": { "fill-color": "#dcd6cf", "fill-opacity": 0.8 }
+    },
+    {
+      "id": "boundaries",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "boundaries",
+      "paint": {
+        "line-color": "#9b93a8",
+        "line-width": 1.0,
+        "line-dasharray": [3, 2]
+      }
+    },
+    {
+      "id": "places",
+      "type": "symbol",
+      "source": "protomaps",
+      "source-layer": "places",
+      "minzoom": 6,
+      "layout": {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": [
+          "interpolate", ["linear"], ["zoom"],
+          6, 11,
+          12, 14,
+          15, 17
+        ]
+      },
+      "paint": {
+        "text-color": "#3d3a36",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.4
+      }
+    }
+  ]
+}
