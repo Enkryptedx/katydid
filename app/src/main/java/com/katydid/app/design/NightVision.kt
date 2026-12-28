@@ -47,14 +47,81 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 private val NightVisionMatrix: ColorMatrix = ColorMatrix(
     floatArrayOf(
         // Red channel: luminance, lifted slightly so text stays legible.
-        0.2126f * 1.10f, 0.7152f * 1.10f, 0.0722f * 1.10f, 0f, 0f,
+        NightVisionFilter.LUMA_R * NightVisionFilter.RED_GAIN,
+        NightVisionFilter.LUMA_G * NightVisionFilter.RED_GAIN,
+        NightVisionFilter.LUMA_B * NightVisionFilter.RED_GAIN,
+        0f,
+        0f,
         // Green and blue: just enough to desaturate toward salmon.
-        0.2126f * 0.33f, 0.7152f * 0.33f, 0.0722f * 0.33f, 0f, 0f,
-        0.2126f * 0.30f, 0.7152f * 0.30f, 0.0722f * 0.30f, 0f, 0f,
+        NightVisionFilter.LUMA_R * NightVisionFilter.GREEN_GAIN,
+        NightVisionFilter.LUMA_G * NightVisionFilter.GREEN_GAIN,
+        NightVisionFilter.LUMA_B * NightVisionFilter.GREEN_GAIN,
+        0f,
+        0f,
+        NightVisionFilter.LUMA_R * NightVisionFilter.BLUE_GAIN,
+        NightVisionFilter.LUMA_G * NightVisionFilter.BLUE_GAIN,
+        NightVisionFilter.LUMA_B * NightVisionFilter.BLUE_GAIN,
+        0f,
+        0f,
         // Alpha untouched.
         0f, 0f, 0f, 1f, 0f,
     ),
 )
+
+/**
+ * The same filter as plain arithmetic, so what it does to legibility can be
+ * MEASURED rather than looked at.
+ *
+ * The matrix above is the thing that actually runs, and it is built from these
+ * constants, so the two cannot drift apart. This object exists because the
+ * interesting question about a whole-screen colour filter is not "is it red"
+ * but "can you still read the warning", and that is a contrast ratio - a
+ * number, computable on a JVM with no device attached.
+ *
+ * Everything here works in non-linear sRGB channel values in 0..1, which is
+ * what a `ColorMatrix` operates on, and converts to linear light only for the
+ * WCAG relative-luminance calculation in [relativeLuminance].
+ */
+object NightVisionFilter {
+
+    /** Rec.709 luminance weights - what the matrix collapses colour down to. */
+    const val LUMA_R = 0.2126f
+    const val LUMA_G = 0.7152f
+    const val LUMA_B = 0.0722f
+
+    /** Channel gains applied to that luminance. Red carries it; G and B desaturate. */
+    const val RED_GAIN = 1.10f
+    const val GREEN_GAIN = 0.33f
+    const val BLUE_GAIN = 0.30f
+
+    /** Rec.709 luminance of a non-linear sRGB triple - the matrix's input. */
+    fun luma(r: Float, g: Float, b: Float): Float = LUMA_R * r + LUMA_G * g + LUMA_B * b
+
+    /** The filtered triple, clamped to the displayable range as the GPU clamps it. */
+    fun filter(r: Float, g: Float, b: Float): FloatArray {
+        val y = luma(r, g, b)
+        return floatArrayOf(
+            (y * RED_GAIN).coerceIn(0f, 1f),
+            (y * GREEN_GAIN).coerceIn(0f, 1f),
+            (y * BLUE_GAIN).coerceIn(0f, 1f),
+        )
+    }
+
+    /** WCAG relative luminance: linearise each channel, then weight. */
+    fun relativeLuminance(r: Float, g: Float, b: Float): Float {
+        fun lin(c: Float): Float =
+            if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4)
+                .toFloat()
+        return LUMA_R * lin(r) + LUMA_G * lin(g) + LUMA_B * lin(b)
+    }
+
+    /** WCAG contrast ratio between two relative luminances, brighter first. */
+    fun contrastRatio(a: Float, b: Float): Float {
+        val hi = maxOf(a, b)
+        val lo = minOf(a, b)
+        return (hi + 0.05f) / (lo + 0.05f)
+    }
+}
 
 /**
  * Draws this subtree through the night-vision filter when [enabled].

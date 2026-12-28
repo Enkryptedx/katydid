@@ -29,6 +29,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -260,20 +262,30 @@ fun VerdictBand(
     onClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(17.dp)
+    // In night mode the band's own colours are lifted to near-full luminance
+    // first. The night filter collapses every pixel to its luminance, and a
+    // saturated red is where luminance is LOWEST - so the shipped alert colours
+    // come through the filter at about 2.3:1 against the card, which is below
+    // the floor for large text. Boosting first means the warning leaves the
+    // filter as the brightest thing on the screen, which is what it should be
+    // in the dark. See NightPalette.
+    val night = LocalNightMode.current.enabled
+    val accent = NightPalette.warning(verdict.accent, night)
+    val support = NightPalette.warning(verdict.supportText, night)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(verdict.bandFill)
-            .border(1.dp, verdict.accent.copy(alpha = 0.45f), shape)
+            .background(NightPalette.dim(verdict.bandFill, night))
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(horizontal = 14.dp, vertical = 13.dp),
     ) {
         Icon(
             painter = painterResource(verdictIcon(verdict)),
             contentDescription = null,
-            tint = verdict.accent,
+            tint = accent,
             modifier = Modifier.size(22.dp),
         )
         Spacer(modifier = Modifier.width(12.dp))
@@ -290,7 +302,7 @@ fun VerdictBand(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subline,
-                color = verdict.supportText,
+                color = support,
                 fontFamily = Inter,
                 fontWeight = FontWeight.Normal,
                 fontSize = 12.5.sp,
@@ -304,7 +316,7 @@ fun VerdictBand(
             Icon(
                 painter = painterResource(R.drawable.ic_chevron_right),
                 contentDescription = null,
-                tint = verdict.accent.copy(alpha = 0.8f),
+                tint = accent.copy(alpha = 0.8f),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -660,6 +672,20 @@ data class NavItem(
     val enabled: Boolean = true,
 )
 
+/**
+ * The bottom bar, plus the night-mode switch.
+ *
+ * The switch lives here because this bar is the one piece of chrome every
+ * screen draws - Scan, Map and Following each render it - so one control put
+ * here is a control that is in the same place on every screen, at no cost in
+ * map height. The alternative gestures were worse: the long-press on the logo
+ * is invisible, and a floating button on the Map would have to be fitted into
+ * [com.katydid.app.MapControlLayout]'s collision sweep for the sake of a
+ * setting that has nothing to do with the map.
+ *
+ * It reads [LocalNightMode] rather than taking parameters, so the three call
+ * sites did not have to change and a fourth cannot forget to wire it up.
+ */
 @Composable
 fun KatydidBottomNav(
     items: List<NavItem>,
@@ -667,6 +693,7 @@ fun KatydidBottomNav(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val night = LocalNightMode.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -704,6 +731,81 @@ fun KatydidBottomNav(
                 )
             }
         }
+        NightModeSwitch(
+            enabled = night.enabled,
+            onToggle = night.toggle,
+        )
+    }
+}
+
+/**
+ * The clear on/off control for night mode.
+ *
+ * ## It says the state in words
+ *
+ * "Night on" / "Night off", not a colour change and not an icon that fills in.
+ * Night mode's entire premise is that hue stops carrying meaning - so a
+ * control whose state is carried by a tint would be a control you cannot read
+ * in the mode it controls. The crescent fills in as well, but the word is what
+ * is actually load-bearing.
+ *
+ * ## Why it is not a Switch
+ *
+ * A Material `Switch` is 52dp wide before its label and would not sit in a
+ * 40dp-tall nav bar without rebuilding the bar around it. This matches the nav
+ * items it sits beside: glyph over label, same sizes, same touch target.
+ */
+@Composable
+fun NightModeSwitch(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = if (enabled) KatydidColors.Green else KatydidColors.NavInactive
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .width(56.dp)
+            .clickable { onToggle() }
+            .padding(vertical = 4.dp)
+            .semantics {
+                contentDescription = if (enabled) {
+                    "Night mode, on. Tap to turn off."
+                } else {
+                    "Night mode, off. Tap to turn on."
+                }
+            },
+    ) {
+        // A crescent: a disc with a second disc punched out of it. Drawn rather
+        // than imported, like every other glyph in this app, so the icon set
+        // stays one file and adds no dependency.
+        Canvas(modifier = Modifier.size(21.dp)) {
+            val r = size.minDimension / 2.4f
+            val c = Offset(size.width / 2f, size.height / 2f)
+            if (enabled) {
+                drawCircle(color = tint, radius = r, center = c)
+            } else {
+                drawCircle(color = tint, radius = r, center = c, style = Stroke(width = 1.6.dp.toPx()))
+            }
+            // Punching out with the bar's own background colour, not with a
+            // blend mode: a blend mode inside the night filter's offscreen
+            // layer composites against the layer, not the bar, and leaves a
+            // dark bite out of the screen instead of a crescent.
+            drawCircle(
+                color = KatydidColors.BackgroundBase,
+                radius = r * 0.82f,
+                center = Offset(c.x + r * 0.55f, c.y - r * 0.28f),
+            )
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = if (enabled) "Night on" else "Night off",
+            color = tint,
+            fontFamily = SpaceGrotesk,
+            fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 10.sp,
+            maxLines = 1,
+        )
     }
 }
 

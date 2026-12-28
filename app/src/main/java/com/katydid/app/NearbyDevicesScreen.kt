@@ -415,11 +415,13 @@ fun NearbyDevicesPanel(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(katydidBackground)
-            // Applied to the whole screen, including the katydid art and every
-            // category colour, which is the point: in night mode nothing is
-            // allowed to stay a non-red hue. See NightVision.kt.
-            .nightVision(stealth),
+            .background(katydidBackground),
+        // The night filter used to be applied HERE, which is the whole reason
+        // Map and Following stayed bright: one screen opted in and the others
+        // were never asked. It now wraps the entire app in
+        // KatydidNightModeHost, so applying it again here would filter an
+        // already-filtered layer and leave Scan a different, muddier red than
+        // every other screen. See NightVision.kt and NightMode.kt.
     ) {
         LazyColumn(
             modifier = Modifier

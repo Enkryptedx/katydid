@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +53,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,8 +107,12 @@ import com.katydid.app.design.KatydidBottomNav
 import com.katydid.app.design.KatydidColors
 import com.katydid.app.design.KatydidGhostButton
 import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.KatydidNightMode
 import com.katydid.app.design.KatydidStatusBar
 import com.katydid.app.design.LegendEntry
+import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
+import com.katydid.app.design.nightVision
 import com.katydid.app.design.ScreenTitle
 import com.katydid.app.design.StatusChipSpec
 import com.katydid.app.design.Verdict
@@ -145,7 +151,11 @@ class MainActivity : ComponentActivity() {
         darkSystemBars()
         setContent {
             MaterialTheme {
-                KatydidScreen()
+                // Night mode wraps the WHOLE app, not one screen. See
+                // KatydidNightModeHost.
+                KatydidNightModeHost {
+                    KatydidScreen()
+                }
             }
         }
     }
@@ -252,6 +262,69 @@ internal class MapZoomControls {
  */
 private enum class MainView { MAP, NEARBY, FOLLOWING }
 
+/**
+ * Owns night mode for the whole app: reads it, remembers it, applies it.
+ *
+ * ## Why it is here and not in a screen
+ *
+ * Night mode shipped as a `stealth` boolean inside [KatydidScreen], passed to
+ * exactly one screen. That is the whole bug: Scan went red, Map and Following
+ * stayed bright, and nothing in the type system or the layout said they should
+ * not. A per-screen opt-in to "do not emit light" fails the moment a screen is
+ * added by someone who has not read this file.
+ *
+ * So the filter is applied ONCE, here, around everything. Every screen that
+ * exists is covered, and so is every screen added later, with no work and no
+ * chance of being forgotten. The cost is one offscreen layer while night mode
+ * is on and literally nothing while it is off - [Modifier.nightVision] returns
+ * its receiver unchanged when disabled.
+ *
+ * ## The first frame
+ *
+ * [NightModeStore.isEnabled] is read synchronously in the first composition,
+ * before anything is drawn, so a user who left night mode on gets a red first
+ * frame rather than a bright one that corrects itself. The black background
+ * underneath is the other half of that: the layer this filter composites into
+ * must not have white behind it, or the gap between the window opening and the
+ * first composed frame is a white flash on a dark-adapted eye.
+ *
+ * ## What is NOT covered
+ *
+ * A `SurfaceView` renders outside the view hierarchy's draw pass, so a filter
+ * applied here cannot reach it. osmdroid draws into the ordinary canvas and is
+ * covered; MapLibre renders to a surface and is not, which is why the new map
+ * needs a dark red STYLE rather than a filter over the top of a bright one.
+ */
+@Composable
+fun KatydidNightModeHost(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    // rememberSaveable so a configuration change does not re-read the disk, and
+    // so the mode cannot blink on rotation.
+    var enabled by rememberSaveable { mutableStateOf(NightModeStore.isEnabled(context)) }
+    // Keyed on the value: a fresh lambda every recomposition would make the
+    // ambient value unequal to itself and invalidate every reader each frame.
+    val state = remember(enabled) {
+        KatydidNightMode(
+            enabled = enabled,
+            toggle = {
+                val next = !enabled
+                enabled = next
+                NightModeStore.setEnabled(context, next)
+            },
+        )
+    }
+    CompositionLocalProvider(LocalNightMode provides state) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .nightVision(enabled),
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 fun KatydidScreen() {
     val context = LocalContext.current
@@ -260,9 +333,10 @@ fun KatydidScreen() {
     val density = LocalDensity.current.density
 
     // Whether the "How this works" row is expanded. Session state only: it
-    // starts collapsed on every launch and is not written anywhere, so the app
-    // now persists no preference of its own at all. The row is one tap from
-    // the top of the Nearby screen for anyone who wants it.
+    // starts collapsed on every launch and is not written anywhere. The one
+    // thing the app does persist is the night-mode flag - see NightModeStore,
+    // which is the whole of its on-disk settings. The row is one tap from the
+    // top of the Nearby screen for anyone who wants it.
     var disclaimerExpanded by remember { mutableStateOf(false) }
 
     var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
@@ -404,12 +478,14 @@ fun KatydidScreen() {
     var view by remember { mutableStateOf(MainView.MAP) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
 
-    // Stealth (night) mode. Session state only, deliberately not persisted -
-    // this app writes no preferences of its own, and a mode that survived a
-    // restart would be a setting the user never agreed to have stored.
-    // Toggled by a long-press on the katydid badge: a deliberate gesture, so
-    // it cannot be hit by brushing the logo while walking.
-    var stealth by remember { mutableStateOf(false) }
+    // Night mode, read from the ambient state that KatydidNightModeHost owns.
+    //
+    // It used to be a `var stealth` declared right here, which is exactly why
+    // only Scan went red: a local of this composable could be handed to the one
+    // screen somebody remembered to pass it to, and Map and Following were
+    // never given it. It is now ambient, persisted, and applied at the root.
+    val nightMode = LocalNightMode.current
+    val stealth = nightMode.enabled
 
     // Stage 2A: the MapLibre map, behind a switch and OFF by default.
     //
@@ -1349,7 +1425,7 @@ fun KatydidScreen() {
                     onOpenMap = { view = MainView.MAP },
                     onOpenFollowing = { view = MainView.FOLLOWING },
                     stealth = stealth,
-                    onToggleStealth = { stealth = !stealth },
+                    onToggleStealth = nightMode.toggle,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

@@ -29,9 +29,15 @@ import java.io.File
  *
  * No scan data of any kind is written here. Radio scan data is never
  * persisted at all - it lives only in the in-memory [RadioDeviceStore], which
- * this class does not touch. As of 0.7.3 the app writes no SharedPreferences
- * of its own either, so these tiles and their index are the only app data on
- * disk.
+ * this class does not touch.
+ *
+ * As of 0.9.33 the app writes exactly one preference of its own, the night-mode
+ * on/off flag in [NightModeStore], and nothing else - so these tiles, their
+ * index and that one boolean are the only app data on disk. This paragraph
+ * used to say the app wrote no preferences at all, which stopped being true
+ * the moment night mode was asked to survive a restart; a privacy claim that
+ * has quietly gone stale is worse than none, because it is the sentence a
+ * reader trusts instead of checking.
  */
 data class SavedArea(
     val id: Long,
