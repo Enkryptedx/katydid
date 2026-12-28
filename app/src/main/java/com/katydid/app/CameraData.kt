@@ -314,6 +314,19 @@ class CameraIndex(
     private val directions: Array<IntArray?> = arrayOfNulls(lats.size),
     /** The manufacturer lookup table from the dataset header. */
     private val makers: List<String> = emptyList(),
+    /**
+     * Whether the FILE this came from carries the details header at all.
+     *
+     * The distinction the card depends on. A new-format file with no bearing
+     * on a given row means "this camera's direction is not recorded"; an
+     * old-format file means "this phone's copy predates directions entirely",
+     * and the honest answer there is to offer an update rather than to make a
+     * claim about the camera.
+     *
+     * False by default, because the dataset already on people's phones has no
+     * header and absence must never be mistaken for knowledge.
+     */
+    val hasDetails: Boolean = false,
 ) {
     val size: Int get() = lats.size
 
@@ -615,6 +628,9 @@ class CameraIndex(
             // table empty and every row's maker and bearings null, which is a
             // normal state the card is written to expect.
             val makers = ArrayList<String>()
+            // Set by the header object, which is how we know this file is
+            // new enough to carry directions and makers at all.
+            var sawDetailsHeader = false
 
             file.bufferedReader(Charsets.UTF_8).use { source ->
                 JsonReader(source).use { reader ->
@@ -647,6 +663,7 @@ class CameraIndex(
                                 // The lookup-table header: an object with no
                                 // lat/lon, which the row filter below drops.
                                 "tables" -> {
+                                    sawDetailsHeader = true
                                     reader.beginObject()
                                     while (reader.hasNext()) {
                                         if (reader.nextName() == "mf") {
@@ -696,6 +713,7 @@ class CameraIndex(
                 makerIdx.copyOf(count),
                 dirs.copyOf(count),
                 makers,
+                sawDetailsHeader,
             )
         }
     }

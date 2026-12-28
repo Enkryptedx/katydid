@@ -458,6 +458,26 @@ internal fun NewMapScreen(
     var libreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleRef by remember { mutableStateOf<Style?>(null) }
 
+    /**
+     * The dataset the sources on the map were actually built from.
+     *
+     * Row indices in the feature properties are indices INTO THIS, so a tap
+     * must resolve against the very same dataset the sources carry - not
+     * against whatever the composable was last passed.
+     *
+     * It is a State rather than a captured value because the click listener
+     * is registered ONCE, when the map is created. Capturing the `index`
+     * parameter there froze it at that instant: if the dataset had not
+     * downloaded yet the listener held null forever and every tap did
+     * nothing, and after a refresh it held the OLD index, so row numbers from
+     * the new sources were read against the old dataset - silently returning
+     * the wrong camera.
+     *
+     * Set in the same breath as the source data below, so the two cannot
+     * drift apart.
+     */
+    val sourceIndex = remember { mutableStateOf<CameraIndex?>(null) }
+
     // ---- frame counting -------------------------------------------------
     //
     // The v0.5 readout refreshed only when a frame ARRIVED, so a map that had
@@ -605,7 +625,8 @@ internal fun NewMapScreen(
                 val slopPx = NewMap.TAP_SLOP_DP * context.resources.displayMetrics.density
                 map.addOnMapClickListener { point ->
                     val screen = map.projection.toScreenLocation(point)
-                    val hit = cameraAt(map, screen, slopPx, index)
+                    // Read at TAP time, not at registration time.
+                    val hit = cameraAt(map, screen, slopPx, sourceIndex.value)
                     when (hit) {
                         is Tapped.Single -> onSelect(hit.selection)
                         is Tapped.Cluster -> {
@@ -713,7 +734,12 @@ internal fun NewMapScreen(
     LaunchedEffect(styleRef, index) {
         val style = styleRef ?: return@LaunchedEffect
         val data = index ?: return@LaunchedEffect
-        if (style.getSource(NewMap.ALL_SOURCE) != null) return@LaunchedEffect
+        // NOTE: no early return when the sources already exist.
+        //
+        // That early return meant a dataset that arrived or refreshed AFTER
+        // the sources were first built never reached the map at all - the
+        // user pulled a fresh camera list and the map kept drawing the old
+        // one, with no indication anything was stale.
         val built = withContext(Dispatchers.Default) { buildGeoJson(data) }
         // Structural check before anything is handed to MapLibre. A source it
         // rejects draws nothing and looks exactly like an empty area, so the
@@ -726,10 +752,23 @@ internal fun NewMapScreen(
             return@LaunchedEffect
         }
         // The style can be torn down while the build was running.
-        if (styleRef !== style || style.getSource(NewMap.ALL_SOURCE) != null) {
-            return@LaunchedEffect
+        if (styleRef !== style) return@LaunchedEffect
+
+        if (style.getSource(NewMap.ALL_SOURCE) == null) {
+            addCameraLayers(style, built.first, built.second)
+        } else {
+            // Already on the map: REPLACE the data rather than skipping. The
+            // layers, filters and ordering all stay exactly as they are.
+            for (kind in CameraKind.entries) {
+                (style.getSource(NewMap.sourceId(kind)) as? GeoJsonSource)
+                    ?.setGeoJson(built.first.getValue(kind))
+            }
+            (style.getSource(NewMap.ALL_SOURCE) as? GeoJsonSource)
+                ?.setGeoJson(built.second)
         }
-        addCameraLayers(style, built.first, built.second)
+        // Published together with the data, so a tap can never read row
+        // numbers against a dataset the sources were not built from.
+        sourceIndex.value = data
         applyFilters(style, enabled)
     }
 

@@ -733,6 +733,15 @@ fun KatydidScreen() {
                 banner = banner,
                 perKind = inViewPerKind,
                 scanning = radio.scanning,
+                datasetAgeDays = ageDays,
+                datasetUpdating = dataset.isWorking,
+                datasetHasDetails = index?.hasDetails == true,
+                // force = true, so "Update" means update rather than
+                // "re-check whether it is stale enough to bother". The
+                // existing download already writes to a .part file and parses
+                // it BEFORE replacing the good copy, so a failure leaves the
+                // current list exactly where it was.
+                onUpdateList = { dataset.ensureReady(scope, force = true) },
                 modifier = Modifier.zIndex(3f),
             )
         }
@@ -1018,6 +1027,7 @@ fun KatydidScreen() {
                     // keeps the positional lookup.
                     details = cardDetails,
                     detailsKnown = cardDetailsKnown,
+                    datasetHasDetails = index?.hasDetails == true,
                     onDismiss = { selectedCamera = null },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1589,6 +1599,8 @@ private fun CameraInfoPopup(
      * the second is a lie about the data.
      */
     detailsKnown: Boolean,
+    /** Whether the loaded dataset FILE carries directions at all. */
+    datasetHasDetails: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1637,11 +1649,7 @@ private fun CameraInfoPopup(
             // of a bearing is information the user can act on, and an empty
             // line would read as "this camera sees everything".
             Text(
-                text = if (detailsKnown) {
-                    describeDirections(details?.directions)
-                } else {
-                    "Details unavailable"
-                },
+                text = directionLine(detailsKnown, datasetHasDetails, details?.directions),
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 12.sp,
                 maxLines = 2,
@@ -1701,6 +1709,32 @@ private fun lensColorOf(kind: CameraKind): Color = when (kind) {
  * reading both carriageways is two cameras' worth of coverage, and reporting
  * only the first would understate it.
  */
+/**
+ * The direction line on the card, which has to tell three different stories
+ * apart.
+ *
+ *  - **"Details unavailable"** - the app could not trace this feature back to
+ *    its dataset row. A failure of ours, not a fact about the camera.
+ *  - **"Update the camera list to see direction"** - the file on this phone
+ *    predates directions entirely. Also not a fact about the camera, and the
+ *    user can actually fix it, so say how.
+ *  - **"Direction not listed"** - the file DOES carry directions and this
+ *    camera has none. The only one of the three that is a statement about
+ *    the camera itself.
+ *
+ * Collapsing these was the bug: an old dataset made every camera in the
+ * country look individually undocumented.
+ */
+internal fun directionLine(
+    detailsKnown: Boolean,
+    datasetHasDetails: Boolean,
+    bearings: IntArray?,
+): String = when {
+    !detailsKnown -> "Details unavailable"
+    !datasetHasDetails -> "Update the camera list to see direction"
+    else -> describeDirections(bearings)
+}
+
 internal fun describeDirections(bearings: IntArray?): String {
     if (bearings == null || bearings.isEmpty()) return "Direction not listed"
     val parts = bearings.sorted().map { "${compassPoint(it)} (${it}\u00b0)" }
@@ -2050,6 +2084,13 @@ private fun MapTopChrome(
     banner: BannerState,
     perKind: Map<CameraKind, Int>,
     scanning: Boolean,
+    /** Age of the camera list in days, or null when none is loaded. */
+    datasetAgeDays: Long?,
+    /** True while a refresh is in flight, so the button can say so. */
+    datasetUpdating: Boolean,
+    /** Whether the loaded file predates the direction/maker fields. */
+    datasetHasDetails: Boolean,
+    onUpdateList: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val verdict = when (banner.level) {
@@ -2098,6 +2139,48 @@ private fun MapTopChrome(
                     zero = count == 0,
                 )
             }
+        }
+
+        // The camera list's age, and the way to do something about it.
+        //
+        // The age was already in the banner's detail line, but only as a
+        // statement - there was no way to act on it. An old list is the one
+        // staleness in this app the user can actually fix, so the fix sits
+        // next to the fact.
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = when {
+                    datasetAgeDays == null -> "Camera list: none yet"
+                    datasetAgeDays <= 0L -> "Camera list: updated today"
+                    datasetAgeDays == 1L -> "Camera list: 1 day old"
+                    else -> "Camera list: $datasetAgeDays days old"
+                },
+                color = KatydidColors.TextMuted,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = when {
+                    datasetUpdating -> "Updating\u2026"
+                    !datasetHasDetails -> "Update camera list"
+                    else -> "Update"
+                },
+                color = if (datasetUpdating) {
+                    KatydidColors.TextMuted
+                } else {
+                    Tuning.GreenBanner
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    // Disabled while a refresh runs, so a second tap cannot
+                    // start a competing download.
+                    .clickable(enabled = !datasetUpdating) { onUpdateList() }
+                    .semantics { contentDescription = "Update the camera list" }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
 
         if (verdict != Verdict.CLEAR) {
