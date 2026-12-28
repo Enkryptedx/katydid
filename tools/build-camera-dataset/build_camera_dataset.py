@@ -379,6 +379,27 @@ def clean_manufacturer(value) -> str | None:
     return name
 
 
+# Types that must never be overwritten by a reserved row.
+#
+# Mirrors the ALPR and GUNSHOT arms of classifyCameraType in the app, and the
+# rule order matters for the same reason it does there: "ALPR;camera" is a
+# plate reader that also contains the word "camera".
+def is_protected_type(value) -> bool:
+    text = (value or "").lower().strip()
+    if not text:
+        return False
+    if "alpr" in text or "alrp" in text or "anpr" in text:
+        return True
+    for marker in (
+        "gunshot", "gun_shot", "gun shot", "gun-shot",
+        "shotspotter", "shot_spotter", "shot spotter",
+        "gunfire", "acoustic_detection",
+    ):
+        if marker in text:
+            return True
+    return False
+
+
 def clean_tag(value) -> str | None:
     if not isinstance(value, str):
         return None
@@ -512,18 +533,43 @@ def main() -> int:
         # A reserved row is usually a RELABEL of a row this harvester also
         # emits, not an extra pin: the traffic harvester's own README says
         # ~9,100 of its nodes were already in the file as surveillance rows.
-        # So the reserved row WINS at its position and our own row there is
-        # dropped. Without this the file gains a duplicate pin per relabel -
-        # measured at 10,506 of them, which inflated the camera count by
-        # exactly that much on the first run of this change.
+        # So the reserved row normally WINS at its position and ours is
+        # dropped, which is what stops the file gaining a duplicate pin per
+        # relabel (10,506 of them when this was first written).
+        #
+        # BUT NEVER OVER A PLATE READER OR A GUNSHOT DETECTOR.
+        #
+        # A reserved row may replace a PLAIN camera row and nothing else.
+        # 417 positions carried both an ALPR row and a reserved row (377
+        # traffic, 24 red-light, 16 speed), and letting the reserved row win
+        # there silently retyped a plate reader into a traffic camera. The
+        # consequence is not cosmetic: TRAFFIC, SPEED and RED_LIGHT all have
+        # alerts = false, so every one of those 417 plate readers stopped
+        # raising the proximity warning entirely. A camera that quietly stops
+        # alerting is the worst failure this dataset can produce.
+        #
+        # Both rows are kept at those positions instead. The map draws two
+        # pins; the alert logic sees the plate reader.
         reserved_positions = {(row.get("lat"), row.get("lon")) for row in preserved}
         before_drop = len(cameras)
-        cameras = [c for c in cameras if (c["lat"], c["lon"]) not in reserved_positions]
+        kept_protected = 0
+        survivors = []
+        for c in cameras:
+            if (c["lat"], c["lon"]) not in reserved_positions:
+                survivors.append(c)
+                continue
+            if is_protected_type(c.get("type")):
+                survivors.append(c)
+                kept_protected += 1
+                continue
+            # A plain camera row: the reserved label is the better one.
+        cameras = survivors
         superseded = before_drop - len(cameras)
         cameras.extend(preserved)
         log(
             f"preserved    : {len(preserved)} reserved-type rows "
-            f"({superseded} of our own rows superseded by them)"
+            f"({superseded} plain rows superseded, "
+            f"{kept_protected} ALPR/gunshot rows kept alongside)"
         )
 
     # Stable order keeps the committed file's diff meaningful between refreshes.
@@ -536,6 +582,42 @@ def main() -> int:
     # version already on people's phones. The file stays a flat JSON array and
     # an old build reads exactly the same cameras out of it.
     payload = [{"tables": {"mf": mf_table}}] + cameras
+
+    # BUILD-FAILING GUARD: no position may lose its ALPR or gunshot label.
+    #
+    # The only acceptable reason for one to disappear is that OSM itself no
+    # longer has a camera there. Anything else - a relabel, a dedupe rule, a
+    # reserved-row merge - is a plate reader that silently stops alerting,
+    # because TRAFFIC, SPEED and RED_LIGHT all carry alerts = false. This has
+    # already happened once, to 417 positions, and the symptom was invisible.
+    #
+    # Checked before the file is written, and a failure writes nothing.
+    harvested_positions = {
+        (round(float(e["lat"]), 5), round(float(e["lon"]), 5)) for e in by_id.values()
+    }
+    protected_now = {
+        (c["lat"], c["lon"]) for c in cameras if is_protected_type(c.get("type"))
+    }
+    regressions = []
+    for row in existing:
+        if not isinstance(row, dict) or not is_protected_type(row.get("type")):
+            continue
+        position = (row.get("lat"), row.get("lon"))
+        if position in protected_now:
+            continue
+        if position not in harvested_positions:
+            continue  # OSM dropped it: legitimate
+        regressions.append((position, row.get("type")))
+    if regressions:
+        log("")
+        log(f"REFUSING TO WRITE: {len(regressions)} positions would lose an "
+            f"ALPR/gunshot label while OSM still has a camera there.")
+        for position, was in regressions[:10]:
+            log(f"  {position[0]:.5f},{position[1]:.5f} was {was!r}")
+        log("Those cameras would stop raising the proximity alert. "
+            "Nothing was written.")
+        return 3
+    log(f"alert guard  : {len(protected_now)} ALPR/gunshot positions, 0 regressions")
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
