@@ -2,6 +2,7 @@ package com.katydid.app
 
 import android.location.Location
 import android.location.LocationManager
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -158,6 +159,46 @@ class LocationPolicyTest {
         val now = 70_000L * 1_000_000L
         assertTrue(LocationPolicy.ageMs(f, now) == 60_000L)
         assertTrue(LocationPolicy.ageMs(null, now) == null)
+    }
+
+    // ---- a phone sitting still must not go stale ----------------------
+
+    @Test
+    fun `a stationary phone keeps refreshing the held fix`() {
+        // The failure this guards: with a distance filter the platform is
+        // entitled to send NOTHING while the phone is not moving, so the held
+        // fix ages past FIX_STALE_AFTER_MS and the banner greys out claiming
+        // the location is stale - on a position that is perfectly accurate
+        // and simply parked.
+        //
+        // With the filter at 0 the fixes keep arriving at the same spot, and
+        // the policy must accept them even though nothing moved: identical
+        // coordinates, identical accuracy, only the clock advancing.
+        var current = gps(0L, accuracy = 6f)
+        for (second in 1..90) {
+            val still = gps(second * 1_000L, accuracy = 6f)
+            assertTrue(
+                "a repeat fix at the same position must still refresh the age (t=${second}s)",
+                LocationPolicy.isBetter(still, current),
+            )
+            current = still
+        }
+        // After 90 s of standing still the held fix is 0 s old, not 90.
+        val now = 90_000L * 1_000_000L
+        assertEquals(0L, LocationPolicy.ageMs(current, now))
+    }
+
+    @Test
+    fun `the distance filter is zero, or a parked phone stops being updated`() {
+        assertEquals(
+            "LOCATION_MIN_DISTANCE_M must be 0: any positive value lets the " +
+                "platform withhold fixes from a stationary phone",
+            0.0f,
+            Tuning.LOCATION_MIN_DISTANCE_M,
+        )
+        // The rate is still capped by the interval, so 0 metres does not mean
+        // an unbounded stream.
+        assertTrue(Tuning.LOCATION_MIN_INTERVAL_MS > 0L)
     }
 
     @Test

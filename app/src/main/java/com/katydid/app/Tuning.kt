@@ -257,8 +257,23 @@ object Tuning {
 
     const val LOCATION_MIN_INTERVAL_MS = 2_000L
 
-    /** Metres of movement before the platform need send another fix. */
-    const val LOCATION_MIN_DISTANCE_M = 2.0f
+    /**
+     * Metres of movement before the platform need send another fix.
+     *
+     * ZERO, deliberately. At 2.0 the platform is entitled to send nothing at
+     * all while the phone is not moving, so a parked car - or a phone on a
+     * table - stops receiving fixes, the held position ages past
+     * [FIX_STALE_AFTER_MS], and the banner goes grey claiming the location is
+     * stale when it is perfectly accurate and the user has simply stopped.
+     *
+     * That is the staleness guard firing on exactly the case it should not.
+     * The guard is for a phone that has LOST its fix, not one that is
+     * standing still.
+     *
+     * The cost is bounded by [LOCATION_MIN_INTERVAL_MS], which still caps the
+     * rate: 0 metres means "do not filter by distance", not "send constantly".
+     */
+    const val LOCATION_MIN_DISTANCE_M = 0.0f
 
     const val LOCATION_DOT_RADIUS_DP = 7.0f
     const val LOCATION_DOT_OUTLINE_DP = 2.5f
