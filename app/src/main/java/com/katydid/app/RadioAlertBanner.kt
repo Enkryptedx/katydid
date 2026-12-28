@@ -28,6 +28,15 @@ data class RadioAlertBanner(
     val deviceKey: String,
     /** True for the Test alert button's synthetic advertisement. */
     val isTest: Boolean = false,
+    /**
+     * How many OTHER alerts are active behind this one.
+     *
+     * Shown as "+1 more" so a second device is never silently hidden. One
+     * slot used to hold one device, which meant a passing tracker could
+     * replace a body camera outright - the louder warning evicted by the
+     * quieter one, with nothing on screen to say it had happened.
+     */
+    val othersCount: Int = 0,
 )
 
 /**
@@ -100,6 +109,40 @@ private fun agoWord(ageMs: Long): String {
 }
 
 /**
+ * Picks which active alert the Map shows, and counts the rest.
+ *
+ * ## Order
+ *
+ * Body cameras first, always - a body camera beside you is the thing this app
+ * exists to tell you about, and it must not be pushed aside by a louder tile
+ * tracker in someone's bag. Within a family, the strongest signal wins,
+ * because that is the nearest one.
+ *
+ * ## Why a list at all
+ *
+ * The Map used to hold a single device. The second alert simply overwrote the
+ * first, so a tracker arriving after a body camera replaced it and the more
+ * serious warning vanished without trace.
+ */
+fun selectRadioAlert(
+    devices: List<DetectedDevice>,
+    nowElapsed: Long,
+): RadioAlertBanner? {
+    val active = devices.filter { candidate ->
+        candidate.match?.mayAlert == true &&
+            radioAlertVisible(candidate.lastSeenElapsed, nowElapsed)
+    }
+    if (active.isEmpty()) return null
+    val chosen = active.sortedWith(
+        compareByDescending<DetectedDevice> {
+            it.match?.category == SignatureCategory.BODY_CAMERA
+        }.thenByDescending { it.rssi },
+    ).first()
+    val banner = buildRadioAlertBanner(chosen, nowElapsed) ?: return null
+    return banner.copy(othersCount = active.size - 1)
+}
+
+/**
  * Builds the banner for an alerting device, or null when there is nothing to
  * show.
  *
@@ -130,4 +173,11 @@ fun buildRadioAlertBanner(
         deviceKey = subject.key,
         isTest = subject.isTest,
     )
+}
+
+/** The detail line with the "+N more" suffix, when there are others. */
+fun RadioAlertBanner.detailWithOthers(): String = when {
+    othersCount <= 0 -> detail
+    othersCount == 1 -> "$detail \u00b7 +1 more"
+    else -> "$detail \u00b7 +$othersCount more"
 }

@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -262,8 +263,15 @@ fun KatydidScreen() {
      * the buzz was the entire output, and the Map is the screen you look at
      * while driving. These two hold what the banner needs.
      */
-    var radioAlertDevice by remember { mutableStateOf<DetectedDevice?>(null) }
-    var radioAlertAt by remember { mutableStateOf<Long?>(null) }
+    /**
+     * Every radio match currently under warning, keyed by device.
+     *
+     * A map, not one slot. One slot meant the second alert overwrote the
+     * first, so a tile tracker arriving after a body camera replaced it
+     * outright - the more serious warning evicted by the less serious one,
+     * with nothing on screen to say it had happened.
+     */
+    val radioAlerts = remember { mutableStateMapOf<String, DetectedDevice>() }
 
     // Location is owned HERE, above both maps, and neither map owns it.
     //
@@ -676,9 +684,10 @@ fun KatydidScreen() {
         // still listed, it just does not buzz over the hunt in progress.
         onSurveillanceDetected = { device ->
             if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
-            // The Map needs to say WHAT was found, not just vibrate.
-            radioAlertDevice = device
-            radioAlertAt = SystemClock.elapsedRealtime()
+            // The Map needs to say WHAT was found, not just vibrate - and
+            // every active alert is kept, so a later one cannot evict an
+            // earlier, more serious one.
+            radioAlerts[device.key] = device
         },
         // The one and only path from a radio to the disk, and it is gated twice
         // over: by the user's opt-in, and by the signature carrying a
@@ -705,7 +714,7 @@ fun KatydidScreen() {
     //
     // Declared AFTER rememberRadioScan, because it reads radio.flagged - my
     // first attempt put it above and cost a build.
-    val liveAlertDevice = radioAlertDevice?.let { captured ->
+    val liveAlertDevices = radioAlerts.values.map { captured ->
         radio.flagged.firstOrNull { it.key == captured.key } ?: captured
     }
 
@@ -713,17 +722,25 @@ fun KatydidScreen() {
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
     // runs while an alert is actually being held.
     var radioAlertTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(radioAlertDevice?.key) {
-        if (radioAlertDevice == null) return@LaunchedEffect
+    LaunchedEffect(radioAlerts.isNotEmpty()) {
+        if (radioAlerts.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(1_000L)
             radioAlertTick++
+            // Drop anything whose hold has expired, so the map cannot grow
+            // for the life of the session.
+            val now = SystemClock.elapsedRealtime()
+            radioAlerts.entries.removeAll { (_, device) ->
+                !radioAlertVisible(device.lastSeenElapsed, now) &&
+                    radio.flagged.none { it.key == device.key }
+            }
         }
     }
 
-    val radioAlertBanner = remember(liveAlertDevice, radioAlertTick) {
-        buildRadioAlertBanner(
-            device = liveAlertDevice,
+    // Body cameras first, then the strongest; the rest counted as "+N more".
+    val radioAlertBanner = remember(liveAlertDevices, radioAlertTick) {
+        selectRadioAlert(
+            devices = liveAlertDevices,
             nowElapsed = SystemClock.elapsedRealtime(),
         )
     }
@@ -2290,7 +2307,9 @@ private fun MapTopChrome(
             VerdictBand(
                 verdict = Verdict.ALERT,
                 headline = alert.headline,
-                subline = alert.detail,
+                // "+1 more" so a second active alert is never silently
+                // hidden behind the one that won the slot.
+                subline = alert.detailWithOthers(),
                 onClick = onOpenRadioAlert,
             )
         }
