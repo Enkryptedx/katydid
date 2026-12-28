@@ -2,6 +2,7 @@ package com.katydid.app
 
 import android.annotation.SuppressLint
 import android.graphics.PointF
+import android.graphics.RectF
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +27,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
@@ -87,6 +90,28 @@ object NewMap {
 
     /** Source id carrying every kind at once, for the combined bubble. */
     const val ALL_SOURCE = "cam-all"
+
+    /** Lone, unclustered cameras on the combined source at national zoom. */
+    const val ALL_POINT_LAYER = "cam-all-point"
+
+    /**
+     * Minimum points before supercluster makes a cluster. MUST be >= 2.
+     *
+     * At 1, a lone point becomes a "cluster" of num_points 1 whose id is
+     * (i << 5) + zoom + 1 - an index into the cluster table rather than the
+     * point array - and getTile then reads features[c.id] out of bounds.
+     * That is a segfault, reproduced at tile zoom 7 on the real dataset.
+     */
+    const val COMBINED_CLUSTER_MIN_POINTS = 2
+
+    /**
+     * Half-size of the tap box, in dp.
+     *
+     * A single camera draws as a 5 px circle. Asking for an exact hit on that
+     * with a fingertip is asking the user to be a mouse, so the query is a
+     * box around the touch rather than the point itself.
+     */
+    const val TAP_SLOP_DP = 18f
 
     fun sourceId(kind: CameraKind) = "cam-${kind.name}"
     fun clusterLayer(kind: CameraKind) = "cam-${kind.name}-cluster"
@@ -218,7 +243,7 @@ private fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, Stri
  * only the ones currently switched on. Toggling a filter rebuilds an
  * expression, not 198k points.
  */
-private fun enabledSum(enabled: Set<CameraKind>): Expression {
+internal fun enabledSum(enabled: Set<CameraKind>): Expression {
     val terms = CameraKind.entries
         .filter { it in enabled }
         .map { Expression.toNumber(Expression.get(NewMap.clusterCountProperty(it))) }
@@ -336,9 +361,10 @@ fun NewMapScreen(
                     styleRef = style
                     addSavedAreaRaster(style, context.filesDir)
                 }
+                val slopPx = NewMap.TAP_SLOP_DP * context.resources.displayMetrics.density
                 map.addOnMapClickListener { point ->
                     val screen = map.projection.toScreenLocation(point)
-                    onSelect(describeTap(map, screen))
+                    onSelect(describeTap(map, screen, slopPx))
                     true
                 }
             }
@@ -348,11 +374,23 @@ fun NewMapScreen(
     )
 
     // Camera layers land once the style and the dataset are both ready.
+    //
+    // buildGeoJson walks 198k points and concatenates several megabytes of
+    // text. On the main thread that is a visible freeze - the map is up, the
+    // user is already panning, and the UI simply stops. The text is built on
+    // Dispatchers.Default and only the (fast) source and layer registration
+    // returns to the main thread, which is where MapLibre requires it.
     LaunchedEffect(styleRef, index) {
         val style = styleRef ?: return@LaunchedEffect
         val data = index ?: return@LaunchedEffect
         if (style.getSource(NewMap.ALL_SOURCE) != null) return@LaunchedEffect
-        addCameraLayers(style, data)
+        val built = withContext(Dispatchers.Default) { buildGeoJson(data) }
+        // The style can be torn down while the build was running.
+        if (styleRef !== style || style.getSource(NewMap.ALL_SOURCE) != null) {
+            return@LaunchedEffect
+        }
+        addCameraLayers(style, built.first, built.second)
+        applyFilters(style, enabled)
     }
 
     // Filters: visibility per kind, and the combined bubble's sum expression.
@@ -403,20 +441,35 @@ private fun addSavedAreaRaster(style: Style, filesDir: File) {
     )
 }
 
-/** Adds the per-kind clustered sources and the combined national-zoom source. */
-private fun addCameraLayers(style: Style, index: CameraIndex) {
-    val (perKind, allJson) = buildGeoJson(index)
+/**
+ * Adds the per-kind clustered sources and the combined national-zoom source.
+ *
+ * Takes the already-built GeoJSON rather than the index: the building is the
+ * slow part and belongs off the main thread, while this must run on it.
+ */
+private fun addCameraLayers(
+    style: Style,
+    perKind: Map<CameraKind, String>,
+    allJson: String,
+) {
 
     // ---- combined source: ONE bubble per area at national zoom -----------
     //
     // clusterProperties make this possible: each cluster carries a count per
     // kind, so the bubble can show the total of only the ENABLED kinds
     // without the source being rebuilt when a filter changes.
+    // clusterMinPoints MUST be >= 2.
+    //
+    // With 1, native supercluster turns a lone point into a "cluster" of
+    // num_points 1 whose id is (i << 5) + zoom + 1 - an index into the cluster
+    // table, not into the point array. getTile then reads features[c.id] out
+    // of bounds and the process segfaults. Reproduced at tile zoom 7 on the
+    // real dataset. This is a crash, not a rendering artefact.
     val allOptions = GeoJsonOptions()
         .withCluster(true)
         .withClusterRadius(60)
         .withClusterMaxZoom(COMBINED_CLUSTER_MAX_ZOOM)
-        .withClusterMinPoints(1)
+        .withClusterMinPoints(NewMap.COMBINED_CLUSTER_MIN_POINTS)
     CameraKind.entries.forEach { kind ->
         allOptions.withClusterProperty(
             NewMap.clusterCountProperty(kind),
@@ -446,6 +499,24 @@ private fun addCameraLayers(style: Style, index: CameraIndex) {
             PropertyFactory.textColor("#FFFFFF"),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
+        ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
+        NewMap.PLACES_LAYER,
+    )
+
+    // A camera with no neighbour within the cluster radius is NOT clustered,
+    // so it carries no n_* properties at all - which made the enabled-sum
+    // evaluate to 0 and the filter hide it. Up to 82 cameras simply vanished
+    // at zoom 6: the isolated ones, which are exactly the ones a lone bubble
+    // over empty country is most informative about.
+    //
+    // They are drawn here as single pins in their own type's colour, and they
+    // obey the filters through `kind` rather than through the cluster sums.
+    style.addLayerBelow(
+        CircleLayer(NewMap.ALL_POINT_LAYER, NewMap.ALL_SOURCE).withProperties(
+            PropertyFactory.circleColor(kindColourExpression()),
+            PropertyFactory.circleRadius(5.0f),
+            PropertyFactory.circleStrokeColor("#0F172A"),
+            PropertyFactory.circleStrokeWidth(1.4f),
         ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
         NewMap.PLACES_LAYER,
     )
@@ -513,6 +584,42 @@ private fun addCameraLayers(style: Style, index: CameraIndex) {
 
 private const val COMBINED_CLUSTER_MAX_ZOOM = 7
 
+/**
+ * Per-kind colour as a style expression, keyed off the `kind` property.
+ *
+ * Used by the lone-camera layer on the combined source, where one layer has to
+ * paint seven different families.
+ */
+private fun kindColourExpression(): Expression {
+    val cases = mutableListOf<Expression>()
+    cases += Expression.get("kind")
+    for (kind in CameraKind.entries) {
+        cases += Expression.literal(kind.name)
+        cases += Expression.literal(lensHex(kind))
+    }
+    cases += Expression.literal(lensHex(CameraKind.OTHER))  // fallback
+    return Expression.match(*cases.toTypedArray())
+}
+
+/**
+ * Filter for the lone-camera layer: unclustered AND of an enabled kind.
+ *
+ * Deliberately NOT expressed through the cluster sums. An unclustered feature
+ * has no `n_*` property at all, so any filter built on those sums evaluates to
+ * zero for exactly these cameras and hides them - which is the bug this layer
+ * exists to fix.
+ */
+internal fun lonePointFilter(enabled: Set<CameraKind>): Expression {
+    // Every filter off means draw nothing, not draw everything.
+    if (enabled.isEmpty()) return Expression.literal(false)
+    val anyEnabledKind = Expression.any(
+        *enabled.map { kind ->
+            Expression.eq(Expression.get("kind"), Expression.literal(kind.name))
+        }.toTypedArray(),
+    )
+    return Expression.all(Expression.not(Expression.has("point_count")), anyEnabledKind)
+}
+
 /** Applies the filter row to both the per-kind layers and the combined bubble. */
 private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
     for (kind in CameraKind.entries) {
@@ -530,6 +637,9 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
     // disappears entirely where that total is zero - otherwise switching every
     // filter off would still leave bubbles sitting over the map.
     val sum = enabledSum(enabled)
+    // Lone cameras filter on their own kind, never on the cluster sums.
+    (style.getLayer(NewMap.ALL_POINT_LAYER) as? CircleLayer)
+        ?.setFilter(lonePointFilter(enabled))
     style.getLayer("cam-all-count")?.let { layer ->
         layer.setProperties(PropertyFactory.textField(Expression.toString(sum)))
     }
@@ -544,10 +654,21 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
                 ),
             ),
         )
-        layer.setFilter(Expression.gt(sum, Expression.literal(0)))
+        // has(point_count) as well: without it this filter also governed the
+        // unclustered features, which is half of how the lone cameras were
+        // lost in the first place.
+        layer.setFilter(
+            Expression.all(
+                Expression.has("point_count"),
+                Expression.gt(sum, Expression.literal(0)),
+            ),
+        )
     }
     (style.getLayer("cam-all-count") as? SymbolLayer)?.setFilter(
-        Expression.gt(sum, Expression.literal(0)),
+        Expression.all(
+            Expression.has("point_count"),
+            Expression.gt(sum, Expression.literal(0)),
+        ),
     )
 }
 
@@ -558,20 +679,26 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
  * already knows what it drew where, and asking it is both shorter and correct
  * at every zoom.
  */
-private fun describeTap(map: MapLibreMap, screen: PointF): String? {
+private fun describeTap(map: MapLibreMap, screen: PointF, slopPx: Float): String? {
+    // A box, not the point. A single camera draws as a 5 px circle; requiring
+    // an exact hit on that with a fingertip is asking the user to be a mouse.
+    val box = RectF(
+        screen.x - slopPx, screen.y - slopPx,
+        screen.x + slopPx, screen.y + slopPx,
+    )
     val perKindPoint = CameraKind.entries.map { NewMap.pointLayer(it) }
     val perKindCluster = CameraKind.entries.map { NewMap.clusterLayer(it) }
 
-    val points = map.queryRenderedFeatures(screen, *perKindPoint.toTypedArray())
+    val points = map.queryRenderedFeatures(box, *perKindPoint.toTypedArray())
     if (points.isNotEmpty()) {
         val layerKind = CameraKind.entries.firstOrNull { kind ->
-            map.queryRenderedFeatures(screen, NewMap.pointLayer(kind)).isNotEmpty()
+            map.queryRenderedFeatures(box, NewMap.pointLayer(kind)).isNotEmpty()
         }
         val label = layerKind?.label ?: "Camera"
         return if (points.size > 1) "$label - ${points.size} here" else label
     }
 
-    val clusters = map.queryRenderedFeatures(screen, *perKindCluster.toTypedArray())
+    val clusters = map.queryRenderedFeatures(box, *perKindCluster.toTypedArray())
     if (clusters.isNotEmpty()) {
         val count = clusters.firstNotNullOfOrNull { feature ->
             feature.getNumberProperty("point_count")?.toInt()
@@ -579,7 +706,15 @@ private fun describeTap(map: MapLibreMap, screen: PointF): String? {
         return if (count != null) "$count cameras here - zoom in" else "Cluster - zoom in"
     }
 
-    val combined = map.queryRenderedFeatures(screen, "cam-all-cluster")
+    // Lone cameras at national zoom are real cameras, not an "area total".
+    val lone = map.queryRenderedFeatures(box, NewMap.ALL_POINT_LAYER)
+    if (lone.isNotEmpty()) {
+        val kindName = lone.firstNotNullOfOrNull { it.getStringProperty("kind") }
+        val kind = CameraKind.entries.firstOrNull { it.name == kindName }
+        return kind?.label ?: "Camera"
+    }
+
+    val combined = map.queryRenderedFeatures(box, "cam-all-cluster")
     if (combined.isNotEmpty()) return "Area total - zoom in to split by type"
 
     return null

@@ -12,7 +12,17 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
+        versionCode = 49
+
+        // MapLibre ships native .so files for four ABIs. x86 and x86_64 are
+        // emulator-only for a phone app, and they were adding ~28 MB of
+        // libmaplibre.so that no handset can execute. Dropped.
+        //
+        // armeabi-v7a stays: 32-bit ARM phones are still in use and this app
+        // is for people who keep a phone for years.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         versionName = "0.9.27"
     }
 

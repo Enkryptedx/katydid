@@ -239,6 +239,17 @@ object Tuning {
 
     /** Accuracy circle, drawn by the overlay underneath the dot. */
     val LocationAccuracy = Color(0xFF1D7FF2)
+    /**
+     * Fastest rate the shared location feed asks the platform for a fix.
+     *
+     * Matches what the map overlay was already doing, so moving location out
+     * of the map changes where fixes arrive, not how often.
+     */
+    const val LOCATION_MIN_INTERVAL_MS = 2_000L
+
+    /** Metres of movement before the platform need send another fix. */
+    const val LOCATION_MIN_DISTANCE_M = 2.0f
+
     const val LOCATION_DOT_RADIUS_DP = 7.0f
     const val LOCATION_DOT_OUTLINE_DP = 2.5f
 

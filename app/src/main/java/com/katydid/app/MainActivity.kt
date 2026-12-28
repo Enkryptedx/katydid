@@ -221,6 +221,21 @@ fun KatydidScreen() {
     // Bumped to ask the map for a fresh fix + re-centre.
     var locateRequest by remember { mutableIntStateOf(0) }
 
+    // Location is owned HERE, above both maps, and neither map owns it.
+    //
+    // In 2A the only thing feeding `userLocation` was OsmMap's
+    // LocationDotOverlay. Switching on the new map took the old map out of
+    // composition, the fixes stopped arriving, and `userLocation` silently
+    // froze - so the alert banner kept publishing a verdict computed from a
+    // stale position, and Following and Locate inherited the same frozen
+    // point. A stale position presented as current is the "never falsely
+    // reassure" rule broken by plumbing instead of by logic.
+    val sharedLocation = rememberSharedUserLocation(locationGranted, locateRequest)
+    LaunchedEffect(sharedLocation.value) {
+        val fix = sharedLocation.value
+        if (LocationPolicy.isBetter(fix, userLocation)) userLocation = fix
+    }
+
     val dataset = remember { CameraDatasetRepository(context.applicationContext) }
 
     // Offline map imagery. The store is app-private; the state holds the
@@ -633,7 +648,10 @@ fun KatydidScreen() {
                     zoomControls = zoomControls,
                     tileStore = tileStore,
                     savedRevision = offline.revision,
-                    onLocation = { userLocation = it },
+                    // Still accepted from the old map, but through the same
+                    // policy, so whichever source produces the better fix wins
+                    // and neither can overwrite a newer one with an older.
+                    onLocation = { if (LocationPolicy.isBetter(it, userLocation)) userLocation = it },
                     onSelect = { selectedCamera = it },
                     onBounds = { bounds = it },
                     modifier = Modifier.fillMaxSize(),
