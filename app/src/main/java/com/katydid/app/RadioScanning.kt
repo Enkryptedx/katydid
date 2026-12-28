@@ -56,6 +56,21 @@ class RadioScanState {
      */
     var locateReading by mutableStateOf<LocateReading?>(null)
         internal set
+
+    /**
+     * Fires a synthetic body-camera advertisement through the REAL path.
+     *
+     * Not a shortcut: it builds a DetectedDevice from Axon's actual 00:25:DF
+     * prefix, runs it through [Signatures.matchBluetooth], and hands the
+     * result to [RadioDeviceStore.record] exactly as a live advertisement
+     * would be. A test that bypassed the matcher or the store would prove
+     * nothing about the path a police car takes.
+     *
+     * Assigned by [rememberRadioScan], which is where the store and the alert
+     * callback are in scope. Defaults to a no-op so the state object is safe
+     * to construct in isolation.
+     */
+    internal var fireTestAlert: () -> Unit = {}
 }
 
 /**
@@ -107,7 +122,15 @@ fun rememberRadioScan(
     locationGranted: Boolean,
     permissionTick: Int,
     locateKey: String?,
-    onSurveillanceDetected: () -> Unit,
+    /**
+     * Fired when a newly seen match is allowed to alert.
+     *
+     * Carries the DEVICE now, not just the fact that something happened. The
+     * buzz was the entire output before: a police car sat beside the owner at
+     * a light with the Map open and nothing showed, because the Map had no way
+     * to learn what had been found, how strong it was, or when.
+     */
+    onSurveillanceDetected: (DetectedDevice) -> Unit,
     onSighting: (DetectedDevice) -> Unit,
     /**
      * Suspends the live scan while something else needs the radio.
@@ -128,6 +151,43 @@ fun rememberRadioScan(
     val wifi = remember { WifiRadioScanner(context.applicationContext) }
     val currentAlert by rememberUpdatedState(onSurveillanceDetected)
     val currentSighting by rememberUpdatedState(onSighting)
+
+    // The Test alert button's entry point.
+    //
+    // Deliberately NOT a shortcut. It builds a device from Axon's real
+    // 00:25:DF prefix, runs it through the real Signatures.matchBluetooth,
+    // and hands the result to the real RadioDeviceStore.record - so the test
+    // exercises the same matcher, the same alert gate, the same buzz and the
+    // same Map banner a police car would. A button that faked the banner
+    // directly would prove only that the banner can be drawn.
+    //
+    // The key is unique per tap. That is what makes it work EVERY time
+    // despite the one-buzz-per-device rule, and it is also what stops it
+    // consuming a real device's alert: it can never collide with the key a
+    // genuine 00:25:DF device would use.
+    //
+    // currentSighting is deliberately not called, so the sighting never
+    // reaches the Following engine at all.
+    state.fireTestAlert = {
+        val address = "00:25:DF:00:00:01"
+        val probe = DetectedDevice(
+            key = "bt:test:${SystemClock.elapsedRealtimeNanos()}",
+            kind = RadioKind.BLUETOOTH,
+            shortId = "TEST",
+            name = null,
+            rssi = -55,
+            channel = null,
+            match = Signatures.matchBluetooth(
+                record = null,
+                advertisedName = null,
+                address = address,
+                addressKind = Signatures.BluetoothAddressKind.PUBLIC,
+            ),
+            lastSeenElapsed = SystemClock.elapsedRealtime(),
+            isTest = true,
+        )
+        if (store.record(probe)) currentAlert(probe)
+    }
 
     // Fed by every advertisement as it arrives, not by the throttled lists:
     // the averages want every sample the radio can give them. Holds two
@@ -208,7 +268,7 @@ fun rememberRadioScan(
             smoother.offer(device, SystemClock.elapsedRealtime())
             currentSighting(device)
             // record() returns true only for a newly seen signature match.
-            if (store.record(device)) currentAlert()
+            if (store.record(device)) currentAlert(device)
         }
 
         try {
@@ -259,7 +319,7 @@ fun rememberRadioScan(
         val onDevice: (DetectedDevice) -> Unit = { device ->
             smoother.offer(device, SystemClock.elapsedRealtime())
             currentSighting(device)
-            if (store.record(device)) currentAlert()
+            if (store.record(device)) currentAlert(device)
         }
 
         // Locating asks at the platform's floor (4 scans per 2 minutes on API

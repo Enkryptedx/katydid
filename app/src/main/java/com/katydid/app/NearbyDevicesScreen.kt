@@ -1,5 +1,7 @@
 package com.katydid.app
 
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,10 +25,12 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -216,6 +220,20 @@ fun NearbyDevicesPanel(
     /** Night mode: the whole screen drawn through the red low-glare filter. */
     stealth: Boolean = false,
     onToggleStealth: () -> Unit = {},
+    /**
+     * A device to open when the screen appears, from the Map's radio banner.
+     *
+     * Tapping that banner has to land on the DEVICE, not merely on this list.
+     * The banner is a pointer - the evidence lives in the expanded card - so
+     * arriving at a wall of rows with the relevant one somewhere below the
+     * fold is most of the way to not having opened it at all.
+     *
+     * Three things happen: the All tab is selected (the device may not be on
+     * whichever tab was last used), the card is expanded, and the row is
+     * floated to the top of the list so it is on screen without needing an
+     * index into a LazyColumn whose header count would silently drift.
+     */
+    focusDeviceKey: String? = null,
     /** True when the user has claimed this device or snoozed it. */
     suppressed: (String) -> Boolean = { false },
     /** Bumped when the owner's list changes, so the verdict recomputes. */
@@ -263,6 +281,17 @@ fun NearbyDevicesPanel(
     // throttled list refresh cannot collapse what the user just opened.
     val expandedCards = remember { mutableStateMapOf<String, Boolean>() }
 
+    // Opening a device from the Map's banner: switch to the tab that is
+    // guaranteed to contain it, and expand its card.
+    //
+    // Declared AFTER expandedCards, which it writes to - my first attempt put
+    // it above the declaration and cost a build.
+    LaunchedEffect(focusDeviceKey) {
+        val key = focusDeviceKey ?: return@LaunchedEffect
+        tab = ScanTab.ALL
+        expandedCards[key] = true
+    }
+
     // Flagged, minus the user's own gear and anything snoozed.
     //
     // The devices are NOT removed from the list - they are still detected,
@@ -295,6 +324,35 @@ fun NearbyDevicesPanel(
         ScanTab.ALL -> all
         ScanTab.WIFI -> wifi
         ScanTab.BLUETOOTH -> bluetooth
+    }.let { list ->
+        // The device the Map pointed at goes to the front, so it is visible
+        // without scrolling. Deliberately not an animateScrollToItem: that
+        // needs the device's index in the LazyColumn, which depends on how
+        // many header items happen to precede the rows - a number that drifts
+        // every time this screen gains a panel.
+        val key = focusDeviceKey
+        if (key == null) list else list.sortedByDescending { it.key == key }
+    }
+
+    // ONE listening signal, derived from the radios rather than from the duty
+    // cycle, feeding the chip, the subline and the icon.
+    //
+    // `scanning` is deliberately NOT consulted. It follows the 8 s on / 7 s
+    // off window, so using it made a healthy scan report itself as paused for
+    // seven seconds in every fifteen; removing that branch then produced an
+    // unconditional "Listening" that kept claiming to listen with Bluetooth
+    // switched off. The radios are what actually answer the question.
+    val listening = resolveListening(bluetoothState, wifiState)
+
+    // The icon and the band colour follow that same signal. A CLEAR verdict
+    // drawn while nothing is being received would put the neutral resting
+    // glyph over a screen that is deaf - the same false reassurance as the old
+    // green tick, just quieter. Promoted to WORTH_A_LOOK so it reads as
+    // something to act on, which it is: the user has to switch a radio back on.
+    val bandVerdict = if (!listening.listening && verdict == Verdict.CLEAR) {
+        Verdict.WORTH_A_LOOK
+    } else {
+        verdict
     }
 
     val chips = buildList {
@@ -305,8 +363,15 @@ fun NearbyDevicesPanel(
                 // it is also the only visible confirmation that the long-press
                 // did anything.
                 stealth -> StatusChipSpec("stealth", ChipTone.RED)
-                scanning -> StatusChipSpec("scanning", ChipTone.GREEN)
-                else -> StatusChipSpec("paused", ChipTone.NEUTRAL)
+                else -> StatusChipSpec(
+                    listening.chipLabel,
+                    when (listening.kind) {
+                        // "listening" for the WHOLE cycle, rest phase included.
+                        ListeningKind.LISTENING -> ChipTone.GREEN
+                        ListeningKind.PARTIAL -> ChipTone.AMBER
+                        ListeningKind.NOT_LISTENING -> ChipTone.RED
+                    },
+                )
             },
         )
         add(
@@ -340,7 +405,7 @@ fun NearbyDevicesPanel(
         ) {
             item {
                 KatydidStatusBar(
-                    verdict = verdict,
+                    verdict = bandVerdict,
                     chips = chips,
                     onBadgeLongPress = onToggleStealth,
                 )
@@ -349,9 +414,14 @@ fun NearbyDevicesPanel(
 
             item {
                 VerdictBand(
-                    verdict = verdict,
-                    headline = verdictHeadline(verdict, liveFlagged.size, followingFlaggedCount),
-                    subline = verdictSubline(verdict, liveFlagged.size, scanning),
+                    verdict = bandVerdict,
+                    headline = bandHeadline(
+                        verdict = verdict,
+                        listening = listening,
+                        flaggedCount = liveFlagged.size,
+                        followingCount = followingFlaggedCount,
+                    ),
+                    subline = verdictSubline(verdict, liveFlagged.size, listening),
                     onClick = if (verdict == Verdict.ALERT) onOpenFollowing else null,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -488,6 +558,16 @@ fun NearbyDevicesPanel(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = rememberBuildLabel(),
+                    color = KatydidColors.TextFaint,
+                    fontFamily = Inter,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -505,23 +585,93 @@ fun NearbyDevicesPanel(
     }
 }
 
+/**
+ * "Katydid 0.9.28 (build 62)", read from the INSTALLED package.
+ *
+ * Read rather than typed, so it cannot drift from the APK it is printed on -
+ * a hand-written constant is exactly the thing that goes stale and then lies
+ * about which build you are holding.
+ *
+ * This exists because vc60 and vc61 both shipped as versionName 0.9.27 and
+ * the app displayed no version anywhere, so there was no way to tell from the
+ * phone which one was installed.
+ */
+@Composable
+private fun rememberBuildLabel(): String {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            val packages = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packages.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packages.getPackageInfo(context.packageName, 0)
+            }
+            val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "Katydid ${info.versionName} (build $build)"
+        }.getOrDefault("Katydid")
+    }
+}
+
+/**
+ * The headline on the verdict band.
+ *
+ * ## An alert headline ALWAYS wins
+ *
+ * f42e4ba showed "Not listening" whenever both radios were down, which
+ * replaced "Something is following you" - hiding the single most important
+ * sentence in the app behind a status message. That was my own regression from
+ * the listening-signal change, and it is exactly the wrong trade: a tracker
+ * that has followed you is a fact about the world, while a dead radio is a
+ * fact about the phone, and the phone's problem must never evict the world's.
+ *
+ * The fault is still reported - the chip reads "not listening" in red and the
+ * subline carries the reason - but it never takes the headline from an alert.
+ *
+ * Extracted from the composable so the rule is testable rather than asserted.
+ */
+internal fun bandHeadline(
+    verdict: Verdict,
+    listening: ListeningStatus,
+    flaggedCount: Int,
+    followingCount: Int,
+): String = when {
+    // Only a resting screen may be taken over by the listening fault.
+    !listening.listening && verdict == Verdict.CLEAR -> "Not listening"
+    else -> verdictHeadline(verdict, flaggedCount, followingCount)
+}
+
 private fun verdictHeadline(verdict: Verdict, flaggedCount: Int, followingCount: Int): String =
     when (verdict) {
-        Verdict.CLEAR -> "Nothing worth worrying about"
+        // NOT "nothing worth worrying about". That is a verdict on the world,
+        // and this app can only report what it recognised. Silent devices,
+        // rotating identifiers and makers missing from the tables all look
+        // exactly like an empty room.
+        Verdict.CLEAR -> "Nothing recognized so far"
         Verdict.WORTH_A_LOOK ->
             if (flaggedCount == 1) "1 thing worth a look" else "$flaggedCount things worth a look"
         Verdict.ALERT ->
             if (followingCount == 1) "Something is following you" else "Things are following you"
     }
 
-private fun verdictSubline(verdict: Verdict, flaggedCount: Int, scanning: Boolean): String =
+private fun verdictSubline(
+    verdict: Verdict,
+    flaggedCount: Int,
+    listening: ListeningStatus,
+): String =
     when (verdict) {
-        Verdict.CLEAR ->
-            if (scanning) {
-                "Listening. Nothing in range matches a known surveillance signature."
-            } else {
-                "Scanning is paused — Katydid only listens while it is open."
-            }
+        // Straight from the one listening signal, which already knows whether
+        // both radios are usable, one is, or neither - and says which.
+        Verdict.CLEAR -> listening.message
 
         Verdict.WORTH_A_LOOK ->
             if (flaggedCount == 1) {
@@ -534,6 +684,15 @@ private fun verdictSubline(verdict: Verdict, flaggedCount: Int, scanning: Boolea
 
         Verdict.ALERT ->
             "A tracker has turned up near you more than once. Open Following me for the record."
+    }.let { base ->
+        // A dead radio is appended to a real verdict rather than replacing it.
+        // The alert is the headline; this is the caveat that the sweep behind
+        // it was incomplete.
+        if (!listening.listening && verdict != Verdict.CLEAR) {
+            "$base \u00b7 ${listening.message}"
+        } else {
+            base
+        }
     }
 
 /**

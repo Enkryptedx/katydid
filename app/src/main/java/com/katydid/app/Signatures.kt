@@ -425,6 +425,12 @@ object Signatures {
          * and was listed as unknown - no buzz, no banner, nothing.
          */
         address: String? = null,
+        /**
+         * What the platform reports about [address], when it reports
+         * anything. Defaults to UNKNOWN so every existing caller keeps the
+         * old, conservative behaviour.
+         */
+        addressKind: BluetoothAddressKind = BluetoothAddressKind.UNKNOWN,
     ): SignatureMatch? {
         if (record != null) {
             matchManufacturerData(record)?.let { return it }
@@ -444,7 +450,7 @@ object Signatures {
         // regex over whatever the device chose to call itself. Anything that
         // already matched by company ID or service UUID returned above, so
         // this only ever adds matches that previously came back null.
-        matchBluetoothAddress(address)?.let { return it }
+        matchBluetoothAddress(address, addressKind)?.let { return it }
 
         val name = advertisedName?.trim()
         if (!name.isNullOrEmpty()) {
@@ -849,6 +855,35 @@ object Signatures {
      * A missing address returns true - we cannot check what we do not have,
      * and must not pretend otherwise.
      */
+    /**
+     * What the platform says about an address, when it says anything.
+     *
+     * [PUBLIC] means the controller reported an IEEE-assigned address, so the
+     * maker tables apply directly. [RANDOM] covers random and anonymous
+     * addresses, which carry no vendor information at all. [UNKNOWN] is both
+     * "older Android" and "API 35 declined to say", and falls back to the bit
+     * test.
+     */
+    enum class BluetoothAddressKind { PUBLIC, RANDOM, UNKNOWN }
+
+    /**
+     * The bit-test fallback. ONLY sound when the platform will not tell us.
+     *
+     * It is a heuristic, and a lossy one: the top two bits being 0b01 or 0b11
+     * is perfectly legal in an IEEE-assigned address, so treating those as
+     * random excludes real registrations. Measured against our own tables,
+     * this test alone makes 48 of 117 maker prefixes unreachable over
+     * Bluetooth - Meta 8 of 13, home cameras 30 of 65, Zebra 8 of 17, Vuzix
+     * 1 of 2, Motorola Solutions 1 of 7.
+     *
+     * Body-camera prefixes happen to be unaffected (00:25:DF, 00:1D:96,
+     * 00:23:BD all begin 0b00), which is the only reason the police-car miss
+     * was fixed by the previous change at all.
+     *
+     * Kept because on a phone that reports no address type it is better than
+     * nothing, and erring toward "random" errs toward silence rather than
+     * toward calling a stranger's phone a body camera.
+     */
     internal fun isRandomBluetoothAddress(address: String?): Boolean {
         val firstOctet = address
             ?.replace(":", "")
@@ -868,8 +903,21 @@ object Signatures {
     }
 
     /** Maker-table lookup for a Bluetooth device address, or null. */
-    private fun matchBluetoothAddress(address: String?): SignatureMatch? {
-        if (isRandomBluetoothAddress(address)) return null
+    private fun matchBluetoothAddress(
+        address: String?,
+        kind: BluetoothAddressKind,
+    ): SignatureMatch? {
+        when (kind) {
+            // The controller says it is IEEE-assigned, so the registry
+            // applies and the bit heuristic must NOT second-guess it. This is
+            // what reaches the 48 prefixes the bit test cannot.
+            BluetoothAddressKind.PUBLIC -> Unit
+            // Random or anonymous: no vendor information exists to look up.
+            BluetoothAddressKind.RANDOM -> return null
+            // No answer from the platform - fall back to the heuristic.
+            BluetoothAddressKind.UNKNOWN ->
+                if (isRandomBluetoothAddress(address)) return null
+        }
         val prefix = address
             ?.replace(":", "")
             ?.uppercase(Locale.US)

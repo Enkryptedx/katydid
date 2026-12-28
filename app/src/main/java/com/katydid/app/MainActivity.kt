@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -253,6 +254,30 @@ fun KatydidScreen() {
      * in this function than the map-switch state does.
      */
     var mapNotice by remember { mutableStateOf<String?>(null) }
+
+    /**
+     * The last radio match that was allowed to alert, and when it fired.
+     *
+     * A police car sat beside the owner at a light with the Map open and
+     * nothing showed. The detection worked - matched, flagged, buzzed - but
+     * the buzz was the entire output, and the Map is the screen you look at
+     * while driving. These two hold what the banner needs.
+     */
+    /**
+     * Every radio match currently under warning, keyed by device.
+     *
+     * A map, not one slot. One slot meant the second alert overwrote the
+     * first, so a tile tracker arriving after a body camera replaced it
+     * outright - the more serious warning evicted by the less serious one,
+     * with nothing on screen to say it had happened.
+     */
+    val radioAlerts = remember { mutableStateMapOf<String, DetectedDevice>() }
+
+    /**
+     * The device the Map's banner pointed at, handed to Scan so it opens THAT
+     * row rather than just the list.
+     */
+    var scanFocusKey by remember { mutableStateOf<String?>(null) }
 
     // Location is owned HERE, above both maps, and neither map owns it.
     //
@@ -663,8 +688,12 @@ fun KatydidScreen() {
         // pattern on top of it would be read as part of the meter. The
         // detection itself is unaffected - the device is still flagged and
         // still listed, it just does not buzz over the hunt in progress.
-        onSurveillanceDetected = {
+        onSurveillanceDetected = { device ->
             if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
+            // The Map needs to say WHAT was found, not just vibrate - and
+            // every active alert is kept, so a later one cannot evict an
+            // earlier, more serious one.
+            radioAlerts[device.key] = device
         },
         // The one and only path from a radio to the disk, and it is gated twice
         // over: by the user's opt-in, and by the signature carrying a
@@ -678,6 +707,49 @@ fun KatydidScreen() {
             droneWatch.offer(device)
         },
     )
+
+    // The banner follows the LIVE device record, not the snapshot captured
+    // when the alert fired.
+    //
+    // Two reasons. The signal and the "heard" age have to move as the device
+    // is re-heard - a frozen "-55 dBm, 2s ago" from thirty seconds back is
+    // worse than nothing. And the hold is measured from the last sighting, so
+    // the record has to be the one that keeps advancing: otherwise the warning
+    // times out while the thing is still sitting beside you, which is exactly
+    // the situation it exists for.
+    //
+    // Declared AFTER rememberRadioScan, because it reads radio.flagged - my
+    // first attempt put it above and cost a build.
+    val liveAlertDevices = radioAlerts.values.map { captured ->
+        radio.flagged.firstOrNull { it.key == captured.key } ?: captured
+    }
+
+    // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
+    // stale-fix check uses is too coarse for a 30 s banner, and this one only
+    // runs while an alert is actually being held.
+    var radioAlertTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(radioAlerts.isNotEmpty()) {
+        if (radioAlerts.isEmpty()) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            radioAlertTick++
+            // Drop anything whose hold has expired, so the map cannot grow
+            // for the life of the session.
+            val now = SystemClock.elapsedRealtime()
+            radioAlerts.entries.removeAll { (_, device) ->
+                !radioAlertVisible(device.lastSeenElapsed, now) &&
+                    radio.flagged.none { it.key == device.key }
+            }
+        }
+    }
+
+    // Body cameras first, then the strongest; the rest counted as "+N more".
+    val radioAlertBanner = remember(liveAlertDevices, radioAlertTick) {
+        selectRadioAlert(
+            devices = liveAlertDevices,
+            nowElapsed = SystemClock.elapsedRealtime(),
+        )
+    }
 
     // The middle of the current viewport - which is what "this area" means.
     // Deliberately the map centre and not the user's fix: saving an area is
@@ -742,6 +814,19 @@ fun KatydidScreen() {
                 // it BEFORE replacing the good copy, so a failure leaves the
                 // current list exactly where it was.
                 onUpdateList = { dataset.ensureReady(scope, force = true) },
+                // Shown ALONGSIDE the camera banner, never instead of it: two
+                // different kinds of thing can be near you at once, and
+                // suppressing either one is how the original miss happened.
+                radioAlert = radioAlertBanner,
+                onOpenRadioAlert = {
+                    // The banner is a pointer; the evidence is in the expanded
+                    // card. Carrying the key means the tap lands on the device
+                    // instead of on a wall of rows with the relevant one
+                    // somewhere below the fold.
+                    scanFocusKey = radioAlertBanner?.deviceKey
+                    view = MainView.NEARBY
+                },
+                onTestAlert = { radio.fireTestAlert() },
                 modifier = Modifier.zIndex(3f),
             )
         }
@@ -1038,6 +1123,7 @@ fun KatydidScreen() {
 
             if (view == MainView.NEARBY) {
                 NearbyDevicesPanel(
+                    focusDeviceKey = scanFocusKey,
                     // Only families the user has switched on may drive the
                     // verdict. The devices themselves are NOT removed from the
                     // lists below - they are still detected, still listed and
@@ -2091,6 +2177,25 @@ private fun MapTopChrome(
     /** Whether the loaded file predates the direction/maker fields. */
     datasetHasDetails: Boolean,
     onUpdateList: () -> Unit,
+    /**
+     * A radio match that is allowed to alert, or null.
+     *
+     * Rendered BELOW the camera band rather than in place of it. A body
+     * camera and a mapped camera can both be near you at once, and showing
+     * only one of them is how a police car beside the owner produced nothing
+     * on screen at all.
+     */
+    radioAlert: RadioAlertBanner?,
+    onOpenRadioAlert: () -> Unit,
+    /**
+     * Fires a synthetic body-camera advertisement through the real path.
+     *
+     * On the Map on purpose. The Map is where the original failure was seen -
+     * a police car beside the owner and nothing on screen - so the control
+     * that proves the path works belongs on the same screen, not buried in a
+     * settings page nobody opens while driving.
+     */
+    onTestAlert: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val verdict = when (banner.level) {
@@ -2161,6 +2266,20 @@ private fun MapTopChrome(
                 modifier = Modifier.weight(1f),
             )
             Text(
+                text = "Test alert",
+                color = Tuning.AmberBanner,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onTestAlert() }
+                    .semantics {
+                        contentDescription =
+                            "Send a test alert through the real detection path"
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Text(
                 text = when {
                     datasetUpdating -> "Updating\u2026"
                     !datasetHasDetails -> "Update camera list"
@@ -2189,6 +2308,23 @@ private fun MapTopChrome(
                 verdict = verdict,
                 headline = banner.headline,
                 subline = banner.detail,
+            )
+        }
+
+        // The radio warning, independent of the camera verdict above.
+        //
+        // Always ALERT-toned: a body camera within radio range is not a
+        // "worth a look". Tapping opens Scan, where the device is listed with
+        // its evidence - the banner is a pointer, not the whole story.
+        radioAlert?.let { alert ->
+            Spacer(modifier = Modifier.height(10.dp))
+            VerdictBand(
+                verdict = Verdict.ALERT,
+                headline = alert.headline,
+                // "+1 more" so a second active alert is never silently
+                // hidden behind the one that won the slot.
+                subline = alert.detailWithOthers(),
+                onClick = onOpenRadioAlert,
             )
         }
     }

@@ -232,7 +232,11 @@ fun KatydidStatusBar(
 
 @DrawableRes
 private fun verdictIcon(verdict: Verdict): Int = when (verdict) {
-    Verdict.CLEAR -> R.drawable.ic_verdict_clear
+    // An ellipsis, not a tick. CLEAR here means "nothing recognised yet",
+    // which is not the same as "nothing is there" - a green check over a scan
+    // that cannot see silent devices, rotating identifiers or makers missing
+    // from the tables is a promise the app has no way to keep.
+    Verdict.CLEAR -> R.drawable.ic_verdict_listening
     Verdict.WORTH_A_LOOK -> R.drawable.ic_verdict_look
     Verdict.ALERT -> R.drawable.ic_verdict_alert
 }

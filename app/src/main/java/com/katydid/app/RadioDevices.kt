@@ -169,6 +169,16 @@ data class DetectedDevice(
      * itself every time a number twitches.
      */
     val firstRssi: Int = rssi,
+    /**
+     * A synthetic advertisement from the Test alert button.
+     *
+     * It travels the REAL match, buzz and banner path - that is the whole
+     * point of the button, since a test that takes a shortcut proves nothing
+     * about the path a police car would take. So it has to be labelled, or it
+     * is indistinguishable from a real detection: the banner says "(test)"
+     * and [FollowMeEngine] refuses to log it.
+     */
+    val isTest: Boolean = false,
 ) {
     val closeness: Closeness get() = Closeness.fromRssi(rssi)
     val bars: Int get() = signalBars(rssi)
@@ -268,7 +278,12 @@ class RadioDeviceStore {
             return false
         }
         if (!markAlerted(device.key)) return false
-        lastAlertByCategory[category] = now
+        // A test must not spend a real device's quiet window. Its key is
+        // unique per tap, so it can never collide with a real device's alert
+        // slot, and it deliberately does not stamp the category cooldown -
+        // otherwise tapping Test alert would silence the next genuine
+        // detection in that family.
+        if (!device.isTest) lastAlertByCategory[category] = now
         return true
     }
 

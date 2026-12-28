@@ -1,11 +1,14 @@
 package com.katydid.app
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -128,13 +131,55 @@ class BluetoothRadioScanner(private val context: Context) {
             // Without it an Axon body camera advertising from its public
             // 00:25:DF address, with no company ID and no name, matched
             // nothing at all and was listed as unknown.
-            match = Signatures.matchBluetooth(record, advertised, address),
+            // The address TYPE travels with it, because the bit heuristic
+            // that stands in for it is lossy: treating top bits 0b01 and 0b11
+            // as random excludes 48 of our 117 maker prefixes, all of them
+            // legal IEEE registrations. When the platform states the type,
+            // the registry is consulted directly and those 48 become
+            // reachable over Bluetooth.
+            match = Signatures.matchBluetooth(
+                record,
+                advertised,
+                address,
+                bluetoothAddressKind(result),
+            ),
             lastSeenElapsed = SystemClock.elapsedRealtime(),
             // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
             // here because the ScanRecord does not survive into the device list.
             remoteId = parseRemoteId(record),
         )
         main.post { onDevice(device) }
+    }
+
+    /**
+     * What the platform says about this device's address type.
+     *
+     * `BluetoothDevice.getAddressType()` arrived in API 35. Below that - and
+     * whenever the controller answers UNKNOWN, or the call is refused - this
+     * returns UNKNOWN and the matcher falls back to the bit heuristic, which
+     * errs toward silence rather than toward calling a stranger's phone a body
+     * camera.
+     *
+     * ANONYMOUS is grouped with RANDOM: an anonymous advertisement carries no
+     * vendor identity to look up at all.
+     *
+     * Wrapped in runCatching deliberately. This app does not hold
+     * BLUETOOTH_CONNECT, and if the platform requires it for the address type
+     * the call throws rather than returning - which must degrade to the
+     * heuristic, not crash the scan.
+     */
+    @SuppressLint("MissingPermission")
+    private fun bluetoothAddressKind(result: ScanResult): Signatures.BluetoothAddressKind {
+        if (Build.VERSION.SDK_INT < 35) return Signatures.BluetoothAddressKind.UNKNOWN
+        val type = runCatching { result.device?.addressType }.getOrNull()
+            ?: return Signatures.BluetoothAddressKind.UNKNOWN
+        return when (type) {
+            BluetoothDevice.ADDRESS_TYPE_PUBLIC -> Signatures.BluetoothAddressKind.PUBLIC
+            BluetoothDevice.ADDRESS_TYPE_RANDOM,
+            BluetoothDevice.ADDRESS_TYPE_ANONYMOUS,
+            -> Signatures.BluetoothAddressKind.RANDOM
+            else -> Signatures.BluetoothAddressKind.UNKNOWN
+        }
     }
 
     /**
