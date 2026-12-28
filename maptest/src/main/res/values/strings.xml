@@ -3,8 +3,7 @@
     <string name="app_name">Katydid Map Test</string>
     <!--
         Both parties are named: OpenStreetMap contributors own the data, and
-        Protomaps built the daily planet archive this Louisville extract was
-        cut from.
+        Protomaps built the daily planet archive the extracts were cut from.
     -->
     <string name="credit">© OpenStreetMap contributors, Protomaps</string>
 
@@ -16,4 +15,12 @@
     <string name="status_loading">Loading bundled map…</string>
     <string name="status_loaded">Map loaded</string>
     <string name="status_failed">Map FAILED: %1$s</string>
+
+    <string name="night_on">Night</string>
+    <string name="night_off">Day</string>
+
+    <!-- Tap readout: which family a pin belongs to, or a cluster's size. -->
+    <string name="tap_hint">Tap a pin to see its type</string>
+    <string name="tap_kind">%1$s</string>
+    <string name="tap_cluster">%1$d %2$s clustered here — zoom in</string>
 </resources>

@@ -1,6 +1,6 @@
 {
   "version": 8,
-  "name": "Katydid Map Test - Louisville offline",
+  "name": "Katydid Map Test - Louisville offline (day)",
   "center": [-85.7585, 38.2527],
   "zoom": 11,
   "glyphs": "asset://fonts/{fontstack}/{range}.pbf",
@@ -11,15 +11,53 @@
       "url": "pmtiles://asset://louisville.pmtiles",
       "attribution": "© OpenStreetMap contributors, Protomaps",
       "minzoom": 0,
-      "maxzoom": 15
+      "maxzoom": 14
+    },
+    "us": {
+      "type": "vector",
+      "url": "pmtiles://asset://us-overview.pmtiles",
+      "attribution": "© OpenStreetMap contributors, Protomaps",
+      "minzoom": 0,
+      "maxzoom": 6
     }
   },
   "layers": [
     {
       "id": "background",
       "type": "background",
-      "paint": { "background-color": "#e8e4df" }
+      "paint": { "background-color": "#dfe6ea" }
     },
+
+    {
+      "id": "us-earth",
+      "type": "fill",
+      "source": "us",
+      "source-layer": "earth",
+      "paint": { "fill-color": "#eceae5" }
+    },
+    {
+      "id": "us-water",
+      "type": "fill",
+      "source": "us",
+      "source-layer": "water",
+      "paint": { "fill-color": "#a7cde8" }
+    },
+    {
+      "id": "us-boundaries",
+      "type": "line",
+      "source": "us",
+      "source-layer": "boundaries",
+      "paint": { "line-color": "#b3aec0", "line-width": 0.8 }
+    },
+    {
+      "id": "us-roads",
+      "type": "line",
+      "source": "us",
+      "source-layer": "roads",
+      "filter": ["==", ["get", "kind"], "highway"],
+      "paint": { "line-color": "#d8c48a", "line-width": 0.7 }
+    },
+
     {
       "id": "earth",
       "type": "fill",
@@ -41,52 +79,92 @@
       "source-layer": "water",
       "paint": { "fill-color": "#a7cde8" }
     },
+
     {
-      "id": "roads-casing",
+      "id": "roads-minor-casing",
       "type": "line",
       "source": "protomaps",
       "source-layer": "roads",
-      "minzoom": 7,
+      "minzoom": 12,
+      "filter": ["!", ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]]],
       "layout": { "line-cap": "round", "line-join": "round" },
       "paint": {
-        "line-color": "#cfc9c2",
-        "line-width": [
-          "interpolate", ["exponential", 1.6], ["zoom"],
-          7, 1.5,
-          12, 4,
-          15, 12
-        ]
+        "line-color": "#d5cfc7",
+        "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 12, 2.0, 14, 6]
       }
     },
     {
-      "id": "roads",
+      "id": "roads-minor",
       "type": "line",
       "source": "protomaps",
       "source-layer": "roads",
-      "minzoom": 7,
+      "minzoom": 12,
+      "filter": ["!", ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]]],
       "layout": { "line-cap": "round", "line-join": "round" },
       "paint": {
-        "line-color": [
-          "match", ["get", "kind"],
-          "highway", "#f7c948",
-          "major_road", "#ffffff",
-          "medium_road", "#ffffff",
-          "#f2f0ee"
-        ],
-        "line-width": [
-          "interpolate", ["exponential", 1.6], ["zoom"],
-          7, 0.8,
-          12, 2.5,
-          15, 9
-        ]
+        "line-color": "#ffffff",
+        "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 12, 1.0, 14, 4]
       }
     },
+
+    {
+      "id": "roads-major-casing",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 9,
+      "filter": ["==", ["get", "kind"], "major_road"],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "#c9b98f",
+        "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 9, 2.2, 14, 9]
+      }
+    },
+    {
+      "id": "roads-major",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 9,
+      "filter": ["==", ["get", "kind"], "major_road"],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "#fdf6e3",
+        "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 9, 1.2, 14, 6]
+      }
+    },
+
+    {
+      "id": "roads-highway-casing",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "filter": ["==", ["get", "kind"], "highway"],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "#b08b2e",
+        "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 6, 2.0, 14, 13]
+      }
+    },
+    {
+      "id": "roads-highway",
+      "type": "line",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "filter": ["==", ["get", "kind"], "highway"],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "#f7c948",
+        "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 6, 1.1, 14, 9]
+      }
+    },
+
     {
       "id": "buildings",
       "type": "fill",
       "source": "protomaps",
       "source-layer": "buildings",
-      "minzoom": 12,
+      "minzoom": 13,
       "paint": { "fill-color": "#dcd6cf", "fill-opacity": 0.8 }
     },
     {
@@ -94,12 +172,9 @@
       "type": "line",
       "source": "protomaps",
       "source-layer": "boundaries",
-      "paint": {
-        "line-color": "#9b93a8",
-        "line-width": 1.0,
-        "line-dasharray": [3, 2]
-      }
+      "paint": { "line-color": "#9b93a8", "line-width": 1.0, "line-dasharray": [3, 2] }
     },
+
     {
       "id": "road-labels",
       "type": "symbol",
@@ -113,14 +188,9 @@
         "text-field": ["get", "name"],
         "text-font": ["Noto Sans Regular"],
         "text-rotation-alignment": "map",
-        "text-pitch-alignment": "viewport",
         "text-max-angle": 35,
         "text-padding": 2,
-        "text-size": [
-          "interpolate", ["linear"], ["zoom"],
-          13, 9,
-          15, 12
-        ]
+        "text-size": ["interpolate", ["linear"], ["zoom"], 13, 9, 14, 12]
       },
       "paint": {
         "text-color": "#53504a",
@@ -128,6 +198,35 @@
         "text-halo-width": 1.5
       }
     },
+
+    {
+      "id": "route-shields",
+      "type": "symbol",
+      "source": "protomaps",
+      "source-layer": "roads",
+      "minzoom": 7,
+      "filter": [
+        "all",
+        ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]],
+        ["any", ["has", "shield_text"], ["has", "ref"]]
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 220,
+        "text-field": ["coalesce", ["get", "shield_text"], ["get", "ref"]],
+        "text-font": ["Noto Sans Regular"],
+        "text-rotation-alignment": "viewport",
+        "text-pitch-alignment": "viewport",
+        "text-padding": 2,
+        "text-size": ["interpolate", ["linear"], ["zoom"], 7, 10, 14, 13]
+      },
+      "paint": {
+        "text-color": "#2f2a1d",
+        "text-halo-color": "#f7c948",
+        "text-halo-width": 2.2
+      }
+    },
+
     {
       "id": "places",
       "type": "symbol",
@@ -137,12 +236,7 @@
       "layout": {
         "text-field": ["get", "name"],
         "text-font": ["Noto Sans Regular"],
-        "text-size": [
-          "interpolate", ["linear"], ["zoom"],
-          6, 11,
-          12, 14,
-          15, 17
-        ]
+        "text-size": ["interpolate", ["linear"], ["zoom"], 6, 11, 12, 14, 14, 17]
       },
       "paint": {
         "text-color": "#3d3a36",

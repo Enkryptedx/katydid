@@ -1,55 +1,116 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    fitsSystemWindows on the root: Part 1 drew the status line under the
+    notch/status bar. The root now takes system-bar insets as padding, so every
+    overlay child starts below the status bar and above the nav bar. MapLibre's
+    own compass and logo are NOT children of this layout - they are drawn by the
+    MapView - so their margins are set in code from the same insets.
+-->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
 
     <org.maplibre.android.maps.MapView
         android:id="@+id/mapView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!--
-        Status line, top of screen.
-
-        Exists so a launch problem is readable from the phone itself rather than
-        needing logcat: it shows "Map loaded" on success, or the verbatim error
-        string from onDidFailLoadingMap(String) on failure. That matters most
-        for the ConnectivityReceiver / SecurityException risk this build is
-        guarding against - if it still crashes or fails to load, the reason is
-        on screen.
-    -->
-    <TextView
-        android:id="@+id/status"
+    <!-- Top: load verdict + the speed/memory readout (item 12). -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:background="#CC000000"
+        android:orientation="vertical"
         android:paddingStart="10dp"
-        android:paddingTop="6dp"
+        android:paddingTop="5dp"
         android:paddingEnd="10dp"
-        android:paddingBottom="6dp"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp" />
+        android:paddingBottom="5dp">
 
-    <!--
-        Required attribution. OpenStreetMap is the data; Protomaps built the
-        daily planet archive this extract came from. Both are named, and it
-        sits over the map rather than in an about-screen so it cannot be
-        missed. Bottom-start, clear of the status line at the top.
-    -->
-    <TextView
-        android:id="@+id/credit"
-        android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/readout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#9BE8A0"
+            android:textSize="11sp"
+            android:typeface="monospace" />
+    </LinearLayout>
+
+    <!-- Bottom: per-type filters (item 10) and the night toggle (item 11). -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|start"
-        android:layout_margin="4dp"
-        android:background="#CCFFFFFF"
-        android:paddingStart="6dp"
-        android:paddingTop="3dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="3dp"
-        android:text="@string/credit"
-        android:textColor="#000000"
-        android:textSize="11sp" />
+        android:layout_gravity="bottom"
+        android:background="#CC000000"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
+
+        <TextView
+            android:id="@+id/tapInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="4dp"
+            android:textColor="#FFD9A0"
+            android:textSize="11sp" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/filterRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingTop="4dp">
+
+            <Button
+                android:id="@+id/nightButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="0dp"
+                android:paddingStart="12dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="4dp"
+                android:text="@string/night_on"
+                android:textSize="11sp" />
+
+            <!--
+                Credit sits to the RIGHT of the night button rather than
+                bottom-start, because MapLibre draws its own logo bottom-start
+                and Part 1 covered it. Both are now visible.
+            -->
+            <TextView
+                android:id="@+id/credit"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_weight="1"
+                android:paddingStart="10dp"
+                android:text="@string/credit"
+                android:textColor="#DDDDDD"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
 
 </FrameLayout>
