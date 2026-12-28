@@ -1352,6 +1352,10 @@ fun KatydidScreen() {
                         onDelete = { offline.delete(it) },
                         onClose = { offlineOpen = false },
                         modifier = Modifier.padding(top = 8.dp),
+                        // Drawn by the new map only, but offered here on both:
+                        // the download is the slow part, and a user on the old
+                        // map can fetch a state now and see it when they switch.
+                        stateMaps = stateMaps,
                     )
                 }
             }
