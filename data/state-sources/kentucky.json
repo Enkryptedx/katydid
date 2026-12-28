@@ -1,0 +1,1998 @@
+{
+  "state": "Kentucky",
+  "state_code": "KY",
+  "agency": "KYTC",
+  "dataset_type_string": "traffic_monitoring_camera:KYTC",
+  "source_layer_url": "https://services2.arcgis.com/CcI36Pduqd0OR4W9/arcgis/rest/services/trafficCamerasCur_Prd/FeatureServer/0",
+  "source_where": "state='Kentucky'",
+  "licence_quote": "KYTC publishes this data under the Creative Commons Zero (CC0) license. The data is public domain and KYTC does not warrant the data. It is the users' responsibility to determine if it is appropriate for their purposes. For further details about the CC0 license, please refer to https://creativecommons.org/publicdomain/zero/1.0/",
+  "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "licence_page": "https://maps.kytc.ky.gov/trafficcameras/",
+  "item_ids": {
+    "web_map_carrying_cc0": "0666efd2054343b080b5c2f0924ef2ae",
+    "data_layer_serviceItemId": "00715d24d2bf42e5abc1fab8a08d45eb"
+  },
+  "licence_status": "UNRESOLVED: the CC0 text is published by KYTC on its own site and on the Web Map item, but the data layer's serviceItemId resolves to an item carrying only a warranty disclaimer. Not cleared for merge to the default branch.",
+  "harvest_date": "2026-12-27",
+  "camera_count": 247,
+  "excluded": "Rows with state=null (9 as of this harvest) are Indiana-side cameras and are excluded by the source_where filter.",
+  "omitted_fields": "The layer also exposes 'snapshot', plus name/status/district/description/direction/updateTS. The snapshot field is an image reference and is deliberately never stored. Only locations and route identifiers are kept.",
+  "cameras": [
+    {
+      "id": 498,
+      "lat": 36.61796,
+      "lon": -84.10625,
+      "highway": "I-75",
+      "county": "Whitley",
+      "milemarker": 1.8
+    },
+    {
+      "id": 490,
+      "lat": 36.64097,
+      "lon": -87.43603,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 0
+    },
+    {
+      "id": 250,
+      "lat": 36.64447,
+      "lon": -87.43717,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 0.3
+    },
+    {
+      "id": 245,
+      "lat": 36.64599,
+      "lon": -86.5687,
+      "highway": "I-65",
+      "county": "Simpson",
+      "milemarker": 0.5
+    },
+    {
+      "id": 236,
+      "lat": 36.64868,
+      "lon": -87.35086,
+      "highway": "I-24",
+      "county": "Christian",
+      "milemarker": 92.6
+    },
+    {
+      "id": 208,
+      "lat": 36.65451,
+      "lon": -87.44043,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 1
+    },
+    {
+      "id": 491,
+      "lat": 36.66524,
+      "lon": -87.44342,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 1.7
+    },
+    {
+      "id": 239,
+      "lat": 36.66542,
+      "lon": -87.4407,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 0.1
+    },
+    {
+      "id": 217,
+      "lat": 36.67653,
+      "lon": -87.44692,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 2.5
+    },
+    {
+      "id": 216,
+      "lat": 36.67801,
+      "lon": -87.44735,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 2.8
+    },
+    {
+      "id": 240,
+      "lat": 36.70419,
+      "lon": -87.4551,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 4.5
+    },
+    {
+      "id": 505,
+      "lat": 36.7543,
+      "lon": -87.52932,
+      "highway": "I-24",
+      "county": "Christian",
+      "milemarker": 80
+    },
+    {
+      "id": 241,
+      "lat": 36.83182,
+      "lon": -87.47287,
+      "highway": null,
+      "county": "Christian",
+      "milemarker": 13.5
+    },
+    {
+      "id": 255,
+      "lat": 36.8725,
+      "lon": -86.44817,
+      "highway": "I-65",
+      "county": "Warren",
+      "milemarker": 17.7
+    },
+    {
+      "id": 221,
+      "lat": 36.89424,
+      "lon": -86.37794,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": 5.3
+    },
+    {
+      "id": 391,
+      "lat": 36.90085,
+      "lon": -84.13517,
+      "highway": "I-75",
+      "county": "Whitley",
+      "milemarker": 23.4
+    },
+    {
+      "id": 229,
+      "lat": 36.91903,
+      "lon": -86.50375,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": 7
+    },
+    {
+      "id": 265,
+      "lat": 36.93326,
+      "lon": -86.41758,
+      "highway": "I-65",
+      "county": "Warren",
+      "milemarker": 22.3
+    },
+    {
+      "id": 257,
+      "lat": 36.95388,
+      "lon": -86.49676,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": 4.9
+    },
+    {
+      "id": 481,
+      "lat": 36.95466,
+      "lon": -86.42717,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": null
+    },
+    {
+      "id": 480,
+      "lat": 36.96227,
+      "lon": -86.46794,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": null
+    },
+    {
+      "id": 479,
+      "lat": 36.96865,
+      "lon": -86.48073,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": null
+    },
+    {
+      "id": 258,
+      "lat": 36.97742,
+      "lon": -86.3917,
+      "highway": "I-65",
+      "county": "Warren",
+      "milemarker": 25.7
+    },
+    {
+      "id": 478,
+      "lat": 36.98864,
+      "lon": -86.48643,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": null
+    },
+    {
+      "id": 412,
+      "lat": 36.99056,
+      "lon": -88.35013,
+      "highway": "I-24",
+      "county": "Marshall",
+      "milemarker": 24.8
+    },
+    {
+      "id": 259,
+      "lat": 37.00855,
+      "lon": -86.37676,
+      "highway": null,
+      "county": "Warren",
+      "milemarker": 0.2
+    },
+    {
+      "id": 219,
+      "lat": 37.01453,
+      "lon": -86.2857,
+      "highway": "I-65",
+      "county": "Warren",
+      "milemarker": 32.7
+    },
+    {
+      "id": 417,
+      "lat": 37.0262,
+      "lon": -88.61224,
+      "highway": "I-24",
+      "county": "McCracken",
+      "milemarker": 9.6
+    },
+    {
+      "id": 260,
+      "lat": 37.03713,
+      "lon": -86.05878,
+      "highway": null,
+      "county": "Barren",
+      "milemarker": 3.4
+    },
+    {
+      "id": 256,
+      "lat": 37.03986,
+      "lon": -86.22812,
+      "highway": "I-65",
+      "county": "Warren",
+      "milemarker": 36.5
+    },
+    {
+      "id": 419,
+      "lat": 37.05223,
+      "lon": -88.6504,
+      "highway": "I-24",
+      "county": "McCracken",
+      "milemarker": 6.9
+    },
+    {
+      "id": 418,
+      "lat": 37.05833,
+      "lon": -88.65495,
+      "highway": "I-24",
+      "county": "McCracken",
+      "milemarker": 6.4
+    },
+    {
+      "id": 503,
+      "lat": 37.07171,
+      "lon": -88.08453,
+      "highway": "I-69",
+      "county": "Lyon",
+      "milemarker": 68.1
+    },
+    {
+      "id": 390,
+      "lat": 37.07315,
+      "lon": -84.09943,
+      "highway": "I-75",
+      "county": "Laurel",
+      "milemarker": 35.6
+    },
+    {
+      "id": 424,
+      "lat": 37.07569,
+      "lon": -82.81018,
+      "highway": null,
+      "county": "Letcher",
+      "milemarker": 12.3
+    },
+    {
+      "id": 415,
+      "lat": 37.07819,
+      "lon": -88.68032,
+      "highway": "I-24",
+      "county": "McCracken",
+      "milemarker": 4.4
+    },
+    {
+      "id": 414,
+      "lat": 37.09917,
+      "lon": -88.68901,
+      "highway": "I-24",
+      "county": "McCracken",
+      "milemarker": 2.8
+    },
+    {
+      "id": 218,
+      "lat": 37.12137,
+      "lon": -86.00705,
+      "highway": "I-65",
+      "county": "Barren",
+      "milemarker": 50.5
+    },
+    {
+      "id": 487,
+      "lat": 37.1529,
+      "lon": -84.51515,
+      "highway": null,
+      "county": "Pulaski",
+      "milemarker": 26.5
+    },
+    {
+      "id": 486,
+      "lat": 37.15753,
+      "lon": -84.47856,
+      "highway": null,
+      "county": "Pulaski",
+      "milemarker": 28.7
+    },
+    {
+      "id": 489,
+      "lat": 37.1592,
+      "lon": -84.5023,
+      "highway": null,
+      "county": "Pulaski",
+      "milemarker": 27.4
+    },
+    {
+      "id": 425,
+      "lat": 37.15974,
+      "lon": -82.64903,
+      "highway": null,
+      "county": "Letcher",
+      "milemarker": 1.1
+    },
+    {
+      "id": 276,
+      "lat": 37.16846,
+      "lon": -85.96209,
+      "highway": "I-65",
+      "county": "Hart",
+      "milemarker": 54.8
+    },
+    {
+      "id": 488,
+      "lat": 37.17412,
+      "lon": -84.48657,
+      "highway": null,
+      "county": "Pulaski",
+      "milemarker": 1.3
+    },
+    {
+      "id": 515,
+      "lat": 37.21349,
+      "lon": -87.44284,
+      "highway": "I-69",
+      "county": "Hopkins",
+      "milemarker": 106.2
+    },
+    {
+      "id": 508,
+      "lat": 37.29392,
+      "lon": -85.90165,
+      "highway": "I-65",
+      "county": "Hart",
+      "milemarker": 64.3
+    },
+    {
+      "id": 467,
+      "lat": 37.34237,
+      "lon": -84.30883,
+      "highway": "I-75",
+      "county": "Rockcastle",
+      "milemarker": 59
+    },
+    {
+      "id": 429,
+      "lat": 37.37771,
+      "lon": -84.33089,
+      "highway": "I-75",
+      "county": "Rockcastle",
+      "milemarker": 62.1
+    },
+    {
+      "id": 516,
+      "lat": 37.38333,
+      "lon": -86.80949,
+      "highway": "I-165",
+      "county": "Ohio",
+      "milemarker": 41.2
+    },
+    {
+      "id": 220,
+      "lat": 37.42621,
+      "lon": -85.88253,
+      "highway": "I-65",
+      "county": "Hart",
+      "milemarker": 73.7
+    },
+    {
+      "id": 387,
+      "lat": 37.48138,
+      "lon": -85.88072,
+      "highway": "I-65",
+      "county": "Larue",
+      "milemarker": 77.5
+    },
+    {
+      "id": 430,
+      "lat": 37.50405,
+      "lon": -82.53197,
+      "highway": null,
+      "county": "Pike",
+      "milemarker": 26.3
+    },
+    {
+      "id": 227,
+      "lat": 37.55403,
+      "lon": -85.87815,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 82.7
+    },
+    {
+      "id": 246,
+      "lat": 37.61869,
+      "lon": -85.95522,
+      "highway": null,
+      "county": "Hardin",
+      "milemarker": 129
+    },
+    {
+      "id": 226,
+      "lat": 37.64781,
+      "lon": -85.85793,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 89.2
+    },
+    {
+      "id": 228,
+      "lat": 37.67383,
+      "lon": -85.84911,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 91.1
+    },
+    {
+      "id": 249,
+      "lat": 37.69196,
+      "lon": -85.8413,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 92.4
+    },
+    {
+      "id": 248,
+      "lat": 37.69211,
+      "lon": -85.84011,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 92.6
+    },
+    {
+      "id": 207,
+      "lat": 37.70229,
+      "lon": -85.83312,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 93.3
+    },
+    {
+      "id": 388,
+      "lat": 37.73531,
+      "lon": -85.80641,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 96.2
+    },
+    {
+      "id": 502,
+      "lat": 37.76256,
+      "lon": -87.52987,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 145.2
+    },
+    {
+      "id": 420,
+      "lat": 37.77728,
+      "lon": -85.52121,
+      "highway": null,
+      "county": "Nelson",
+      "milemarker": 18.5
+    },
+    {
+      "id": 423,
+      "lat": 37.78989,
+      "lon": -83.64847,
+      "highway": null,
+      "county": "Wolfe",
+      "milemarker": 36.4
+    },
+    {
+      "id": 518,
+      "lat": 37.79746,
+      "lon": -87.55765,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 148.1
+    },
+    {
+      "id": 389,
+      "lat": 37.80725,
+      "lon": -85.74418,
+      "highway": "I-65",
+      "county": "Hardin",
+      "milemarker": 102.8
+    },
+    {
+      "id": 519,
+      "lat": 37.80988,
+      "lon": -87.56449,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 149.1
+    },
+    {
+      "id": 461,
+      "lat": 37.81509,
+      "lon": -84.32302,
+      "highway": "I-75",
+      "county": "Madison",
+      "milemarker": 92.8
+    },
+    {
+      "id": 520,
+      "lat": 37.82126,
+      "lon": -87.5626,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 149.9
+    },
+    {
+      "id": 460,
+      "lat": 37.82502,
+      "lon": -84.32435,
+      "highway": "I-75",
+      "county": "Madison",
+      "milemarker": 93.3
+    },
+    {
+      "id": 521,
+      "lat": 37.83032,
+      "lon": -87.56666,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 150.6
+    },
+    {
+      "id": 522,
+      "lat": 37.84925,
+      "lon": -87.56506,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 151.9
+    },
+    {
+      "id": 523,
+      "lat": 37.85496,
+      "lon": -87.5463,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 153
+    },
+    {
+      "id": 524,
+      "lat": 37.8637,
+      "lon": -87.52527,
+      "highway": "I-69",
+      "county": "Henderson",
+      "milemarker": 154.3
+    },
+    {
+      "id": 269,
+      "lat": 37.87192,
+      "lon": -85.70411,
+      "highway": "I-65",
+      "county": "Bullitt",
+      "milemarker": 107.9
+    },
+    {
+      "id": 445,
+      "lat": 37.88216,
+      "lon": -84.33738,
+      "highway": "I-75",
+      "county": "Madison",
+      "milemarker": 97.6
+    },
+    {
+      "id": 444,
+      "lat": 37.88595,
+      "lon": -84.34189,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 97.9
+    },
+    {
+      "id": 455,
+      "lat": 37.96283,
+      "lon": -84.38963,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 103.9
+    },
+    {
+      "id": 517,
+      "lat": 37.97829,
+      "lon": -85.69731,
+      "highway": "I-65",
+      "county": "Bullitt",
+      "milemarker": 115.6
+    },
+    {
+      "id": 458,
+      "lat": 38.01659,
+      "lon": -84.15914,
+      "highway": "I-64",
+      "county": "Clark",
+      "milemarker": 97.1
+    },
+    {
+      "id": 454,
+      "lat": 38.02207,
+      "lon": -84.41112,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 108.3
+    },
+    {
+      "id": 453,
+      "lat": 38.03948,
+      "lon": -84.41979,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 109.6
+    },
+    {
+      "id": 452,
+      "lat": 38.05427,
+      "lon": -84.43062,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 110.9
+    },
+    {
+      "id": 451,
+      "lat": 38.06688,
+      "lon": -84.44586,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 112
+    },
+    {
+      "id": 506,
+      "lat": 38.07703,
+      "lon": -83.95137,
+      "highway": "I-64",
+      "county": "Montgomery",
+      "milemarker": 109.5
+    },
+    {
+      "id": 449,
+      "lat": 38.08931,
+      "lon": -84.46664,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 114
+    },
+    {
+      "id": 448,
+      "lat": 38.09976,
+      "lon": -84.48498,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 115.2
+    },
+    {
+      "id": 334,
+      "lat": 38.10973,
+      "lon": -85.67598,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 11.7
+    },
+    {
+      "id": 44,
+      "lat": 38.1145,
+      "lon": -85.70087,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 125.2
+    },
+    {
+      "id": 447,
+      "lat": 38.11559,
+      "lon": -84.52597,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 117.7
+    },
+    {
+      "id": 333,
+      "lat": 38.11777,
+      "lon": -85.64376,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 13.5
+    },
+    {
+      "id": 186,
+      "lat": 38.12062,
+      "lon": -85.77935,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 6
+    },
+    {
+      "id": 45,
+      "lat": 38.13689,
+      "lon": -85.70589,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 126.7
+    },
+    {
+      "id": 332,
+      "lat": 38.14181,
+      "lon": -85.58403,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 17.5
+    },
+    {
+      "id": 446,
+      "lat": 38.14729,
+      "lon": -84.5299,
+      "highway": "I-75",
+      "county": "Fayette",
+      "milemarker": 119.9
+    },
+    {
+      "id": 26,
+      "lat": 38.15774,
+      "lon": -85.71997,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 128.3
+    },
+    {
+      "id": 510,
+      "lat": 38.15906,
+      "lon": -84.89464,
+      "highway": "I-64",
+      "county": "Franklin",
+      "milemarker": 53.1
+    },
+    {
+      "id": 459,
+      "lat": 38.16146,
+      "lon": -84.71376,
+      "highway": "I-64",
+      "county": "Woodford",
+      "milemarker": 63.3
+    },
+    {
+      "id": 483,
+      "lat": 38.16248,
+      "lon": -84.85062,
+      "highway": "I-64",
+      "county": "Franklin",
+      "milemarker": 55.6
+    },
+    {
+      "id": 468,
+      "lat": 38.16606,
+      "lon": -84.89768,
+      "highway": null,
+      "county": "Franklin",
+      "milemarker": 5
+    },
+    {
+      "id": 511,
+      "lat": 38.17405,
+      "lon": -84.80992,
+      "highway": "I-64",
+      "county": "Franklin",
+      "milemarker": 58
+    },
+    {
+      "id": 471,
+      "lat": 38.17666,
+      "lon": -84.81258,
+      "highway": null,
+      "county": "Franklin",
+      "milemarker": 13.2
+    },
+    {
+      "id": 46,
+      "lat": 38.17804,
+      "lon": -85.71987,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 129.7
+    },
+    {
+      "id": 470,
+      "lat": 38.18076,
+      "lon": -84.89439,
+      "highway": null,
+      "county": "Franklin",
+      "milemarker": 6.1
+    },
+    {
+      "id": 421,
+      "lat": 38.18365,
+      "lon": -83.55603,
+      "highway": "I-64",
+      "county": "Rowan",
+      "milemarker": 133
+    },
+    {
+      "id": 47,
+      "lat": 38.18524,
+      "lon": -85.81251,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 7.5
+    },
+    {
+      "id": 65,
+      "lat": 38.18804,
+      "lon": -85.82948,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 6.4
+    },
+    {
+      "id": 331,
+      "lat": 38.18929,
+      "lon": -85.50916,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 23.1
+    },
+    {
+      "id": 48,
+      "lat": 38.18935,
+      "lon": -85.78098,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 9.3
+    },
+    {
+      "id": 23,
+      "lat": 38.18979,
+      "lon": -85.72845,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 130.7
+    },
+    {
+      "id": 24,
+      "lat": 38.19043,
+      "lon": -85.73809,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 11.6
+    },
+    {
+      "id": 66,
+      "lat": 38.19539,
+      "lon": -85.82886,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 5.9
+    },
+    {
+      "id": 49,
+      "lat": 38.19554,
+      "lon": -85.70844,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 13.3
+    },
+    {
+      "id": 27,
+      "lat": 38.19587,
+      "lon": -85.73383,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 131.3
+    },
+    {
+      "id": 25,
+      "lat": 38.20164,
+      "lon": -85.68879,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 14.5
+    },
+    {
+      "id": 22,
+      "lat": 38.20265,
+      "lon": -85.73688,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 131.7
+    },
+    {
+      "id": 469,
+      "lat": 38.20602,
+      "lon": -84.83662,
+      "highway": null,
+      "county": "Franklin",
+      "milemarker": 10.7
+    },
+    {
+      "id": 67,
+      "lat": 38.20623,
+      "lon": -85.82758,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 5.1
+    },
+    {
+      "id": 14,
+      "lat": 38.20783,
+      "lon": -85.75194,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 132.7
+    },
+    {
+      "id": 154,
+      "lat": 38.21033,
+      "lon": -85.67168,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": 15.6
+    },
+    {
+      "id": 28,
+      "lat": 38.21209,
+      "lon": -85.75308,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 133
+    },
+    {
+      "id": 62,
+      "lat": 38.21703,
+      "lon": -85.40785,
+      "highway": "I-64",
+      "county": "Shelby",
+      "milemarker": 24
+    },
+    {
+      "id": 61,
+      "lat": 38.21821,
+      "lon": -85.41604,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 23.6
+    },
+    {
+      "id": 68,
+      "lat": 38.22099,
+      "lon": -85.82206,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 4
+    },
+    {
+      "id": 60,
+      "lat": 38.22151,
+      "lon": -85.46001,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 21.2
+    },
+    {
+      "id": 153,
+      "lat": 38.22163,
+      "lon": -85.65011,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": 16.5
+    },
+    {
+      "id": 59,
+      "lat": 38.22206,
+      "lon": -85.49391,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 19.4
+    },
+    {
+      "id": 43,
+      "lat": 38.22308,
+      "lon": -85.57797,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 15
+    },
+    {
+      "id": 57,
+      "lat": 38.22308,
+      "lon": -85.50773,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 18.6
+    },
+    {
+      "id": 58,
+      "lat": 38.22424,
+      "lon": -85.50578,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 25.5
+    },
+    {
+      "id": 56,
+      "lat": 38.2243,
+      "lon": -85.53945,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 16.9
+    },
+    {
+      "id": 15,
+      "lat": 38.22438,
+      "lon": -85.75086,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 133.7
+    },
+    {
+      "id": 441,
+      "lat": 38.22867,
+      "lon": -85.63652,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 17.9
+    },
+    {
+      "id": 42,
+      "lat": 38.22964,
+      "lon": -85.59753,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 13.8
+    },
+    {
+      "id": 16,
+      "lat": 38.23309,
+      "lon": -85.75059,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 134.4
+    },
+    {
+      "id": 40,
+      "lat": 38.23322,
+      "lon": -85.60878,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 13.2
+    },
+    {
+      "id": 55,
+      "lat": 38.23575,
+      "lon": -85.64171,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 11.2
+    },
+    {
+      "id": 54,
+      "lat": 38.23603,
+      "lon": -85.65806,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 10.2
+    },
+    {
+      "id": 18,
+      "lat": 38.23974,
+      "lon": -85.75416,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 134.8
+    },
+    {
+      "id": 69,
+      "lat": 38.24094,
+      "lon": -85.8151,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 2.6
+    },
+    {
+      "id": 330,
+      "lat": 38.24168,
+      "lon": -85.50382,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 26.8
+    },
+    {
+      "id": 53,
+      "lat": 38.24229,
+      "lon": -85.68467,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 8.7
+    },
+    {
+      "id": 33,
+      "lat": 38.24755,
+      "lon": -85.70058,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 7.9
+    },
+    {
+      "id": 457,
+      "lat": 38.248,
+      "lon": -84.54685,
+      "highway": "I-75",
+      "county": "Scott",
+      "milemarker": 127.2
+    },
+    {
+      "id": 82,
+      "lat": 38.24933,
+      "lon": -85.74848,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 0
+    },
+    {
+      "id": 17,
+      "lat": 38.25012,
+      "lon": -85.75191,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 135.6
+    },
+    {
+      "id": 152,
+      "lat": 38.25179,
+      "lon": -85.61843,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": 19.5
+    },
+    {
+      "id": 70,
+      "lat": 38.25394,
+      "lon": -85.80572,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 1.5
+    },
+    {
+      "id": 354,
+      "lat": 38.2545,
+      "lon": -85.74209,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 136.1
+    },
+    {
+      "id": 76,
+      "lat": 38.25602,
+      "lon": -85.76517,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": null
+    },
+    {
+      "id": 32,
+      "lat": 38.25602,
+      "lon": -85.72134,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 6.8
+    },
+    {
+      "id": 77,
+      "lat": 38.25618,
+      "lon": -85.75339,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": 0
+    },
+    {
+      "id": 75,
+      "lat": 38.25817,
+      "lon": -85.76483,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 4
+    },
+    {
+      "id": 30,
+      "lat": 38.25864,
+      "lon": -85.76531,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 4
+    },
+    {
+      "id": 31,
+      "lat": 38.25867,
+      "lon": -85.74445,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 5
+    },
+    {
+      "id": 355,
+      "lat": 38.25885,
+      "lon": -85.74132,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 136.5
+    },
+    {
+      "id": 349,
+      "lat": 38.2597,
+      "lon": -85.73936,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 5.4
+    },
+    {
+      "id": 348,
+      "lat": 38.25971,
+      "lon": -85.73941,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 5.4
+    },
+    {
+      "id": 352,
+      "lat": 38.26071,
+      "lon": -85.72608,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 6.1
+    },
+    {
+      "id": 347,
+      "lat": 38.26082,
+      "lon": -85.74043,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 5.3
+    },
+    {
+      "id": 351,
+      "lat": 38.26104,
+      "lon": -85.73032,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 5.8
+    },
+    {
+      "id": 350,
+      "lat": 38.26105,
+      "lon": -85.7353,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 5.5
+    },
+    {
+      "id": 353,
+      "lat": 38.26136,
+      "lon": -85.72589,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 6.3
+    },
+    {
+      "id": 64,
+      "lat": 38.26223,
+      "lon": -85.72378,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 0.4
+    },
+    {
+      "id": 356,
+      "lat": 38.26226,
+      "lon": -85.74221,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 136.8
+    },
+    {
+      "id": 405,
+      "lat": 38.26242,
+      "lon": -85.74121,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 136.7
+    },
+    {
+      "id": 73,
+      "lat": 38.26465,
+      "lon": -85.6234,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 20.8
+    },
+    {
+      "id": 406,
+      "lat": 38.26606,
+      "lon": -85.74381,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 136.9
+    },
+    {
+      "id": 147,
+      "lat": 38.26655,
+      "lon": -85.77965,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 3
+    },
+    {
+      "id": 357,
+      "lat": 38.26702,
+      "lon": -85.74493,
+      "highway": "I-65",
+      "county": "Jefferson",
+      "milemarker": 137
+    },
+    {
+      "id": 71,
+      "lat": 38.26743,
+      "lon": -85.80748,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 0.6
+    },
+    {
+      "id": 185,
+      "lat": 38.26974,
+      "lon": -85.50056,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 28.7
+    },
+    {
+      "id": 34,
+      "lat": 38.27426,
+      "lon": -85.78743,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 2.2
+    },
+    {
+      "id": 35,
+      "lat": 38.27462,
+      "lon": -85.69772,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 1.8
+    },
+    {
+      "id": 29,
+      "lat": 38.27496,
+      "lon": -85.81268,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 0.8
+    },
+    {
+      "id": 494,
+      "lat": 38.27688,
+      "lon": -85.82029,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 0.3
+    },
+    {
+      "id": 493,
+      "lat": 38.2769,
+      "lon": -85.8203,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 0.3
+    },
+    {
+      "id": 72,
+      "lat": 38.2769,
+      "lon": -85.8065,
+      "highway": "I-64",
+      "county": "Jefferson",
+      "milemarker": 1.1
+    },
+    {
+      "id": 151,
+      "lat": 38.27981,
+      "lon": -85.63588,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": 21.5
+    },
+    {
+      "id": 36,
+      "lat": 38.28619,
+      "lon": -85.67926,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 3
+    },
+    {
+      "id": 329,
+      "lat": 38.28645,
+      "lon": -85.5153,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 30.4
+    },
+    {
+      "id": 50,
+      "lat": 38.28848,
+      "lon": -85.64629,
+      "highway": "I-264",
+      "county": "Jefferson",
+      "milemarker": 5.1
+    },
+    {
+      "id": 51,
+      "lat": 38.29164,
+      "lon": -85.65062,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 4.8
+    },
+    {
+      "id": 37,
+      "lat": 38.2918,
+      "lon": -85.67002,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 3.7
+    },
+    {
+      "id": 52,
+      "lat": 38.29224,
+      "lon": -85.63997,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 5.5
+    },
+    {
+      "id": 456,
+      "lat": 38.2952,
+      "lon": -84.55899,
+      "highway": "I-75",
+      "county": "Scott",
+      "milemarker": 130.5
+    },
+    {
+      "id": 328,
+      "lat": 38.29702,
+      "lon": -85.54725,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 32.4
+    },
+    {
+      "id": 21,
+      "lat": 38.30133,
+      "lon": -85.60835,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 7.4
+    },
+    {
+      "id": 337,
+      "lat": 38.30701,
+      "lon": -85.5756,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": null
+    },
+    {
+      "id": 335,
+      "lat": 38.30735,
+      "lon": -85.59731,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 8.2
+    },
+    {
+      "id": 527,
+      "lat": 38.30876,
+      "lon": -85.57148,
+      "highway": "I-265",
+      "county": "Jefferson",
+      "milemarker": 34
+    },
+    {
+      "id": 336,
+      "lat": 38.31277,
+      "lon": -85.5678,
+      "highway": null,
+      "county": "Jefferson",
+      "milemarker": null
+    },
+    {
+      "id": 63,
+      "lat": 38.31318,
+      "lon": -85.58443,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 9.2
+    },
+    {
+      "id": 338,
+      "lat": 38.31568,
+      "lon": -85.58487,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 34.9
+    },
+    {
+      "id": 339,
+      "lat": 38.31772,
+      "lon": -85.59748,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 35.6
+    },
+    {
+      "id": 340,
+      "lat": 38.31911,
+      "lon": -85.60641,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 36.1
+    },
+    {
+      "id": 526,
+      "lat": 38.32018,
+      "lon": -85.56125,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 10.3
+    },
+    {
+      "id": 341,
+      "lat": 38.32137,
+      "lon": -85.61596,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 36.6
+    },
+    {
+      "id": 342,
+      "lat": 38.32332,
+      "lon": -85.61894,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 36.9
+    },
+    {
+      "id": 20,
+      "lat": 38.32726,
+      "lon": -85.5473,
+      "highway": "I-71",
+      "county": "Jefferson",
+      "milemarker": 11.2
+    },
+    {
+      "id": 343,
+      "lat": 38.32766,
+      "lon": -85.62608,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 37.3
+    },
+    {
+      "id": 344,
+      "lat": 38.32977,
+      "lon": -85.62865,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 37.5
+    },
+    {
+      "id": 150,
+      "lat": 38.33069,
+      "lon": -85.54122,
+      "highway": "I-71",
+      "county": "Oldham",
+      "milemarker": 11.6
+    },
+    {
+      "id": 345,
+      "lat": 38.33501,
+      "lon": -85.63454,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 38
+    },
+    {
+      "id": 346,
+      "lat": 38.33947,
+      "lon": -85.63951,
+      "highway": "KY 841",
+      "county": "Jefferson",
+      "milemarker": 38.4
+    },
+    {
+      "id": 507,
+      "lat": 38.34451,
+      "lon": -82.94081,
+      "highway": "I-64",
+      "county": "Carter",
+      "milemarker": 171.6
+    },
+    {
+      "id": 509,
+      "lat": 38.38004,
+      "lon": -82.60951,
+      "highway": "I-64",
+      "county": "Boyd",
+      "milemarker": 190.6
+    },
+    {
+      "id": 504,
+      "lat": 38.45707,
+      "lon": -85.29653,
+      "highway": "I-71",
+      "county": "Henry",
+      "milemarker": 27.8
+    },
+    {
+      "id": 499,
+      "lat": 38.64682,
+      "lon": -85.12167,
+      "highway": "I-71",
+      "county": "Carroll",
+      "milemarker": 44.3
+    },
+    {
+      "id": 422,
+      "lat": 38.68325,
+      "lon": -83.78677,
+      "highway": null,
+      "county": "Mason",
+      "milemarker": 18
+    },
+    {
+      "id": 500,
+      "lat": 38.74184,
+      "lon": -84.83357,
+      "highway": "I-71",
+      "county": "Gallatin",
+      "milemarker": 61.8
+    },
+    {
+      "id": 413,
+      "lat": 38.77884,
+      "lon": -84.76663,
+      "highway": "I-71",
+      "county": "Gallatin",
+      "milemarker": 66.9
+    },
+    {
+      "id": 416,
+      "lat": 38.85133,
+      "lon": -84.66523,
+      "highway": "I-71",
+      "county": "Boone",
+      "milemarker": 73.9
+    },
+    {
+      "id": 411,
+      "lat": 38.87655,
+      "lon": -84.62557,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 77
+    },
+    {
+      "id": 380,
+      "lat": 38.87687,
+      "lon": -84.62551,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 172.5
+    },
+    {
+      "id": 379,
+      "lat": 38.9251,
+      "lon": -84.62971,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 175.8
+    },
+    {
+      "id": 378,
+      "lat": 38.95702,
+      "lon": -84.63499,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 178.1
+    },
+    {
+      "id": 369,
+      "lat": 38.98455,
+      "lon": -84.64215,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 180.1
+    },
+    {
+      "id": 368,
+      "lat": 39.00134,
+      "lon": -84.64842,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 181.2
+    },
+    {
+      "id": 367,
+      "lat": 39.01191,
+      "lon": -84.63322,
+      "highway": "I-71/75",
+      "county": "Boone",
+      "milemarker": 182.3
+    },
+    {
+      "id": 384,
+      "lat": 39.02147,
+      "lon": -84.51139,
+      "highway": "I-275",
+      "county": "Kenton",
+      "milemarker": 78.8
+    },
+    {
+      "id": 366,
+      "lat": 39.02582,
+      "lon": -84.61345,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 183.8
+    },
+    {
+      "id": 383,
+      "lat": 39.02616,
+      "lon": -84.57285,
+      "highway": "I-275",
+      "county": "Kenton",
+      "milemarker": 82.3
+    },
+    {
+      "id": 408,
+      "lat": 39.02674,
+      "lon": -84.55274,
+      "highway": "I-275",
+      "county": "Kenton",
+      "milemarker": 81.2
+    },
+    {
+      "id": 407,
+      "lat": 39.0333,
+      "lon": -84.47037,
+      "highway": "I-275",
+      "county": "Campbell",
+      "milemarker": 76.2
+    },
+    {
+      "id": 365,
+      "lat": 39.03492,
+      "lon": -84.60064,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 184.7
+    },
+    {
+      "id": 385,
+      "lat": 39.04603,
+      "lon": -84.45805,
+      "highway": "I-275",
+      "county": "Campbell",
+      "milemarker": 74.8
+    },
+    {
+      "id": 364,
+      "lat": 39.04637,
+      "lon": -84.57494,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 186.3
+    },
+    {
+      "id": 386,
+      "lat": 39.0496,
+      "lon": -84.44646,
+      "highway": "I-275",
+      "county": "Campbell",
+      "milemarker": 74.1
+    },
+    {
+      "id": 362,
+      "lat": 39.04978,
+      "lon": -84.54977,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 187.7
+    },
+    {
+      "id": 363,
+      "lat": 39.05143,
+      "lon": -84.56633,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 186.8
+    },
+    {
+      "id": 428,
+      "lat": 39.05153,
+      "lon": -84.46664,
+      "highway": "I-471",
+      "county": "Campbell",
+      "milemarker": 0.6
+    },
+    {
+      "id": 370,
+      "lat": 39.05512,
+      "lon": -84.62608,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 2
+    },
+    {
+      "id": 361,
+      "lat": 39.05947,
+      "lon": -84.53903,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 188.6
+    },
+    {
+      "id": 381,
+      "lat": 39.06252,
+      "lon": -84.46817,
+      "highway": "I-471",
+      "county": "Campbell",
+      "milemarker": 1.4
+    },
+    {
+      "id": 360,
+      "lat": 39.06431,
+      "lon": -84.52155,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 189.6
+    },
+    {
+      "id": 371,
+      "lat": 39.06969,
+      "lon": -84.64961,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 3.7
+    },
+    {
+      "id": 427,
+      "lat": 39.07356,
+      "lon": -84.46544,
+      "highway": "I-471",
+      "county": "Campbell",
+      "milemarker": 2.3
+    },
+    {
+      "id": 372,
+      "lat": 39.0736,
+      "lon": -84.67097,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 4.8
+    },
+    {
+      "id": 373,
+      "lat": 39.07832,
+      "lon": -84.69048,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 6
+    },
+    {
+      "id": 359,
+      "lat": 39.08087,
+      "lon": -84.52272,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 190.8
+    },
+    {
+      "id": 374,
+      "lat": 39.08101,
+      "lon": -84.70857,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 7
+    },
+    {
+      "id": 382,
+      "lat": 39.08118,
+      "lon": -84.47148,
+      "highway": "I-471",
+      "county": "Campbell",
+      "milemarker": 2.7
+    },
+    {
+      "id": 375,
+      "lat": 39.0846,
+      "lon": -84.74395,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 8.9
+    },
+    {
+      "id": 358,
+      "lat": 39.08681,
+      "lon": -84.5228,
+      "highway": "I-71/75",
+      "county": "Kenton",
+      "milemarker": 191.2
+    },
+    {
+      "id": 376,
+      "lat": 39.08775,
+      "lon": -84.79314,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 11.6
+    },
+    {
+      "id": 377,
+      "lat": 39.09354,
+      "lon": -84.81325,
+      "highway": "I-275",
+      "county": "Boone",
+      "milemarker": 12.8
+    },
+    {
+      "id": 426,
+      "lat": 39.09769,
+      "lon": -84.48827,
+      "highway": "I-471",
+      "county": "Campbell",
+      "milemarker": 4.5
+    }
+  ]
+}
