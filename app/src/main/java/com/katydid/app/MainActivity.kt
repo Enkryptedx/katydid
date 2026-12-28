@@ -238,6 +238,20 @@ fun KatydidScreen() {
     // Bumped to ask the map for a fresh fix + re-centre.
     var locateRequest by remember { mutableIntStateOf(0) }
 
+    /**
+     * One line of map state the user needs to see: a source that failed to
+     * load, or a locate tap that has nothing to centre on yet.
+     *
+     * A failed source renders an EMPTY map, which is visually identical to
+     * "there are no cameras here" - the most dangerous thing this app can
+     * show. It must say so out loud.
+     *
+     * Declared HERE, above the shared-location effect that clears it, because
+     * Kotlin resolves locals in declaration order and the effect runs earlier
+     * in this function than the map-switch state does.
+     */
+    var mapNotice by remember { mutableStateOf<String?>(null) }
+
     // Location is owned HERE, above both maps, and neither map owns it.
     //
     // In 2A the only thing feeding `userLocation` was OsmMap's
@@ -258,6 +272,11 @@ fun KatydidScreen() {
     LaunchedEffect(sharedLocation.value) {
         val fix = sharedLocation.value
         if (LocationPolicy.isBetter(fix, userLocation)) userLocation = fix
+        // A fix arriving answers "Waiting for GPS", so the notice clears
+        // itself rather than sitting there after the problem is solved.
+        if (fix != null && mapNotice != null && mapNotice!!.startsWith("Waiting")) {
+            mapNotice = null
+        }
     }
 
     val dataset = remember { CameraDatasetRepository(context.applicationContext) }
@@ -506,6 +525,18 @@ fun KatydidScreen() {
         } else {
             locateRequest++
             dataset.ensureReady(scope)
+            // Tapping locate with no fix yet used to do nothing visible: the
+            // request went out, the map stayed put, and the user had no way
+            // to tell the difference between "working on it" and "broken".
+            mapNotice = if (userLocation == null) {
+                if (!providerEnabled) {
+                    "Location is switched off \u2014 turn on GPS to centre the map"
+                } else {
+                    "Waiting for GPS\u2026"
+                }
+            } else {
+                null
+            }
         }
     }
 
@@ -717,6 +748,7 @@ fun KatydidScreen() {
                     // new map opens exactly what the old map opens.
                     onSelect = { selectedCamera = it },
                     onReadout = { newMapReadout = it },
+                    onSourceError = { mapNotice = it },
                     onBounds = {
                         rawBounds = it
                         boundsSource = MapSource.LIBRE
@@ -786,6 +818,9 @@ fun KatydidScreen() {
                     hasFix = userLocation != null,
                     onRetry = locateMe,
                 )
+                if (mapNotice != null) {
+                    StatusPill(text = mapNotice!!)
+                }
                 CamerasInViewPill(
                     count = inViewCount,
                     filtered = enabledKinds.size < CameraKind.entries.size,

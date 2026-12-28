@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.PointF
 import android.graphics.RectF
 import android.location.Location
+import android.util.JsonWriter
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +53,8 @@ import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.Point
 import java.io.File
+import java.io.StringWriter
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -211,59 +214,103 @@ private fun lensHex(kind: CameraKind): String {
  * GeoJSON objects costs far more than the text, and MapLibre parses the text
  * natively anyway.
  */
-private fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, String> {
-    val perKind = CameraKind.entries.associateWith { StringBuilder(1 shl 16) }
-    val all = StringBuilder(1 shl 20)
-    val firstOf = HashMap<CameraKind, Boolean>()
-    CameraKind.entries.forEach { firstOf[it] = true }
-    var firstAll = true
-
-    CameraKind.entries.forEach { kind ->
-        perKind.getValue(kind).append("""{"type":"FeatureCollection","features":[""")
+internal fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, String> {
+    // Written with a real JSON writer, NOT by hand-placing quotes.
+    //
+    // The hand-written version shipped broken: the fragment
+    //   """{"type":"Feature","properties":{"t":"""
+    // looks like it ends with `"t":"`, but the value's opening quote is
+    // swallowed by the closing triple-quote, so every per-kind feature
+    // emitted {"t":ALPR"} - invalid JSON. MapLibre rejected the whole source,
+    // which made every pin and cluster above the combined zoom silently
+    // disappear. The "all" source only survived because it happened to use
+    // four quotes.
+    //
+    // JsonWriter cannot make that mistake: quoting and escaping are its job,
+    // not the author's. It also escapes backslashes, quotes, control
+    // characters and non-ASCII correctly, which the hand-rolled escaper only
+    // partly did.
+    val writers = CameraKind.entries.associateWith {
+        val out = StringWriter(1 shl 14)
+        out to JsonWriter(out).apply { beginFeatureCollection() }
     }
-    all.append("""{"type":"FeatureCollection","features":[""")
+    val allOut = StringWriter(1 shl 20)
+    val allWriter = JsonWriter(allOut).apply { beginFeatureCollection() }
 
     index.forEachCamera { lat, lon, kind, rawType ->
-        val target = perKind.getValue(kind)
-        if (firstOf[kind] == true) firstOf[kind] = false else target.append(',')
         // The raw type travels with the feature so a tap can rebuild the same
-        // SurveillanceCamera the old map's card is built from, rather than
-        // inventing a label from the layer name.
-        target.append("""{"type":"Feature","properties":{"t":""")
-            .append(jsonEscape(rawType)).append(""""},"geometry":{"type":"Point","coordinates":[""")
-            .append(lon).append(',').append(lat).append("]}}")
-
-        if (firstAll) firstAll = false else all.append(',')
+        // SurveillanceCamera the old map's card is built from.
+        writers.getValue(kind).second.pointFeature(lat, lon) { w ->
+            if (rawType != null) w.name("t").value(rawType)
+        }
         // The combined source carries the kind, so one cluster can report how
         // many of each type it holds and the filters can still apply.
-        all.append("""{"type":"Feature","properties":{"kind":"""").append(kind.name)
-            .append("""","t":"""").append(jsonEscape(rawType))
-            .append(""""},"geometry":{"type":"Point","coordinates":[""")
-            .append(lon).append(',').append(lat).append("]}}")
-    }
-
-    // Positional, not `getValue(kind = it)`: Map.getValue's parameter is
-    // named `key`, and the mismatch sent Kotlin looking at Compose's
-    // State.getValue delegate operators instead - which is what the
-    // "None of the following candidates is applicable" error was about.
-    CameraKind.entries.forEach { perKind.getValue(it).append("]}") }
-    all.append("]}")
-    return perKind.mapValues { it.value.toString() } to all.toString()
-}
-
-/** Minimal JSON string escaping for a tag value going into a feature. */
-private fun jsonEscape(value: String?): String {
-    if (value.isNullOrEmpty()) return ""
-    val out = StringBuilder(value.length + 4)
-    for (c in value) {
-        when (c) {
-            '"' -> out.append("\\\"")
-            '\\' -> out.append("\\\\")
-            '\n', '\r', '\t' -> out.append(' ')
-            else -> if (c.code >= 0x20) out.append(c)
+        allWriter.pointFeature(lat, lon) { w ->
+            w.name("kind").value(kind.name)
+            if (rawType != null) w.name("t").value(rawType)
         }
     }
-    return out.toString()
+
+    val perKind = CameraKind.entries.associateWith { kind ->
+        val (out, writer) = writers.getValue(kind)
+        writer.endFeatureCollection()
+        out.toString()
+    }
+    allWriter.endFeatureCollection()
+    return perKind to allOut.toString()
+}
+
+private fun JsonWriter.beginFeatureCollection() {
+    beginObject()
+    name("type").value("FeatureCollection")
+    name("features")
+    beginArray()
+}
+
+private fun JsonWriter.endFeatureCollection() {
+    endArray()
+    endObject()
+    flush()
+}
+
+/** One GeoJSON Point feature, with whatever properties [props] writes. */
+private inline fun JsonWriter.pointFeature(
+    latitude: Double,
+    longitude: Double,
+    props: (JsonWriter) -> Unit,
+) {
+    beginObject()
+    name("type").value("Feature")
+    name("properties")
+    beginObject()
+    props(this)
+    endObject()
+    name("geometry")
+    beginObject()
+    name("type").value("Point")
+    name("coordinates")
+    beginArray()
+    value(longitude)
+    value(latitude)
+    endArray()
+    endObject()
+    endObject()
+}
+
+/**
+ * A cheap structural check that a generated collection is at least shaped
+ * like GeoJSON before MapLibre is asked to parse it.
+ *
+ * Not a validator - the JSON writer guarantees well-formedness now. This is a
+ * tripwire for the class of bug that shipped: a source that is silently
+ * rejected renders as an empty map, which reads as "no cameras here".
+ */
+internal fun looksLikeFeatureCollection(json: String): Boolean {
+    if (json.isEmpty()) return false
+    val trimmed = json.trim()
+    return trimmed.startsWith("{") && trimmed.endsWith("}") &&
+        trimmed.contains("\"FeatureCollection\"") &&
+        trimmed.contains("\"features\"")
 }
 
 /** What a tap landed on. */
@@ -281,30 +328,41 @@ private sealed interface Tapped {
  * accuracy at every zoom, which is the one thing an accuracy indicator must
  * never do.
  */
-private fun meGeoJson(fix: Location?): String {
-    if (fix == null) return """{"type":"FeatureCollection","features":[]}"""
-    val lat = fix.latitude
-    val lon = fix.longitude
-    val out = StringBuilder(2048)
-    out.append("""{"type":"FeatureCollection","features":[""")
-    out.append("""{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[""")
-        .append(lon).append(',').append(lat).append("]}}")
-    val accuracy = if (fix.hasAccuracy()) fix.accuracy.toDouble() else 0.0
-    if (accuracy > 1.0) {
-        val latDeg = accuracy / 111_320.0
-        val lonDeg = accuracy / (111_320.0 * cos(Math.toRadians(lat)).coerceAtLeast(1e-6))
-        out.append(""",{"type":"Feature","properties":{"ring":true},"geometry":""")
-            .append("""{"type":"Polygon","coordinates":[[""")
-        val steps = 48
-        for (i in 0..steps) {
-            val angle = 2.0 * Math.PI * i / steps
-            if (i > 0) out.append(',')
-            out.append('[').append(lon + lonDeg * cos(angle)).append(',')
-                .append(lat + latDeg * sin(angle)).append(']')
+internal fun meGeoJson(fix: Location?): String {
+    // Same rule as buildGeoJson: a real writer, never hand-placed quotes.
+    val out = StringWriter(2048)
+    JsonWriter(out).use { w ->
+        w.beginFeatureCollection()
+        if (fix != null) {
+            val lat = fix.latitude
+            val lon = fix.longitude
+            w.pointFeature(lat, lon) { }
+            val accuracy = if (fix.hasAccuracy()) fix.accuracy.toDouble() else 0.0
+            if (accuracy > 1.0) {
+                val latDeg = accuracy / 111_320.0
+                val lonDeg =
+                    accuracy / (111_320.0 * cos(Math.toRadians(lat)).coerceAtLeast(1e-6))
+                w.beginObject()
+                w.name("type").value("Feature")
+                w.name("properties").beginObject().name("ring").value(true).endObject()
+                w.name("geometry").beginObject()
+                w.name("type").value("Polygon")
+                w.name("coordinates").beginArray().beginArray()
+                val steps = 48
+                for (i in 0..steps) {
+                    val angle = 2.0 * Math.PI * i / steps
+                    w.beginArray()
+                        .value(lon + lonDeg * cos(angle))
+                        .value(lat + latDeg * sin(angle))
+                        .endArray()
+                }
+                w.endArray().endArray()
+                w.endObject()
+                w.endObject()
+            }
         }
-        out.append("]]}}")
+        w.endFeatureCollection()
     }
-    out.append("]}")
     return out.toString()
 }
 
@@ -359,6 +417,16 @@ internal fun NewMapScreen(
     startCamera: MapCameraPosition?,
     onSelect: (CameraSelection?) -> Unit,
     onReadout: (String) -> Unit,
+    /**
+     * Reports a map or source failure, or null when healthy.
+     *
+     * A failed source renders nothing, which is visually identical to "there
+     * are no cameras here" - and that is the single most dangerous thing this
+     * app can show. The invalid-GeoJSON bug did exactly that: every per-kind
+     * source was rejected and the map looked clean and empty. It must say so
+     * instead.
+     */
+    onSourceError: (String?) -> Unit,
     /**
      * The visible rectangle, published on every camera idle.
      *
@@ -438,9 +506,14 @@ internal fun NewMapScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         mapView.addOnDidFinishRenderingFrameListener(frameListener)
+        val failureListener = MapView.OnDidFailLoadingMapListener { reason ->
+            onSourceError(reason ?: "map failed to load")
+        }
+        mapView.addOnDidFailLoadingMapListener(failureListener)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.removeOnDidFinishRenderingFrameListener(frameListener)
+            mapView.removeOnDidFailLoadingMapListener(failureListener)
             mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
@@ -637,6 +710,16 @@ internal fun NewMapScreen(
         val data = index ?: return@LaunchedEffect
         if (style.getSource(NewMap.ALL_SOURCE) != null) return@LaunchedEffect
         val built = withContext(Dispatchers.Default) { buildGeoJson(data) }
+        // Structural check before anything is handed to MapLibre. A source it
+        // rejects draws nothing and looks exactly like an empty area, so the
+        // failure is caught here where it can still be reported.
+        val broken = (built.first.entries.map { it.key.name to it.value } +
+            listOf("combined" to built.second))
+            .firstOrNull { !looksLikeFeatureCollection(it.second) }
+        if (broken != null) {
+            onSourceError("camera layer ${broken.first} failed to build")
+            return@LaunchedEffect
+        }
         // The style can be torn down while the build was running.
         if (styleRef !== style || style.getSource(NewMap.ALL_SOURCE) != null) {
             return@LaunchedEffect
@@ -982,6 +1065,24 @@ private fun selectionFrom(features: List<Feature>): CameraSelection? {
         type = rawType,
         kind = classifyCameraType(rawType),
     )
-    // "N here" means coincident cameras, matching the old map's stackCount.
-    return CameraSelection(camera = camera, stackCount = features.size)
+    // stackCount means CAMERAS ON THE SAME SPOT, not everything the tap box
+    // caught. Using features.size counted neighbours that merely fell inside
+    // an 18 dp square, so the card could claim "4 here" for four cameras
+    // scattered across a junction - the old map's badge means coincident
+    // pins, and the two must not disagree.
+    val stack = features.count { other ->
+        val p = other.geometry() as? Point ?: return@count false
+        samePlace(p.latitude(), point.latitude()) &&
+            samePlace(p.longitude(), point.longitude())
+    }
+    return CameraSelection(camera = camera, stackCount = stack.coerceAtLeast(1))
 }
+
+/**
+ * Whether two coordinates are the same spot.
+ *
+ * The dataset rounds to five decimals (~1.1 m), so exact equality is the
+ * right test in principle; the epsilon only absorbs float round-tripping
+ * through GeoJSON.
+ */
+private fun samePlace(a: Double, b: Double): Boolean = abs(a - b) < 1e-7
