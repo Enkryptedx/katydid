@@ -1177,7 +1177,25 @@ fun KatydidScreen() {
                     },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 10.dp, bottom = 10.dp)
+                        // ABOVE the credits, and above the save prompt too.
+                        //
+                        // At 10dp this box sat straight on top of the
+                        // OpenStreetMap credit strip, which is a licence
+                        // requirement and has to stay readable - a debug widget
+                        // is the last thing that may cover it. Raising it only
+                        // past the attribution would then have put it on the
+                        // save prompt, which shares this corner, so the offset
+                        // is derived from where MapControlLayout actually ends
+                        // that prompt rather than from a number that happens to
+                        // look right today.
+                        .padding(
+                            start = MapControlLayout.EDGE_DP.dp,
+                            bottom = (
+                                MapControlLayout.ATTRIBUTION_CLEARANCE_DP +
+                                    MapControlLayout.SAVE_PROMPT_HEIGHT_DP +
+                                    MapControlLayout.GAP_DP
+                                ).dp,
+                        )
                         .zIndex(4f),
                 )
             }
