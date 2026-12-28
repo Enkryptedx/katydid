@@ -2,6 +2,7 @@ package com.katydid.app
 
 import android.location.Location
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,8 +98,37 @@ class ProximityAlertTest {
     fun `beyond 200 m is CLEAR and names the distance`() {
         val banner = resolveBanner(somewhere(), index(5), 201.0, false, null, 0L)
         assertEquals(AlertLevel.CLEAR, banner.level)
-        assertEquals(Tuning.GreenBanner, banner.color)
+        // NEUTRAL, not green. Green reads as reassurance about the street;
+        // this function only knows about the bundled camera list.
+        assertEquals(Tuning.UnknownBanner, banner.color)
         assertTrue(banner.detail, banner.detail.contains("nearest 201 m"))
+    }
+
+    @Test
+    fun `the resting headline is about mapped cameras, not the street`() {
+        // A green "Clear" beside a police car was the original complaint: it
+        // was accurate about the dataset and completely wrong about the
+        // surroundings. The headline now says which it means.
+        val near = resolveBanner(somewhere(), index(5), 201.0, false, null, 0L)
+        assertEquals("No mapped cameras nearby", near.headline)
+
+        val none = resolveBanner(somewhere(), index(5), null, false, null, 0L)
+        assertEquals("No mapped cameras nearby", none.headline)
+        assertEquals(Tuning.UnknownBanner, none.color)
+    }
+
+    @Test
+    fun `no camera banner ever claims the area is clear`() {
+        // Sweeps the resting states. "Clear" must not come back by accident.
+        for (nearest in listOf(null, 201.0, 999.0)) {
+            val banner = resolveBanner(somewhere(), index(5), nearest, false, null, 0L)
+            assertEquals(AlertLevel.CLEAR, banner.level)
+            assertFalse(
+                banner.headline,
+                banner.headline.equals("Clear", ignoreCase = true),
+            )
+            assertFalse(banner.headline, banner.headline.contains("police", ignoreCase = true))
+        }
     }
 
     @Test

@@ -119,17 +119,25 @@ fun resolveBanner(
         }
         return BannerState(
             level = AlertLevel.CLEAR,
-            headline = "Clear",
+            // NOT "Clear". That word is a verdict on the surroundings, and
+            // this function only knows about the bundled camera list - which
+            // covers mapped, publicly-recorded cameras and nothing else. A
+            // green "Clear" beside a police car was the original complaint,
+            // and it was accurate about the dataset while being completely
+            // wrong about the street.
+            headline = "No mapped cameras nearby",
             detail = "$onDevice \u00b7 nearest $metres m",
-            color = Tuning.GreenBanner,
+            // Neutral, not green. Green reads as reassurance; this is a
+            // statement about coverage.
+            color = Tuning.UnknownBanner,
         )
     }
 
     val radiusKm = (Tuning.NEAREST_SEARCH_METERS / 1000.0).roundToInt()
     return BannerState(
         level = AlertLevel.CLEAR,
-        headline = "Clear",
+        headline = "No mapped cameras nearby",
         detail = "$onDevice \u00b7 none within $radiusKm km",
-        color = Tuning.GreenBanner,
+        color = Tuning.UnknownBanner,
     )
 }
