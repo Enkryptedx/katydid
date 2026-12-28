@@ -159,13 +159,22 @@ class RadioScanState {
  *
  * The 7 s rest in every 15 exists to spare the battery. While the phone is
  * plugged in there is nothing to spare, so the Bluetooth scan runs continuously
- * instead - one start, re-armed only if the platform drops it, exactly as
- * Locate mode does. Unplugging cancels that effect and the duty cycle resumes
- * on the next start; every start on either path first asks [ScanStartBudget]
- * whether the platform's 5-starts-in-30-seconds limit has room, and waits if
- * not, so a cable being plugged and unplugged cannot run the budget out. On
- * battery nothing changes. WiFi is unaffected: its pace is set by the
- * platform's own throttle, not by this cycle.
+ * instead, exactly as Locate mode does. Unplugging cancels that effect and the
+ * duty cycle resumes on the next start; every start on either path first asks
+ * [ScanStartBudget] whether the platform's 5-starts-in-30-seconds limit has
+ * room, and waits if not, so a cable being plugged and unplugged cannot run
+ * the budget out. On battery nothing changes. WiFi is unaffected: its pace is
+ * set by the platform's own throttle, not by this cycle.
+ *
+ * ## A continuous scan is restarted on purpose
+ *
+ * Android downgrades a long unfiltered scan to opportunistic - still "active",
+ * no onScanFailed, nothing delivered - after 10 minutes on Android 14+, 30
+ * before, 5 on some phones. So a continuous scan is stopped and immediately
+ * started again every [Tuning.CONTINUOUS_SCAN_MAX_AGE_MS], and once early if it
+ * has heard nothing for [Tuning.CONTINUOUS_SCAN_SILENCE_MS] (silence is not a
+ * fault and shows no error). Both go through the start budget; the gap is the
+ * stop-then-start of one tick. [ContinuousScanPolicy] holds the rule.
  *
  * ## Locate mode
  *
@@ -482,7 +491,13 @@ fun rememberRadioScan(
         // moved rows under the user's finger. Publishing happens on the
         // throttled tick below. The haptic still fires immediately, because an
         // alert that waits is not an alert.
+        // The continuous-scan watchdog's only input: when the radio last
+        // delivered anything at all. Written from the scan callback (which
+        // the scanner posts to main) and read by the loop below, same thread.
+        val policy = ContinuousScanPolicy()
+
         val onDevice: (DetectedDevice) -> Unit = { device ->
+            policy.onResult(SystemClock.elapsedRealtime())
             smoother.offer(device, SystemClock.elapsedRealtime())
             currentSighting(device)
             // record() returns true only for a newly seen signature match.
@@ -494,20 +509,32 @@ fun rememberRadioScan(
         // refused still counts - the platform counted it.
         suspend fun gatedStart(): Boolean {
             delay(startBudget.waitBeforeStart(SystemClock.elapsedRealtime()))
-            startBudget.recordStart(SystemClock.elapsedRealtime())
-            return bluetooth.start(onDevice)
+            val now = SystemClock.elapsedRealtime()
+            startBudget.recordStart(now)
+            val started = bluetooth.start(onDevice)
+            if (started) policy.onStarted(now)
+            return started
         }
 
         try {
             if (continuous) {
-                // One continuous scan. Re-armed only if the platform dropped it
-                // (a refusal calls onScanFailed, which clears the callback), so
-                // a healthy scan is never stopped and restarted - which both
-                // keeps every advertisement flowing and stays clear of the
-                // 5-starts-per-30-seconds limit that repeated restarts would
-                // trip. Used by Locate mode and, since the phone has nothing
-                // to save while on power, whenever it is charging.
+                // One continuous scan, used by Locate mode and - since the
+                // phone has nothing to save while on power - whenever it is
+                // charging. It IS stopped and restarted, deliberately: every
+                // CONTINUOUS_SCAN_MAX_AGE_MS, and once early after
+                // CONTINUOUS_SCAN_SILENCE_MS of hearing nothing, because the
+                // platform silently turns a long unfiltered scan opportunistic
+                // and isScanning would go on reading true over a deaf radio.
+                // The gap is one stop followed by one start on the same tick.
+                // A scan the platform dropped (onScanFailed clears the
+                // callback) is re-armed on the next tick as before. Every
+                // start passes the budget, so the restarts plus a cable being
+                // flapped stay under the 5-in-30-s limit.
                 while (true) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (bluetooth.isScanning && policy.shouldRestart(now)) {
+                        bluetooth.stop()
+                    }
                     if (!bluetooth.isScanning) {
                         val started = gatedStart()
                         state.scanning = started
@@ -724,6 +751,68 @@ internal fun isPluggedIn(plugged: Int): Boolean = plugged != 0
  */
 internal fun bluetoothScanContinuous(locating: Boolean, charging: Boolean): Boolean =
     locating || charging
+
+/**
+ * When a continuous Bluetooth scan is restarted.
+ *
+ * Two rules, both pure over elapsed-time longs:
+ *
+ * 1. **Age.** A scan older than [maxAgeMs] is restarted. Android downgrades
+ *    a long unfiltered scan to opportunistic - it still looks active, sends
+ *    no onScanFailed, and delivers nothing - after 10 min (Android 14+),
+ *    30 min (earlier) or 5 min (some vendors). Two minutes clears all three.
+ * 2. **Silence.** A scan that has delivered no result for [silenceMs] is
+ *    restarted once, early. Once: after it, a still-silent scan waits for
+ *    the age rule, so an empty car park costs one extra start and not one
+ *    every minute. Hearing anything re-arms the early restart. Silence is
+ *    never reported as a fault - nothing here touches `bluetoothFailed`.
+ *
+ * [onStarted] must be called for every successful start, [onResult] for
+ * every delivered result.
+ */
+internal class ContinuousScanPolicy(
+    private val maxAgeMs: Long = Tuning.CONTINUOUS_SCAN_MAX_AGE_MS,
+    private val silenceMs: Long = Tuning.CONTINUOUS_SCAN_SILENCE_MS,
+) {
+    private var startedAt: Long? = null
+    private var lastResultAt: Long? = null
+    private var silenceRestartUsed = false
+
+    /** Why the last [shouldRestart] said yes; for tests and nothing else. */
+    var lastReason: Reason? = null
+        private set
+
+    enum class Reason { AGE, SILENCE }
+
+    fun onStarted(now: Long) {
+        startedAt = now
+    }
+
+    fun onResult(now: Long) {
+        lastResultAt = now
+        silenceRestartUsed = false
+    }
+
+    /** Age of the running scan, or null when none has started. */
+    fun scanAge(now: Long): Long? = startedAt?.let { now - it }
+
+    fun shouldRestart(now: Long): Boolean {
+        val started = startedAt ?: return false
+        if (now - started >= maxAgeMs) {
+            lastReason = Reason.AGE
+            return true
+        }
+        if (!silenceRestartUsed) {
+            val heard = lastResultAt?.coerceAtLeast(started) ?: started
+            if (now - heard >= silenceMs) {
+                silenceRestartUsed = true
+                lastReason = Reason.SILENCE
+                return true
+            }
+        }
+        return false
+    }
+}
 
 /**
  * Keeps Bluetooth scan starts under the platform's limit.

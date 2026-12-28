@@ -638,14 +638,37 @@ object Tuning {
     /**
      * Re-arm interval for the Locate-mode Bluetooth scan.
      *
-     * Locate runs one continuous scan rather than the windowed duty cycle,
-     * because the meter wants every advertisement and because restarting a
-     * scan repeatedly trips the platform's 5-starts-per-30s limit. This tick
-     * only does anything if the platform dropped the scan underneath us (a
-     * refusal calls onScanFailed, which clears it), so a refused start
-     * recovers instead of leaving a dead meter on screen.
+     * Locate (and the on-power scan) run one continuous scan rather than the
+     * windowed duty cycle, because the meter wants every advertisement and
+     * because restarting a scan repeatedly trips the platform's
+     * 5-starts-per-30s limit. This tick re-arms a scan the platform dropped
+     * underneath us (a refusal calls onScanFailed, which clears it) and
+     * drives the [CONTINUOUS_SCAN_MAX_AGE_MS] / [CONTINUOUS_SCAN_SILENCE_MS]
+     * restarts below, so it has to be short enough that neither deadline is
+     * overshot by much.
      */
-    const val LOCATE_REARM_MS = 6_000L
+    const val LOCATE_REARM_MS = 1_000L
+
+    /**
+     * How long one continuous Bluetooth scan is allowed to run before it is
+     * stopped and started again.
+     *
+     * Android downgrades a long-running unfiltered scan to opportunistic: it
+     * still reports as active and no onScanFailed is sent, but nothing is
+     * delivered any more. AOSP's threshold is 10 minutes from Android 14 and
+     * 30 before that, and some vendors use 5. A scan never older than two
+     * minutes stays well under every one of those, and at one restart per two
+     * minutes the start budget is barely touched.
+     */
+    const val CONTINUOUS_SCAN_MAX_AGE_MS = 120_000L
+
+    /**
+     * The watchdog: a continuous scan that has delivered no Bluetooth result
+     * for this long is restarted once, early. Silence alone is not a fault -
+     * an empty car park is silent - so this never shows an error; it just
+     * makes sure a deaf scan does not wait out the whole two minutes.
+     */
+    const val CONTINUOUS_SCAN_SILENCE_MS = 60_000L
 
     /**
      * WiFi scan interval while locating.
