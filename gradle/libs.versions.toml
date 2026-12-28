@@ -1,6 +1,10 @@
 [versions]
 agp = "8.7.3"
-kotlin = "2.0.21"
+# 2.2.0 is the lowest STABLE Kotlin that can read MapLibre 13.8.1's class
+# metadata. Every one of the 111 Kotlin classes in android-sdk-13.8.1.aar
+# carries mv=[2,2,0]; 2.1.21, the next stable down, rejects that and forces
+# -Xskip-metadata-version-check. Measured with javap, not assumed.
+kotlin = "2.2.0"
 coreKtx = "1.13.1"
 lifecycleRuntimeKtx = "2.8.6"
 activityCompose = "1.9.3"
