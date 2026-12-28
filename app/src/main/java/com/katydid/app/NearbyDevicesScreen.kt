@@ -754,7 +754,13 @@ private fun radarBlips(devices: List<DetectedDevice>): List<RadarBlip> =
             id = device.key,
             strength = ((device.rssi + 100).coerceIn(0, 60)) / 60f,
             color = visual.accent,
-            ringed = device.match?.surveillance == true,
+            // mayAlert, via ScanEmphasis - the SAME question the verdict count
+            // asks. This used to test match.surveillance, so the radar ringed
+            // two dots while the summary under it said "1 thing worth a look":
+            // every quiet family (a neighbour's doorbell, a shop's printer) is
+            // surveillance that deliberately does not alert, so it was ringed
+            // like a threat and then left out of the count explaining the ring.
+            ringed = ScanStatus.emphasis(device.match) == ScanEmphasis.ALERT,
         )
     }
 
@@ -1449,7 +1455,17 @@ private fun ScanDeviceCard(
     // Still flagged. The row keeps saying what the signature said; only the
     // chip changes, so a user who marked something by mistake can still see
     // that it matched a surveillance signature.
-    val flagged = device.match?.surveillance == true
+    //
+    // Three states now, not two. A quiet family is recognised surveillance that
+    // does not alert, and drawing it exactly like an alerting one is what put a
+    // ring and an amber "Worth a look" on a doorbell that the verdict count
+    // then refused to count.
+    val emphasis = ScanStatus.emphasis(device.match)
+    val alerting = emphasis == ScanEmphasis.ALERT
+    // Anything recognised as surveillance, loud or quiet. Drives the controls
+    // that are about the SIGNATURE rather than about the alarm - the snooze
+    // offer, and hiding the signal bars behind a chip.
+    val flagged = emphasis != ScanEmphasis.NONE
     // "(test)" when this is the injected probe. Same suffix and same function
     // the Map banner uses: after tapping Test alert, this card read "Body
     // camera (Axon)" with nothing on Scan saying it was not a real one.
@@ -1478,15 +1494,24 @@ private fun ScanDeviceCard(
             // without either fact overwriting the other.
             borderTone = when {
                 suppressedNow -> KatydidColors.Green
-                flagged -> KatydidColors.Amber
+                alerting -> KatydidColors.Amber
+                // Recognised, and calm about it: the border says "named" rather
+                // than "look at this".
+                flagged -> KatydidColors.CardBorder
                 else -> KatydidColors.CardBorder
             },
             chipLabel = when {
                 suppressedNow -> "Mine"
-                flagged -> "Worth a look"
-                else -> null
+                else -> ScanStatus.chipLabel(emphasis)
             },
-            chipTone = if (suppressedNow) ChipTone.GREEN else ChipTone.AMBER,
+            // "For info" is neutral, not amber. A quiet family is still said
+            // out loud - a category missing from the screen reads as "nothing
+            // like that is out there" - but it is not dressed as a warning.
+            chipTone = when {
+                suppressedNow -> ChipTone.GREEN
+                alerting -> ChipTone.AMBER
+                else -> ChipTone.NEUTRAL
+            },
             signalLevel = if (flagged || suppressedNow) null else barsToLevel(device.bars),
             proximityTone = proximityTone(device.closeness),
             onClick = onToggle,

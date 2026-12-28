@@ -30,7 +30,69 @@ import com.katydid.app.design.Verdict
  *    thing on the screen - stayed green and said everything was clear. The
  *    element people actually read contradicted the small one beside it.
  */
+/**
+ * How loudly one device's row is drawn on Scan.
+ *
+ * Three states, because there are three kinds of thing in the list and only two
+ * were being distinguished.
+ */
+enum class ScanEmphasis {
+    /** Alerting family: ringed on the radar, amber chip, counted in the verdict. */
+    ALERT,
+
+    /**
+     * Recognised surveillance in a family that does not alert - a neighbour's
+     * doorbell, a shop's label printer. Named, listed, and deliberately quiet.
+     */
+    INFO,
+
+    /** Nothing recognised, or nothing worth remarking on. */
+    NONE,
+}
+
 object ScanStatus {
+
+    /**
+     * Which of the three [ScanEmphasis] states a match deserves.
+     *
+     * ## The bug this fixes
+     *
+     * Scan ringed two dots on the radar and said "1 thing worth a look"
+     * underneath them. Both statements came from the same device list and
+     * disagreed because they asked different questions of it: the ring and the
+     * "Worth a look" chip tested `match.surveillance`, while the verdict count
+     * tested `mayAlert`.
+     *
+     * Those are not the same question. `mayAlert` is
+     * `surveillance && (category?.alerts ?: true)`, so every quiet family -
+     * home cameras, public-safety radios, mobile printers - is surveillance
+     * that deliberately does NOT alert. A neighbour's doorbell was therefore
+     * ringed like a threat and then excluded from the count that explains the
+     * rings, leaving the screen contradicting itself with no way for the user
+     * to tell which half was right.
+     *
+     * The count was right. A ring is the loudest mark on the radar and belongs
+     * only to what the app is actually warning about; a quiet family still gets
+     * said out loud, in the list, with a calmer badge.
+     */
+    fun emphasis(match: SignatureMatch?): ScanEmphasis = when {
+        match == null -> ScanEmphasis.NONE
+        // Exactly what the verdict count uses, so the ring and the number can
+        // no longer come apart.
+        match.mayAlert -> ScanEmphasis.ALERT
+        // Recognised, named, and not alarming. "For info" rather than silence:
+        // a category missing from the screen reads as "nothing like that is
+        // out there", which is the opposite of what was found.
+        match.surveillance -> ScanEmphasis.INFO
+        else -> ScanEmphasis.NONE
+    }
+
+    /** The chip on a device row, or null when there is nothing to say. */
+    fun chipLabel(emphasis: ScanEmphasis): String? = when (emphasis) {
+        ScanEmphasis.ALERT -> "Worth a look"
+        ScanEmphasis.INFO -> "For info"
+        ScanEmphasis.NONE -> null
+    }
 
     /**
      * The verdict the band is drawn in.
