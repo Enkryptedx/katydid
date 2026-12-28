@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,10 +89,13 @@ class DroneWatchState {
     /**
      * Fires a synthetic WiFi Remote ID beacon element through the REAL parser.
      *
+     * Takes the user's position so the test aircraft can be placed a short
+     * walk away rather than at some fixed coordinate on another continent;
+     * with no fix it sends no Location message and the row says so.
      * Assigned by [rememberDroneWatch]. Defaults to a no-op so the state
      * object is safe to construct in isolation.
      */
-    internal var fireTestDrone: () -> Unit = {}
+    internal var fireTestDrone: (userLatitude: Double?, userLongitude: Double?) -> Unit = { _, _ -> }
 
     val count: Int get() = drones.size
 }
@@ -246,6 +252,28 @@ fun rememberDroneWatch(): DroneWatchState {
         true
     }
 
+    // The Test drone button's entry point.
+    //
+    // Deliberately NOT a shortcut. It builds the bytes a drone's WiFi beacon
+    // would carry - OUI, type, counter, a real message pack - and hands them
+    // to DroneRemoteId.parseWifiVendorElement, the same function the WiFi
+    // scanner calls on a live beacon. A button that constructed a DroneSighting
+    // directly would prove only that the card can draw one.
+    //
+    // It does NOT travel the sighting tap: the Following engine is never
+    // offered it (and would refuse an isTest device anyway), and it is never
+    // recorded in RadioDeviceStore, so it appears on the drone card and
+    // nowhere else. A new test replaces the last, like Test alert.
+    state.fireTestDrone = { userLatitude, userLongitude ->
+        val now = SystemClock.elapsedRealtime()
+        byKey.entries.removeAll { it.value.isTest }
+        val probe = testDroneDevice(userLatitude, userLongitude, now)
+        if (probe.remoteId.isNotEmpty()) {
+            byKey[probe.key] = foldSighting(null, probe, now)
+            state.drones = mergeDronesById(byKey.values)
+        }
+    }
+
     state.sink = offer@{ device ->
         if (device.remoteId.isEmpty()) return@offer
         val now = SystemClock.elapsedRealtime()
@@ -266,6 +294,77 @@ fun rememberDroneWatch(): DroneWatchState {
 private fun hasWifiAware(context: Context): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE)
+
+/**
+ * The card's headline. A test drone is counted but named as a test, so the
+ * app never claims a real aircraft it has not heard - the lesson Test alert
+ * taught when four taps read as four police cameras.
+ */
+fun droneCardTitle(count: Int, testCount: Int): String = when {
+    count == 0 -> "Drones (Remote ID)"
+    testCount == count && count == 1 -> "1 test drone \u00b7 no live Remote ID heard"
+    testCount > 0 -> "$count broadcasting Remote ID \u00b7 $testCount of these is the test drone"
+    count == 1 -> "1 drone broadcasting Remote ID"
+    else -> "$count drones broadcasting Remote ID"
+}
+
+/** The serial the Test drone announces. Starts with TEST so it cannot be misread. */
+const val TEST_DRONE_SERIAL = "TEST-KATYDID-0001"
+
+/**
+ * The WiFi beacon element body the Test drone button feeds the parser.
+ *
+ * Pure, so a test can prove the fixture decodes as a complete drone. The
+ * aircraft is placed ~120 m north-east of the user at 40 m height, with its
+ * operator ~60 m away - both plainly labelled as the drone's own claim on
+ * the card like any other. Without a user fix the pack carries no Location or
+ * System message and the row reads "position not reported".
+ */
+internal fun testDroneElement(userLatitude: Double?, userLongitude: Double?): ByteArray {
+    val messages = ArrayList<ByteArray>(4)
+    messages += RemoteIdFrames.basicId(idType = 1, uaType = 2, uasId = TEST_DRONE_SERIAL)
+    messages += RemoteIdFrames.selfId("Katydid test drone")
+    if (userLatitude != null && userLongitude != null) {
+        // ~0.0008 deg lat ~= 89 m; ~0.001 deg lon ~= 80 m at mid-latitudes.
+        messages += RemoteIdFrames.location(
+            status = 2,
+            trackDegrees = 45,
+            speedMetersPerSecond = 3.0,
+            latitude = userLatitude + 0.0008,
+            longitude = userLongitude + 0.001,
+            altitudeGeoMeters = 40.0,
+            heightMeters = 40.0,
+        )
+        messages += RemoteIdFrames.system(
+            operatorLocationType = 0,
+            operatorLatitude = userLatitude + 0.0004,
+            operatorLongitude = userLongitude + 0.0005,
+            operatorAltitudeGeoMeters = 0.0,
+        )
+    }
+    return RemoteIdFrames.wifiVendorElement(RemoteIdFrames.pack(messages), counter = 1)
+}
+
+/**
+ * The synthetic WiFi sighting the Test drone button offers the card, built by
+ * running [testDroneElement] through the REAL [DroneRemoteId.parseWifiVendorElement].
+ *
+ * Unique key per tap, like Test alert; `isTest` so the row is labelled and
+ * so [FollowMeEngine] would refuse it even if it were ever offered.
+ */
+internal fun testDroneDevice(userLatitude: Double?, userLongitude: Double?, now: Long): DetectedDevice =
+    DetectedDevice(
+        key = "wifi:test:$now",
+        kind = RadioKind.WIFI,
+        shortId = "TEST",
+        name = "KATYDID-TEST",
+        rssi = -58,
+        channel = 6,
+        match = Signatures.droneRemoteId(RadioKind.WIFI),
+        lastSeenElapsed = now,
+        remoteId = DroneRemoteId.parseWifiVendorElement(testDroneElement(userLatitude, userLongitude)),
+        isTest = true,
+    )
 
 /**
  * The drone card.
@@ -308,15 +407,29 @@ fun DronePanel(
             Box(color = Tuning.LensDrone)
             Spacer(modifier = Modifier.width(7.dp))
             Text(
-                text = if (state.count == 0) {
-                    "Drones (Remote ID)"
-                } else {
-                    "${state.count} drone${if (state.count == 1) "" else "s"} broadcasting Remote ID"
-                },
+                text = droneCardTitle(state.count, state.drones.count { it.isTest }),
                 color = KatydidColors.TextPrimary,
                 fontFamily = SpaceGrotesk,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            // Same shape as "Test alert" on the Map: a text button that pushes
+            // a realistic frame through the real decoder, labelled as a test.
+            Text(
+                text = "Test drone",
+                color = Tuning.LensDrone,
+                fontFamily = Inter,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { state.fireTestDrone(userLatitude, userLongitude) }
+                    .semantics {
+                        contentDescription =
+                            "Send a test drone beacon through the real Remote ID parser"
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
 
