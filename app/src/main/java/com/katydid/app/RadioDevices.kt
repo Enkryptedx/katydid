@@ -194,12 +194,31 @@ class RadioDeviceStore {
     private val alerted = LinkedHashSet<String>()
 
     /**
-     * When the last buzz was allowed through, on the monotonic clock.
+     * When the last buzz was allowed through, PER CATEGORY, on the monotonic
+     * clock.
      *
-     * Zero means "never", which is deliberately distinct from "a long time
-     * ago": the first genuinely new detection should always buzz.
+     * Per category rather than one global floor. A single shared floor meant
+     * a neighbour's doorbell, a shop's label printer or a passing Tile could
+     * silence a police body camera that appeared seconds later - and a body
+     * camera beside you is the one thing this app exists to tell you about.
+     *
+     * Absent means "never", deliberately distinct from "a long time ago": the
+     * first genuinely new detection in a category should always buzz.
      */
-    private var lastAlertElapsed = 0L
+    private val lastAlertByCategory = HashMap<SignatureCategory?, Long>()
+
+    /**
+     * How long a category must stay quiet after a buzz.
+     *
+     * Body cameras get no cooldown at all: they alert on first sight whatever
+     * else just buzzed. The cooldown exists to stop the phone machine-gunning
+     * as rotating BLE addresses churn through the list, and that reasoning
+     * simply does not apply to a body camera appearing next to you.
+     */
+    private fun cooldownFor(category: SignatureCategory?): Long = when (category) {
+        SignatureCategory.BODY_CAMERA -> 0L
+        else -> Tuning.ALERT_COOLDOWN_MS
+    }
 
     /** Monotonic, so first-seen order is explicit rather than incidental. */
     private var nextOrder = 0L
@@ -226,21 +245,30 @@ class RadioDeviceStore {
         // mayAlert, not surveillance: a match in an informational family -
         // a shop's label printer, a neighbour's doorbell - is listed and named
         // but must never buzz. See SignatureCategory.alerts.
-        val worthAlerting = device.match?.mayAlert == true
-        if (!worthAlerting) return false
-        if (!markAlerted(device.key)) return false
+        val match = device.match
+        if (match?.mayAlert != true) return false
 
-        // Global floor between buzzes. BLE addresses rotate, so in a crowd a
-        // churn of "new" devices is really a handful of real ones wearing new
-        // names every few minutes - without this, each rotation is a fresh
-        // buzz and the phone machine-guns. A device suppressed here stays
-        // marked as alerted and will not come back for a second go: the rule
-        // is at most once per device, and at most one per cooldown window.
+        // Floor between buzzes, within this category only. BLE addresses
+        // rotate, so in a crowd a churn of "new" devices is really a handful
+        // of real ones wearing new names every few minutes - without this,
+        // each rotation is a fresh buzz and the phone machine-guns.
         val now = SystemClock.elapsedRealtime()
-        if (lastAlertElapsed != 0L && now - lastAlertElapsed < Tuning.ALERT_COOLDOWN_MS) {
+        val category = match.category
+        val cooldown = cooldownFor(category)
+        val last = lastAlertByCategory[category] ?: 0L
+        if (cooldown > 0L && last != 0L && now - last < cooldown) {
+            // SUPPRESSED, and deliberately NOT marked as alerted.
+            //
+            // This is the bug that let a body camera through silently. The
+            // old order marked the device first and checked the clock second,
+            // so a device first seen during someone else's cooldown was
+            // recorded as "already buzzed" and never got another chance - it
+            // sat in the list, named and alerting-eligible, having never once
+            // vibrated. A suppressed device must stay eligible.
             return false
         }
-        lastAlertElapsed = now
+        if (!markAlerted(device.key)) return false
+        lastAlertByCategory[category] = now
         return true
     }
 
@@ -313,7 +341,7 @@ class RadioDeviceStore {
         // Order and the cooldown restart with the table: nothing survives
         // backgrounding, which is the zero-retention promise.
         nextOrder = 0L
-        lastAlertElapsed = 0L
+        lastAlertByCategory.clear()
     }
 
     private companion object {

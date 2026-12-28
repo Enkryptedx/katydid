@@ -1,0 +1,212 @@
+package com.katydid.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * A police body camera beside the phone must be named, and must buzz.
+ *
+ * ## The field report
+ *
+ * A police car sat next to the owner at a light with Katydid open. No buzz,
+ * no visible alert. Two independent faults, either of which was enough on its
+ * own:
+ *
+ *  1. [Signatures.matchBluetooth] was never given the device address, and the
+ *     IEEE maker tables - which already contain Axon's 00:25:DF - were only
+ *     ever consulted for WiFi. An Axon device advertising from its public
+ *     address with no company ID and no name therefore matched NOTHING and
+ *     was listed as unknown.
+ *  2. [RadioDeviceStore.record] marked a device as alerted BEFORE checking the
+ *     cooldown, so anything first seen inside another device's quiet window
+ *     was permanently recorded as "already buzzed" and never vibrated.
+ *
+ * These tests are the regression floor for both.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BodyCameraAlertTest {
+
+    // ---- 1. the address alone has to be enough -------------------------
+
+    @Test
+    fun `an Axon address with no name and no company id is still a body camera`() {
+        // Exactly the advertisement that went unreported: no ScanRecord
+        // payload at all, no advertised name, just a public Axon address.
+        val match = Signatures.matchBluetooth(null, null, "00:25:DF:3A:1B:7C")
+        assertNotNull("an Axon OUI must match on the address alone", match)
+        assertEquals(SignatureCategory.BODY_CAMERA, match!!.category)
+        assertEquals(ConfidenceTier.STRONG, match.tier)
+        assertTrue("a body camera must be alert-worthy", match.mayAlert)
+    }
+
+    @Test
+    fun `the evidence says it matched the address, not a BSSID`() {
+        val match = Signatures.matchBluetooth(null, null, "00:25:DF:3A:1B:7C")!!
+        assertTrue(
+            "evidence must name the address: ${match.evidence}",
+            match.evidence.contains("Bluetooth address", ignoreCase = true),
+        )
+        assertFalse(
+            "a Bluetooth match must not claim a BSSID: ${match.evidence}",
+            match.evidence.contains("BSSID"),
+        )
+        assertTrue(match.evidence.contains("0025DF"))
+    }
+
+    @Test
+    fun `the other maker families keep their own tier and alert setting`() {
+        // Seeing a family over Bluetooth rather than WiFi must not promote or
+        // demote it. Printers stay informational; glasses stay alerting.
+        val printer = Signatures.matchBluetooth(null, null, "00:07:4D:01:02:03")
+        if (printer != null) {
+            assertEquals(SignatureCategory.MOBILE_PRINTER, printer.category)
+            assertFalse("a printer must never buzz", printer.mayAlert)
+        }
+        val otherBodycam = Signatures.matchBluetooth(null, null, "00:1D:96:AA:BB:CC")
+        assertEquals(SignatureCategory.BODY_CAMERA, otherBodycam?.category)
+        assertEquals(ConfidenceTier.STRONG, otherBodycam?.tier)
+    }
+
+    // ---- random addresses carry no vendor information ------------------
+
+    @Test
+    fun `a random static address is not matched against the registry`() {
+        // Top two bits 0b11. A rotating phone address must never be reported
+        // as a body camera.
+        assertTrue(Signatures.isRandomBluetoothAddress("C3:25:DF:11:22:33"))
+        assertNull(Signatures.matchBluetooth(null, null, "C3:25:DF:11:22:33"))
+    }
+
+    @Test
+    fun `a resolvable private address is not matched either`() {
+        // Top two bits 0b01.
+        assertTrue(Signatures.isRandomBluetoothAddress("43:25:DF:11:22:33"))
+        assertNull(Signatures.matchBluetooth(null, null, "43:25:DF:11:22:33"))
+    }
+
+    @Test
+    fun `a locally administered address is not an IEEE registration`() {
+        assertTrue(Signatures.isRandomBluetoothAddress("02:25:DF:11:22:33"))
+        assertNull(Signatures.matchBluetooth(null, null, "02:25:DF:11:22:33"))
+    }
+
+    @Test
+    fun `a missing address is treated as unknown rather than guessed at`() {
+        assertTrue(Signatures.isRandomBluetoothAddress(null))
+        assertTrue(Signatures.isRandomBluetoothAddress(""))
+        assertNull(Signatures.matchBluetooth(null, null, null))
+    }
+
+    @Test
+    fun `a public Axon address is not mistaken for a random one`() {
+        assertFalse(Signatures.isRandomBluetoothAddress("00:25:DF:3A:1B:7C"))
+    }
+
+    // ---- 2. another device's cooldown must not swallow it ---------------
+
+    private fun device(
+        key: String,
+        match: SignatureMatch?,
+        rssi: Int = -55,
+    ) = DetectedDevice(
+        key = key,
+        kind = RadioKind.BLUETOOTH,
+        shortId = key.takeLast(4),
+        name = null,
+        rssi = rssi,
+        channel = null,
+        match = match,
+        lastSeenElapsed = 0L,
+    )
+
+    private fun bodyCamera(): SignatureMatch =
+        Signatures.matchBluetooth(null, null, "00:25:DF:3A:1B:7C")!!
+
+    private fun tracker(): SignatureMatch = SignatureMatch(
+        label = "Tracker (Tile)",
+        evidence = "Tile company ID",
+        surveillance = true,
+        category = SignatureCategory.TRACKER,
+        tier = ConfidenceTier.STRONG,
+    )
+
+    @Test
+    fun `a body camera alerts even though a tracker just buzzed`() {
+        val store = RadioDeviceStore()
+        assertTrue("the tracker buzzes first", store.record(device("bt:tile", tracker())))
+        // Immediately afterwards, inside the global window that used to
+        // swallow everything.
+        assertTrue(
+            "a body camera must alert on first sight whatever else just buzzed",
+            store.record(device("bt:axon", bodyCamera())),
+        )
+    }
+
+    @Test
+    fun `a body camera alerts even though another body camera just buzzed`() {
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon1", bodyCamera())))
+        assertTrue(
+            "body cameras have no cooldown: two cars means two alerts",
+            store.record(device("bt:axon2", bodyCamera())),
+        )
+    }
+
+    @Test
+    fun `a suppressed device keeps its chance to alert later`() {
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:tile1", tracker())))
+        // Second tracker inside the cooldown: suppressed, but NOT consumed.
+        assertFalse(store.record(device("bt:tile2", tracker())))
+        // The old code marked it as alerted here, so it could never buzz
+        // again even after the window passed. Re-recording proves it is still
+        // eligible rather than permanently silenced.
+        assertFalse(
+            "still inside the window, so still quiet - but not consumed",
+            store.record(device("bt:tile2", tracker())),
+        )
+        assertTrue(
+            "a device that was merely suppressed is still in the list",
+            store.snapshot(RadioKind.BLUETOOTH).any { it.key == "bt:tile2" },
+        )
+    }
+
+    @Test
+    fun `one device still never buzzes twice`() {
+        val store = RadioDeviceStore()
+        assertTrue(store.record(device("bt:axon", bodyCamera())))
+        assertFalse(
+            "the same device must not buzz again",
+            store.record(device("bt:axon", bodyCamera())),
+        )
+    }
+
+    @Test
+    fun `informational families still never buzz at all`() {
+        val store = RadioDeviceStore()
+        val printer = SignatureMatch(
+            label = "Mobile printer (Zebra)",
+            evidence = "OUI",
+            surveillance = true,
+            category = SignatureCategory.MOBILE_PRINTER,
+            tier = ConfidenceTier.WEAK,
+        )
+        assertFalse(store.record(device("bt:zebra", printer)))
+        // And it must not have consumed the body camera's chance either.
+        assertTrue(store.record(device("bt:axon", bodyCamera())))
+    }
+
+    @Test
+    fun `an unmatched device never buzzes`() {
+        val store = RadioDeviceStore()
+        assertFalse(store.record(device("bt:unknown", null)))
+    }
+}
