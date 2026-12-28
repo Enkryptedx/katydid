@@ -140,6 +140,65 @@ internal fun foldSighting(existing: DroneSighting?, device: DetectedDevice, now:
 }
 
 /**
+ * One drone, one entry.
+ *
+ * Sightings are held per radio address, because that is the only thing the
+ * scanners can key on - and a drone broadcasting on Bluetooth and WiFi has two
+ * of them. When both carry the same ID (same type, same non-empty string) they
+ * are the same aircraft and are shown once. Drones that have not yet sent a
+ * Basic ID message, or sent an empty one, cannot be matched and stay separate.
+ *
+ * The most recently heard record is the base; every field it has not filled
+ * in is taken from the others, so a WiFi record's position fills a Bluetooth
+ * record that has only announced its ID so far. Radios are unioned; signal is
+ * the strongest of the two. The WiFi position age follows whichever record
+ * supplied the position shown. Pure, and ordered strongest-first like the
+ * card has always been.
+ */
+internal fun mergeDronesById(sightings: Collection<DroneSighting>): List<DroneSighting> {
+    val merged = ArrayList<DroneSighting>(sightings.size)
+    val groups = LinkedHashMap<String, MutableList<DroneSighting>>()
+    for (sighting in sightings) {
+        val id = sighting.uasId?.takeIf { it.isNotEmpty() }
+        if (id == null) {
+            merged += sighting
+        } else {
+            groups.getOrPut("${sighting.idType}:$id") { ArrayList(2) } += sighting
+        }
+    }
+    for (group in groups.values) {
+        val base = group.maxByOrNull { it.lastSeenElapsed } ?: continue
+        merged += group.filter { it !== base }.fold(base) { acc, other -> acc.absorb(other) }
+    }
+    return merged.sortedByDescending { it.rssi ?: Int.MIN_VALUE }
+}
+
+/** Fills this record's gaps from [other], which describes the same drone. */
+private fun DroneSighting.absorb(other: DroneSighting): DroneSighting {
+    val positionFromOther = latitude == null && other.latitude != null
+    return copy(
+        operatorId = operatorId ?: other.operatorId,
+        selfDescription = selfDescription ?: other.selfDescription,
+        uaType = uaType ?: other.uaType,
+        latitude = latitude ?: other.latitude,
+        longitude = longitude ?: other.longitude,
+        altitudeGeoMeters = altitudeGeoMeters ?: other.altitudeGeoMeters,
+        heightMeters = heightMeters ?: other.heightMeters,
+        speedMetersPerSecond = speedMetersPerSecond ?: other.speedMetersPerSecond,
+        trackDegrees = trackDegrees ?: other.trackDegrees,
+        operatorLatitude = operatorLatitude ?: other.operatorLatitude,
+        operatorLongitude = operatorLongitude ?: other.operatorLongitude,
+        operatorLocationType = operatorLocationType ?: other.operatorLocationType,
+        rssi = listOfNotNull(rssi, other.rssi).maxOrNull(),
+        viaWifi = viaWifi || other.viaWifi,
+        viaBluetooth = viaBluetooth || other.viaBluetooth,
+        wifiLastSeenElapsed = listOfNotNull(wifiLastSeenElapsed, other.wifiLastSeenElapsed).maxOrNull(),
+        wifiPositionElapsed = if (positionFromOther) other.wifiPositionElapsed else wifiPositionElapsed,
+        isTest = isTest || other.isTest,
+    )
+}
+
+/**
  * Collects Remote ID messages off the live sighting stream.
  *
  * No new scan and no new permission: Remote ID rides in the ordinary BLE
@@ -167,7 +226,8 @@ fun rememberDroneWatch(): DroneWatchState {
         val cutoff = now - Tuning.RADIO_FORGET_MS
         byKey.entries.removeAll { it.value.lastSeenElapsed < cutoff }
 
-        state.drones = byKey.values.sortedByDescending { it.rssi ?: Int.MIN_VALUE }
+        // One drone heard on both radios is one row - see mergeDronesById.
+        state.drones = mergeDronesById(byKey.values)
     }
 
     return state
