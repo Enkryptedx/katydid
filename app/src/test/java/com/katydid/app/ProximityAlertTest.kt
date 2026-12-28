@@ -129,6 +129,56 @@ class ProximityAlertTest {
         assertTrue(banner.detail, banner.detail.contains("365 days old"))
     }
 
+    // ---- rule 1 for POSITION: a stale fix is not a verdict -------------
+
+    @Test
+    fun `a stale fix never produces CLEAR`() {
+        // The failure this guards: the phone quietly loses its fix, the held
+        // position goes minutes old, and the banner keeps showing a green
+        // "Clear" computed from where the user used to be.
+        val banner = resolveBanner(
+            user = somewhere(), index = index(5), nearestMeters = null,
+            downloading = false, error = null, ageDays = 0L,
+            fixAgeMs = Tuning.FIX_STALE_AFTER_MS + 1_000L,
+        )
+        assertEquals(AlertLevel.UNKNOWN, banner.level)
+        assertEquals(Tuning.UnknownBanner, banner.color)
+        assertTrue(banner.headline, banner.headline.contains("Location is"))
+    }
+
+    @Test
+    fun `a stale fix suppresses RED too, not just CLEAR`() {
+        // A red warning from an old position is also a lie - it points at a
+        // camera the user may have driven past long ago.
+        val banner = resolveBanner(
+            user = somewhere(), index = index(5), nearestMeters = 10.0,
+            downloading = false, error = null, ageDays = 0L,
+            fixAgeMs = Tuning.FIX_STALE_AFTER_MS + 1_000L,
+        )
+        assertEquals(AlertLevel.UNKNOWN, banner.level)
+    }
+
+    @Test
+    fun `a fresh fix still produces a real verdict`() {
+        val banner = resolveBanner(
+            user = somewhere(), index = index(5), nearestMeters = 10.0,
+            downloading = false, error = null, ageDays = 0L,
+            fixAgeMs = 2_000L,
+        )
+        assertEquals(AlertLevel.RED, banner.level)
+    }
+
+    @Test
+    fun `the staleness boundary is exact and unknown age is not treated as stale`() {
+        fun levelAt(age: Long?) = resolveBanner(
+            somewhere(), index(5), null, false, null, 0L, age,
+        ).level
+        assertEquals(AlertLevel.CLEAR, levelAt(Tuning.FIX_STALE_AFTER_MS))
+        assertEquals(AlertLevel.UNKNOWN, levelAt(Tuning.FIX_STALE_AFTER_MS + 1L))
+        // Null age means "not measured", which must not fabricate staleness.
+        assertEquals(AlertLevel.CLEAR, levelAt(null))
+    }
+
     @Test
     fun `severity ordering is what the haptics rely on`() {
         // Haptics compare ordinals to tell escalation from de-escalation.

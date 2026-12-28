@@ -1,6 +1,7 @@
 package com.katydid.app
 
 import android.location.Location
+import android.location.LocationManager
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,105 +10,160 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Regression test for the frozen position.
+ * The position-acceptance rule.
  *
- * ## The bug
+ * ## What the previous rule got wrong
  *
- * The only thing feeding `userLocation` was `OsmMap`'s LocationDotOverlay.
- * Turning on the new map took the old map out of composition, so fixes stopped
- * arriving and `userLocation` silently held whatever it last had. The alert
- * banner then kept publishing a verdict computed from a stale position, and
- * Following and Locate inherited the same frozen point.
+ * v49 compared wall-clock `time` and, within 30 seconds, kept whichever fix
+ * was more accurate. GPS accuracy jitters by metres on a stationary phone, so
+ * one tight fix could win and then hold the screen for the full 30 seconds
+ * while every newer fix was thrown away for being slightly looser. At 60 mph
+ * that is half a mile driven on a frozen position - and the same gate governed
+ * the old map's `onLocation`, so it applied on both maps.
  *
- * Nothing in the UI said anything was wrong, which is the dangerous part: a
- * stale position shown as current breaks "never falsely reassure" through
- * plumbing rather than through logic. A banner reading "Clear" because the
- * phone is still judging a spot from ten minutes ago is exactly the failure
- * this app exists to avoid.
+ * ## The rule under test
  *
- * ## What these tests assert
- *
- * That the acceptance rule is ordinary, testable logic that lives outside both
- * maps - so whichever map is on screen, or neither, the rule is the same.
+ * - a newer GPS fix is ALWAYS accepted, whatever its accuracy
+ * - a coarse fix may replace a GPS fix only once that GPS fix is over
+ *   [LocationPolicy.GPS_GRACE_MS] old
+ * - an older fix is never accepted
+ * - ages are compared on `elapsedRealtimeNanos`, which is monotonic
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LocationPolicyTest {
 
     private fun fix(
-        time: Long,
+        provider: String,
+        elapsedMs: Long,
         accuracy: Float? = null,
-        provider: String = "test",
+        wallClock: Long = 1_700_000_000_000L,
     ): Location = Location(provider).apply {
         latitude = 38.2527
         longitude = -85.7585
-        this.time = time
+        time = wallClock
+        elapsedRealtimeNanos = elapsedMs * 1_000_000L
         if (accuracy != null) this.accuracy = accuracy
     }
 
+    private fun gps(elapsedMs: Long, accuracy: Float? = null) =
+        fix(LocationManager.GPS_PROVIDER, elapsedMs, accuracy)
+
+    private fun network(elapsedMs: Long, accuracy: Float? = null) =
+        fix(LocationManager.NETWORK_PROVIDER, elapsedMs, accuracy)
+
+    // ---- the blocker: a drive must not freeze -------------------------
+
     @Test
-    fun `the first fix is always accepted`() {
-        assertTrue(LocationPolicy.isBetter(fix(1_000L), null))
+    fun `60 mph drive with jittering accuracy updates on every single fix`() {
+        // The exact scenario that froze: accuracy bouncing 4..12 m while the
+        // car covers ~27 m per second. Every fix must be accepted; one
+        // rejection is a position that lags the road.
+        val jitter = listOf(4f, 11f, 6f, 12f, 5f, 9f, 4f, 12f, 7f, 10f, 4f, 8f)
+        var current = gps(0L, accuracy = jitter.first())
+        var accepted = 0
+        for ((i, accuracy) in jitter.withIndex().drop(1)) {
+            val next = gps(i * 1_000L, accuracy = accuracy)
+            assertTrue(
+                "fix $i (accuracy ${accuracy}m) must be accepted - a newer GPS fix always wins",
+                LocationPolicy.isBetter(next, current),
+            )
+            current = next
+            accepted++
+        }
+        assertTrue(accepted == jitter.size - 1)
     }
 
     @Test
-    fun `null is never accepted over a real fix`() {
-        // Losing the provider must not blank a position we already hold.
-        assertFalse(LocationPolicy.isBetter(null, fix(1_000L)))
-        assertFalse(LocationPolicy.isBetter(null, null))
+    fun `a newer but much less accurate GPS fix is still accepted`() {
+        val tight = gps(0L, accuracy = 3f)
+        val loose = gps(1_000L, accuracy = 48f)
+        assertTrue(LocationPolicy.isBetter(loose, tight))
     }
 
     @Test
-    fun `a clearly newer fix wins even when less accurate`() {
-        // This is the core of the bug: the user has moved, so position beats
-        // precision. A stale-but-tight fix must not hold the screen.
-        val old = fix(0L, accuracy = 5f)
-        val new = fix(LocationPolicy.STALE_AFTER_MS + 1_000L, accuracy = 80f)
-        assertTrue(LocationPolicy.isBetter(new, old))
-    }
-
-    @Test
-    fun `a clearly older fix never replaces a current one`() {
-        val current = fix(LocationPolicy.STALE_AFTER_MS + 1_000L, accuracy = 50f)
-        val ancient = fix(0L, accuracy = 1f)
-        assertFalse(LocationPolicy.isBetter(ancient, current))
-    }
-
-    @Test
-    fun `among comparable ages the more accurate wins`() {
-        val a = fix(10_000L, accuracy = 50f)
-        val b = fix(11_000L, accuracy = 8f)
-        assertTrue(LocationPolicy.isBetter(b, a))
-        assertFalse(LocationPolicy.isBetter(a, b))
-    }
-
-    @Test
-    fun `unknown accuracy does not win by being zero`() {
-        // Android reports 0f for "no accuracy". Treating that as the tightest
-        // possible fix would let a junk reading evict a good one.
-        val good = fix(10_000L, accuracy = 10f)
-        val unknown = fix(10_500L)       // hasAccuracy() == false
+    fun `a coarse network fix does not override a fresh GPS fix`() {
+        val freshGps = gps(10_000L, accuracy = 8f)
+        // Arrives 3 s later: well inside the grace window.
+        val coarse = network(13_000L, accuracy = 1200f)
         assertFalse(
-            "a fix with no accuracy must not beat a measured one",
-            LocationPolicy.isBetter(unknown, good),
+            "a cell-tower fix must not stomp a GPS fix this fresh",
+            LocationPolicy.isBetter(coarse, freshGps),
         )
     }
 
     @Test
-    fun `equal age and accuracy prefers the newer`() {
-        val a = fix(10_000L, accuracy = 10f)
-        val b = fix(10_500L, accuracy = 10f)
-        assertTrue(LocationPolicy.isBetter(b, a))
-        assertFalse(LocationPolicy.isBetter(a, b))
+    fun `a coarse fix may replace a GPS fix once it has gone stale`() {
+        val staleGps = gps(0L, accuracy = 8f)
+        val coarse = network(LocationPolicy.GPS_GRACE_MS + 500L, accuracy = 900f)
+        assertTrue(
+            "after the grace window a coarse position beats no update at all",
+            LocationPolicy.isBetter(coarse, staleGps),
+        )
     }
 
     @Test
-    fun `the rule is independent of any map`() {
-        // The whole point: this is reachable and decidable with no MapView,
-        // no Style and no renderer in existence. If this test ever needs a
-        // map to compile, location has been pulled back inside one.
-        val older = fix(0L, accuracy = 30f)
-        val newer = fix(60_000L, accuracy = 30f)
-        assertTrue(LocationPolicy.isBetter(newer, older))
+    fun `the grace boundary is exact`() {
+        val staleGps = gps(0L, accuracy = 8f)
+        assertFalse(LocationPolicy.isBetter(network(LocationPolicy.GPS_GRACE_MS - 1L), staleGps))
+        assertTrue(LocationPolicy.isBetter(network(LocationPolicy.GPS_GRACE_MS), staleGps))
+    }
+
+    // ---- ordering ------------------------------------------------------
+
+    @Test
+    fun `an older fix is never accepted, whatever the provider`() {
+        val current = gps(20_000L, accuracy = 20f)
+        assertFalse(LocationPolicy.isBetter(gps(19_000L, accuracy = 1f), current))
+        assertFalse(LocationPolicy.isBetter(network(5_000L, accuracy = 1f), current))
+    }
+
+    @Test
+    fun `the same instant is not an update`() {
+        val current = gps(5_000L, accuracy = 10f)
+        assertFalse(LocationPolicy.isBetter(gps(5_000L, accuracy = 1f), current))
+    }
+
+    @Test
+    fun `network replacing network just takes the newer`() {
+        assertTrue(LocationPolicy.isBetter(network(2_000L, 500f), network(1_000L, 50f)))
+        assertFalse(LocationPolicy.isBetter(network(1_000L, 50f), network(2_000L, 500f)))
+    }
+
+    @Test
+    fun `the first fix is accepted and null never replaces anything`() {
+        assertTrue(LocationPolicy.isBetter(gps(0L), null))
+        assertFalse(LocationPolicy.isBetter(null, gps(0L)))
+        assertFalse(LocationPolicy.isBetter(null, null))
+    }
+
+    // ---- monotonic clock ----------------------------------------------
+
+    @Test
+    fun `a backwards wall-clock jump does not freeze the position`() {
+        // NTP correction, or the user changing the clock. Under the old
+        // wall-clock rule the newest fix looked older than the held one and
+        // was rejected indefinitely.
+        val current = gps(10_000L, accuracy = 8f).apply { time = 1_700_000_900_000L }
+        val newer = gps(11_000L, accuracy = 8f).apply { time = 1_700_000_000_000L }
+        assertTrue(
+            "elapsedRealtimeNanos is monotonic, so this must still be accepted",
+            LocationPolicy.isBetter(newer, current),
+        )
+    }
+
+    @Test
+    fun `age is measured on the monotonic clock`() {
+        val f = gps(10_000L)
+        val now = 70_000L * 1_000_000L
+        assertTrue(LocationPolicy.ageMs(f, now) == 60_000L)
+        assertTrue(LocationPolicy.ageMs(null, now) == null)
+    }
+
+    @Test
+    fun `the rule is decidable with no map in existence`() {
+        // If this ever needs a MapView, Style or renderer to compile, location
+        // has been pulled back inside a map.
+        assertTrue(LocationPolicy.isBetter(gps(1_000L), gps(0L)))
     }
 }

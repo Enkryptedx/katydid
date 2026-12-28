@@ -4,6 +4,16 @@ import android.location.Location
 import androidx.compose.ui.graphics.Color
 import kotlin.math.roundToInt
 
+/** "45 s" / "3 min" / "2 h", for the stale-position banner. */
+private fun describeFixAge(ageMs: Long): String {
+    val seconds = ageMs / 1000L
+    return when {
+        seconds < 90L -> "${seconds}s"
+        seconds < 5400L -> "${seconds / 60L} min"
+        else -> "${seconds / 3600L} h"
+    }
+}
+
 /**
  * Ordered by severity — the ordinal is what the haptics use to tell an
  * escalation from a de-escalation.
@@ -36,6 +46,15 @@ fun resolveBanner(
     downloading: Boolean,
     error: String?,
     ageDays: Long?,
+    /**
+     * Age of the position fix in milliseconds, or null when it is unknown.
+     *
+     * Defaulted so existing call sites keep compiling, but the map passes it:
+     * a verdict computed from a position the phone stopped updating minutes
+     * ago is exactly the false reassurance rule 1 forbids, and until this
+     * existed nothing in the UI could tell the difference.
+     */
+    fixAgeMs: Long? = null,
 ): BannerState {
     if (index == null) {
         val detail = when {
@@ -64,6 +83,18 @@ fun resolveBanner(
             level = AlertLevel.UNKNOWN,
             headline = "Waiting for a location fix",
             detail = onDevice,
+            color = Tuning.UnknownBanner,
+        )
+    }
+
+    // RULE 1 AGAIN, for position rather than for data: a fix this old is not
+    // evidence about where the user is NOW, so no verdict may be drawn from
+    // it - least of all a green "Clear". At 60 mph a minute is a mile.
+    if (fixAgeMs != null && fixAgeMs > Tuning.FIX_STALE_AFTER_MS) {
+        return BannerState(
+            level = AlertLevel.UNKNOWN,
+            headline = "Location is " + describeFixAge(fixAgeMs) + " old",
+            detail = "$onDevice \u00b7 waiting for a fresh fix",
             color = Tuning.UnknownBanner,
         )
     }

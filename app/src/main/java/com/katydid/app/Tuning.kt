@@ -245,6 +245,16 @@ object Tuning {
      * Matches what the map overlay was already doing, so moving location out
      * of the map changes where fixes arrive, not how often.
      */
+    /**
+     * Past this age, a position fix is no longer evidence about where the
+     * user is now, so the banner refuses to draw a verdict from it.
+     *
+     * 60 s is about a mile at highway speed. Shorter would flap on a phone
+     * that is simply indoors; longer would let "Clear" stand on a position
+     * the user has visibly left.
+     */
+    const val FIX_STALE_AFTER_MS = 60_000L
+
     const val LOCATION_MIN_INTERVAL_MS = 2_000L
 
     /** Metres of movement before the platform need send another fix. */

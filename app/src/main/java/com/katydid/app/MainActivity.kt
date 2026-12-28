@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +73,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.DelayedMapListener
@@ -230,7 +233,14 @@ fun KatydidScreen() {
     // stale position, and Following and Locate inherited the same frozen
     // point. A stale position presented as current is the "never falsely
     // reassure" rule broken by plumbing instead of by logic.
-    val sharedLocation = rememberSharedUserLocation(locationGranted, locateRequest)
+    // Following is the one feature that legitimately needs a position while
+    // the app is in the background. Everything else stops at ON_STOP.
+    var followingActive by remember { mutableStateOf(false) }
+    val sharedLocation = rememberSharedUserLocation(
+        granted = locationGranted,
+        requestKey = locateRequest,
+        keepAliveInBackground = followingActive,
+    )
     LaunchedEffect(sharedLocation.value) {
         val fix = sharedLocation.value
         if (LocationPolicy.isBetter(fix, userLocation)) userLocation = fix
@@ -467,7 +477,24 @@ fun KatydidScreen() {
         }
     }
 
-    val banner = remember(userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays) {
+    // The fix ages whether or not anything else changes, so the banner needs
+    // a clock of its own. Without this tick the staleness check would only be
+    // re-evaluated when some OTHER input changed - which, on a phone that has
+    // quietly lost its fix, is precisely never.
+    var fixClockNanos by remember { mutableLongStateOf(SystemClock.elapsedRealtimeNanos()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000L)
+            fixClockNanos = SystemClock.elapsedRealtimeNanos()
+        }
+    }
+    val fixAgeMs = remember(userLocation, fixClockNanos) {
+        LocationPolicy.ageMs(userLocation, fixClockNanos)
+    }
+
+    val banner = remember(
+        userLocation, index, nearestMeters, dataset.isWorking, dataset.lastError, ageDays, fixAgeMs,
+    ) {
         resolveBanner(
             user = userLocation,
             index = index,
@@ -475,6 +502,7 @@ fun KatydidScreen() {
             downloading = dataset.isWorking,
             error = dataset.lastError,
             ageDays = ageDays,
+            fixAgeMs = fixAgeMs,
         )
     }
 
@@ -499,6 +527,9 @@ fun KatydidScreen() {
     // where the phone was; it never asks for a fix of its own and adds no
     // permission.
     val followMe = rememberFollowMe(userLocation)
+    LaunchedEffect(followMe.state.enabled) {
+        followingActive = followMe.state.enabled == true
+    }
 
     // The owner's own gear. Read by both verdicts; see MyDevices.kt.
     val myDevices = rememberMyDevices(context)
