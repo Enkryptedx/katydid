@@ -451,7 +451,12 @@ fun NearbyDevicesPanel(
                         flaggedCount = liveFlagged.size,
                         followingCount = followingFlaggedCount,
                     ),
-                    subline = verdictSubline(verdict, liveFlagged.size, listening),
+                    subline = verdictSubline(
+                        verdict,
+                        liveFlagged.size,
+                        listening,
+                        testCount = liveFlagged.count { it.isTest },
+                    ),
                     onClick = if (verdict == Verdict.ALERT) onOpenFollowing else null,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
@@ -697,6 +702,7 @@ private fun verdictSubline(
     verdict: Verdict,
     flaggedCount: Int,
     listening: ListeningStatus,
+    testCount: Int = 0,
 ): String =
     when (verdict) {
         // Straight from the one listening signal, which already knows whether
@@ -714,6 +720,14 @@ private fun verdictSubline(
 
         Verdict.ALERT ->
             "A tracker has turned up near you more than once. Open Following me for the record."
+    }.let { base ->
+        // The summary is the sentence that says what the screen MEANS, and
+        // after a Test alert it was flatly false: "a device in range matches a
+        // known surveillance signature" about a device that does not exist.
+        // Marking only the card would have left the app asserting something it
+        // knows is untrue, in smaller type.
+        val clause = ScanStatus.testClause(flaggedCount, testCount)
+        if (clause != null && verdict != Verdict.CLEAR) "$base \u00b7 $clause" else base
     }.let { base ->
         // A dead radio is appended to a real verdict rather than replacing it.
         // The alert is the headline; this is the caveat that the sweep behind
@@ -1436,7 +1450,13 @@ private fun ScanDeviceCard(
     // chip changes, so a user who marked something by mistake can still see
     // that it matched a surveillance signature.
     val flagged = device.match?.surveillance == true
-    val detected = device.match?.label ?: unknownLabelFor(device.kind)
+    // "(test)" when this is the injected probe. Same suffix and same function
+    // the Map banner uses: after tapping Test alert, this card read "Body
+    // camera (Axon)" with nothing on Scan saying it was not a real one.
+    val detected = TestDevicePolicy.label(
+        device.match?.label ?: unknownLabelFor(device.kind),
+        device.isTest,
+    )
     val radioWord = if (device.kind == RadioKind.BLUETOOTH) "Bluetooth" else "Wi-Fi"
     // When the user has named it, the detected label moves into the sub-line
     // rather than vanishing - the name answers "what is this to me", the label

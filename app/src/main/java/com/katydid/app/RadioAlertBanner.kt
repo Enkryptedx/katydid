@@ -181,7 +181,11 @@ fun buildRadioAlertBanner(
         // A synthetic alert must never be mistaken for a real one. It took
         // the real matcher, the real store and the real buzz to get here, so
         // the ONLY thing distinguishing it on screen is this label.
-        headline = if (subject.isTest) "$headline (test)" else headline,
+        // One rule for the suffix, shared with Scan's card and summary. The
+        // Map used to be the ONLY screen that said "(test)", which is how a
+        // synthetic Axon sighting came to sit on Scan looking exactly like a
+        // real body camera.
+        headline = TestDevicePolicy.label(headline, subject.isTest),
         // Both facts come from the LIVE record, so the signal and the age
         // move as the device is re-heard rather than freezing at the moment
         // the alert fired.

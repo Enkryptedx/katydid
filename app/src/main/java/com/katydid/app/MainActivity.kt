@@ -1471,9 +1471,31 @@ fun KatydidScreen() {
                     // family off says "stop surfacing this as a finding", not
                     // "pretend the radio heard nothing", which is the same
                     // distinction the camera filters draw on the map.
-                    flagged = remember(radio.flagged, enabledCategories, myDevices.revision) {
+                    // THE TEST PROBE LEAVES SCAN WHEN ITS MAP WARNING ENDS.
+                    //
+                    // "Test alert" injects a synthetic Axon sighting through the
+                    // real detection path, which is what makes it a trustworthy
+                    // test - and also why it was sitting in this list looking
+                    // exactly like a real body camera long after the Map had
+                    // stopped warning about one. The Map banner expires on the
+                    // 30 s hold; the probe stayed in the store until the scan
+                    // was torn down.
+                    //
+                    // Keyed on radioAlertTick, the same once-a-second clock the
+                    // banner's own age line uses, so the card disappears on the
+                    // tick that crosses the expiry rather than at the next
+                    // radio sweep. Real devices are never dropped by this.
+                    flagged = remember(
+                        radio.flagged,
+                        enabledCategories,
+                        myDevices.revision,
+                        radioAlertTick,
+                    ) {
                         AlertVisibility.visible(
-                            devices = radio.flagged,
+                            devices = TestDevicePolicy.withoutExpired(
+                                radio.flagged,
+                                SystemClock.elapsedRealtime(),
+                            ),
                             enabledCategories = enabledCategories,
                             // Scan draws its own "mine"/snoozed treatment per
                             // card lower down and needs the full list for that,
@@ -1484,7 +1506,15 @@ fun KatydidScreen() {
                             suppressed = { false },
                         )
                     },
-                    bluetooth = radio.bluetooth,
+                    // The same expiry on the full device lists, so the card is
+                    // gone from the Bluetooth section too rather than merely
+                    // dropping out of the flagged count and lingering below.
+                    bluetooth = remember(radio.bluetooth, radioAlertTick) {
+                        TestDevicePolicy.withoutExpired(
+                            radio.bluetooth,
+                            SystemClock.elapsedRealtime(),
+                        )
+                    },
                     bluetoothState = radio.bluetoothState,
                     wifi = radio.wifi,
                     wifiState = radio.wifiState,

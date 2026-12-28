@@ -63,6 +63,34 @@ object ScanStatus {
     }
 
     /**
+     * The clause appended to the verdict summary when the test probe is one of
+     * the things being counted.
+     *
+     * ## Why the summary needs it too
+     *
+     * The card got "(test)" and that is most of the fix, but the summary is the
+     * sentence that tells the user what the screen MEANS - "A device in range
+     * matches a known surveillance signature" - and that sentence was simply
+     * false after tapping Test alert. Marking the card and leaving the summary
+     * claiming a real match would still have the app asserting something it
+     * knows is not true, just in smaller type.
+     *
+     * Returns null when there is nothing to say, so the caller appends nothing
+     * rather than an empty separator.
+     */
+    fun testClause(flaggedCount: Int, testCount: Int): String? = when {
+        testCount <= 0 -> null
+        // Everything being counted is synthetic. Say so plainly rather than
+        // qualifying a claim that has no real subject left.
+        testCount >= flaggedCount ->
+            "This is the test alert${TestDevicePolicy.SUFFIX} - not a real device."
+        testCount == 1 ->
+            "One of these is the test alert${TestDevicePolicy.SUFFIX}."
+        else ->
+            "$testCount of these are the test alert${TestDevicePolicy.SUFFIX}."
+    }
+
+    /**
      * The status chips, in order.
      *
      * The listening chip is always first and is never replaced by anything.
