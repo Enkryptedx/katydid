@@ -559,7 +559,7 @@ fun NearbyDevicesPanel(
             }
 
             // Shown even with an empty list, on purpose: the empty state is
-            // exactly where "no drone detected" would otherwise be misread as
+            // exactly where an empty list would otherwise be misread as
             // "the sky is clear", so the card carries that sentence always.
             droneWatch?.let { watch ->
                 item {

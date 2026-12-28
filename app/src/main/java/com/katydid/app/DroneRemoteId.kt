@@ -27,8 +27,9 @@ package com.katydid.app
  *
  * 1. **Silence is not absence.** Remote ID is what a drone *chooses* to
  *    broadcast. Older aircraft, home-built ones, and anything with the feature
- *    disabled or removed broadcast nothing at all. "No drone detected" means
- *    "nothing announced itself", never "no drones here".
+ *    disabled or removed broadcast nothing at all. An empty list means
+ *    "nothing announced itself", and the UI never says it any other way - see
+ *    [DRONE_FORBIDDEN_PHRASE].
  * 2. **A broadcast is a self-report.** None of it is authenticated by default,
  *    so an identifier, a position and an operator location can all be
  *    fabricated by whatever is transmitting. The ASTM Authentication message
@@ -603,11 +604,42 @@ data class DroneSighting(
  */
 const val DRONE_SILENCE_NOTE: String =
     "Remote ID is what a drone chooses to broadcast. Older drones, home-built " +
-        "ones, and any with it switched off broadcast nothing at all \u2014 so " +
-        "\"no drone detected\" means nothing announced itself, NOT that the sky " +
-        "is clear."
+        "ones, and any with it switched off send nothing at all \u2014 so an " +
+        "empty list means nothing announced itself, NOT that the sky is clear."
 
 const val DRONE_SELF_REPORT_NOTE: String =
-    "Everything here is the drone's own self-report and is not verified. The " +
+    "Everything a drone sends is its own claim and is not verified. The " +
         "ID, its position and the operator location can all be spoofed by " +
         "whatever is transmitting."
+
+/**
+ * The phrase this feature must never print.
+ *
+ * "No drones" (or "no drone detected") is the one reading of an empty list that
+ * is false, and it is the one people reach for. Every string on the drone card
+ * is checked against this in DroneWordingTest.
+ */
+const val DRONE_FORBIDDEN_PHRASE: String = "no drone"
+
+/**
+ * The card's own one-line account of how old a WiFi-delivered position is.
+ *
+ * WiFi scans complete roughly every [Tuning.WIFI_SCAN_INTERVAL_MS], so a
+ * position that came in a beacon can be that old while the row otherwise looks
+ * live. Said in seconds, because that is the scale of the problem; a drone at
+ * 20 m/s has moved 700 m in the longest gap.
+ */
+fun wifiPositionAgeLabel(ageMs: Long): String {
+    val seconds = (ageMs.coerceAtLeast(0L) / 1000L).toInt()
+    return when {
+        seconds < 2 -> "WiFi position \u00b7 just read"
+        else -> "WiFi position \u00b7 $seconds s old"
+    }
+}
+
+/** Which radios have carried this drone, as the row says it. */
+fun droneTransportLabel(viaBluetooth: Boolean, viaWifi: Boolean): String = when {
+    viaBluetooth && viaWifi -> "heard on Bluetooth and WiFi"
+    viaWifi -> "heard on WiFi"
+    else -> "heard on Bluetooth"
+}

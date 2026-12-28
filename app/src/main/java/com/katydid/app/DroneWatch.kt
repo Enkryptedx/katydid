@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +36,7 @@ import com.katydid.app.design.KatydidColors
 import com.katydid.app.design.SpaceGrotesk
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Drones heard broadcasting Remote ID, accumulated across messages.
@@ -72,39 +75,65 @@ class DroneWatchState {
     var wifiAwareSupported by mutableStateOf(false)
         internal set
 
+    /**
+     * Whether the platform exposes beacon information elements to apps at all
+     * (`ScanResult.getInformationElements()`, API 30). Below that the WiFi
+     * Beacon transport is unreachable and the card says so.
+     */
+    var wifiBeaconReadable by mutableStateOf(false)
+        internal set
+
+    /**
+     * Fires a synthetic WiFi Remote ID beacon element through the REAL parser.
+     *
+     * Assigned by [rememberDroneWatch]. Defaults to a no-op so the state
+     * object is safe to construct in isolation.
+     */
+    internal var fireTestDrone: () -> Unit = {}
+
     val count: Int get() = drones.size
 }
 
 /**
- * The honest statement about the WiFi transport.
+ * The honest statement about the WiFi transport, under the drone card.
  *
  * ASTM F3411 defines three transports: Bluetooth LE, WiFi Beacon, and WiFi NAN
- * (Aware). Katydid implements the Bluetooth one, which is the one that works on
- * an unmodified phone.
+ * (Aware). Katydid listens on Bluetooth LE (legacy and Bluetooth 5 extended)
+ * and, on API 30+, reads the Remote ID element out of WiFi beacons.
  *
- * The other two are not quietly missing - they are genuinely hard here:
+ * What the note has to carry, every time:
  *
- * - **WiFi Beacon** carries Remote ID in a vendor-specific information element.
- *   Android only began exposing beacon IEs to apps in API 30
- *   (`ScanResult.getInformationElements()`), and even then the ~30-second scan
- *   throttle means a drone's position would be minutes stale - useless for
- *   something moving at 20 m/s.
- * - **WiFi NAN/Aware** needs the hardware feature, which many phones lack, and
- *   a subscribe session. On API 33+ it also needs NEARBY_WIFI_DEVICES, which
- *   this app already declares for the ordinary WiFi scan, so enabling it would
- *   add no new permission - but it would add a second always-on radio session,
- *   and it still only reaches drones that chose the NAN transport.
+ * - WiFi scans complete about every [Tuning.WIFI_SCAN_INTERVAL_MS] (35 s), so a
+ *   position that arrived over WiFi can be that old. Each row says how old.
+ * - **WiFi NAN/Aware** is not listened on. It needs the hardware feature,
+ *   which many phones lack, plus a subscribe session; a drone using only
+ *   that transport is missed.
+ * - A drone that does not broadcast at all is missed. Always.
+ * - Everything a drone sends is its own claim.
+ *
+ * Never the words "no drones" - see [DRONE_FORBIDDEN_PHRASE].
  */
-fun wifiNote(supported: Boolean): String = if (supported) {
-    "This phone reports WiFi Aware support, so the WiFi transport is reachable " +
-        "in principle. Katydid does not use it yet: it listens on Bluetooth LE " +
-        "only, which is the transport that works without a WiFi Aware session " +
-        "and without the ~30s scan throttle that would make a moving drone's " +
-        "position minutes stale."
-} else {
-    "This phone does not support WiFi Aware, so the WiFi NAN transport is not " +
-        "available here at all. Katydid listens on Bluetooth LE only. A drone " +
-        "broadcasting solely over WiFi will not appear."
+fun wifiNote(wifiAwareSupported: Boolean, wifiBeaconReadable: Boolean): String {
+    val wifiSeconds = (Tuning.WIFI_SCAN_INTERVAL_MS / 1000L).toInt()
+    val listening = if (wifiBeaconReadable) {
+        "Katydid listens for Remote ID in Bluetooth LE advertisements, including " +
+            "Bluetooth 5 Long Range, and in WiFi beacons. WiFi scans complete about " +
+            "every $wifiSeconds seconds, so a position that arrived over WiFi can be " +
+            "that old \u2014 each row says how old."
+    } else {
+        "Katydid listens for Remote ID in Bluetooth LE advertisements, including " +
+            "Bluetooth 5 Long Range. This Android version does not let apps read " +
+            "WiFi beacon contents, so a drone broadcasting only over WiFi is missed here."
+    }
+    val aware = if (wifiAwareSupported) {
+        "Drones using only WiFi Aware are still missed \u2014 this phone supports it, " +
+            "but Katydid does not listen on it yet."
+    } else {
+        "Drones using only WiFi Aware are still missed \u2014 this phone cannot " +
+            "receive it at all."
+    }
+    return "$listening $aware Drones that do not broadcast are missed too. " +
+        "Everything a drone sends is its own claim."
 }
 
 /**
@@ -213,6 +242,7 @@ fun rememberDroneWatch(): DroneWatchState {
 
     remember(context) {
         state.wifiAwareSupported = hasWifiAware(context)
+        state.wifiBeaconReadable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         true
     }
 
@@ -253,6 +283,19 @@ fun DronePanel(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(15.dp)
+
+    // A once-a-second clock for the "WiFi position - N s old" line. Only the
+    // age text reads it, so the tick cannot reorder rows; and it only runs
+    // while something has a WiFi position to age.
+    var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val anyWifiPosition = state.drones.any { it.wifiPositionElapsed != null }
+    LaunchedEffect(anyWifiPosition) {
+        if (!anyWifiPosition) return@LaunchedEffect
+        while (true) {
+            nowElapsed = SystemClock.elapsedRealtime()
+            delay(1_000L)
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -301,14 +344,14 @@ fun DronePanel(
             )
             Spacer(modifier = Modifier.height(9.dp))
             for (drone in state.drones) {
-                DroneRow(drone, userLatitude, userLongitude)
+                DroneRow(drone, userLatitude, userLongitude, nowElapsed)
                 Spacer(modifier = Modifier.height(7.dp))
             }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = wifiNote(state.wifiAwareSupported),
+            text = wifiNote(state.wifiAwareSupported, state.wifiBeaconReadable),
             color = KatydidColors.TextFaint,
             fontFamily = Inter,
             fontSize = 9.5.sp,
@@ -333,6 +376,7 @@ private fun DroneRow(
     drone: DroneSighting,
     userLatitude: Double?,
     userLongitude: Double?,
+    nowElapsed: Long,
 ) {
     val shape = RoundedCornerShape(11.dp)
     Column(
@@ -344,7 +388,10 @@ private fun DroneRow(
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
         Text(
-            text = drone.uasId?.takeIf { it.isNotEmpty() } ?: "(no ID broadcast)",
+            text = TestDevicePolicy.label(
+                drone.uasId?.takeIf { it.isNotEmpty() } ?: "(ID not broadcast)",
+                drone.isTest,
+            ),
             color = KatydidColors.TextPrimary,
             fontFamily = Inter,
             fontWeight = FontWeight.SemiBold,
@@ -356,12 +403,26 @@ private fun DroneRow(
                 append(drone.uaType?.let { DroneRemoteId.uaTypeLabel(it) } ?: "type not reported")
                 drone.idType?.let { append(" \u00b7 ${DroneRemoteId.idTypeLabel(it)}") }
                 drone.rssi?.let { append(" \u00b7 $it dBm") }
+                append(" \u00b7 ")
+                append(droneTransportLabel(drone.viaBluetooth, drone.viaWifi))
             },
             color = KatydidColors.TextFaint,
             fontFamily = Inter,
             fontSize = 10.sp,
             lineHeight = 14.sp,
         )
+
+        // The WiFi age line, only when the position on screen came over WiFi.
+        drone.wifiPositionElapsed?.let { readAt ->
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = wifiPositionAgeLabel(nowElapsed - readAt),
+                color = Tuning.LensDrone,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
+            )
+        }
 
         drone.operatorId?.takeIf { it.isNotEmpty() }?.let {
             Spacer(modifier = Modifier.height(3.dp))
