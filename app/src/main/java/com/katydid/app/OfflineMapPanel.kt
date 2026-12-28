@@ -76,6 +76,9 @@ class OfflineMapState(
 
     val totalBytes: Long get() = areas.sumOf { it.byteSize }
 
+    /** How many of this area's tiles an overlapping save also needs. */
+    fun sharedTileCount(id: Long): Int = store.sharedTileCount(id)
+
     fun hasStreetDetail(latitude: Double, longitude: Double): Boolean =
         store.hasStreetDetail(latitude, longitude)
 
@@ -189,8 +192,17 @@ private val Accent = Color(0xFF3BA3F2)
 fun OfflineMapPanel(
     state: OfflineMapState,
     progress: SaveProgress?,
-    centerLatitude: Double,
-    centerLongitude: Double,
+    /**
+     * Centre of the map that is SHOWING, or null when no map has reported a
+     * viewport yet.
+     *
+     * Nullable on purpose. These used to arrive as `centre ?: 0.0`, so an
+     * unknown viewport silently became the Atlantic off West Africa - the
+     * panel would happily offer to save an area at (0, 0) and the estimate
+     * described tiles the user had never looked at.
+     */
+    centerLatitude: Double?,
+    centerLongitude: Double?,
     selected: SaveRadius,
     onSelect: (SaveRadius) -> Unit,
     onSave: () -> Unit,
@@ -199,8 +211,10 @@ fun OfflineMapPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haveCentre = centerLatitude != null && centerLongitude != null
     val (tiles, estimatedBytes) = remember(centerLatitude, centerLongitude, selected) {
-        state.estimate(centerLatitude, centerLongitude, selected)
+        if (centerLatitude == null || centerLongitude == null) 0 to 0L
+        else state.estimate(centerLatitude, centerLongitude, selected)
     }
 
     Column(
@@ -299,8 +313,9 @@ fun OfflineMapPanel(
 
             Spacer(Modifier.height(10.dp))
             PrimaryButton(
-                label = "Save this area",
-                onClick = onSave,
+                label = if (haveCentre) "Save this area" else "Waiting for the map\u2026",
+                enabled = haveCentre,
+                onClick = { if (haveCentre) onSave() },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -344,7 +359,7 @@ fun OfflineMapPanel(
             )
         } else {
             for (area in state.areas) {
-                SavedAreaRow(area = area, onDelete = { onDelete(area.id) })
+                SavedAreaRow(area = area, onDelete = { onDelete(area.id) }, state = state)
             }
         }
     }
@@ -394,10 +409,16 @@ private fun DownloadProgress(progress: SaveProgress, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun SavedAreaRow(area: SavedArea, onDelete: () -> Unit) {
+private fun SavedAreaRow(area: SavedArea, onDelete: () -> Unit, state: OfflineMapState) {
     val when_ = remember(area.savedAt) {
         DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(area.savedAt))
     }
+    // Deleting a saved area is not undoable without a download, and a download
+    // is exactly what the user may not have. So it asks first, in place, and
+    // says what will actually be removed - which is NOT the whole area when a
+    // neighbouring save overlaps it.
+    var confirming by remember(area.id) { mutableStateOf(false) }
+    val shared = remember(area.id, state.revision) { state.sharedTileCount(area.id) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -417,16 +438,58 @@ private fun SavedAreaRow(area: SavedArea, onDelete: () -> Unit) {
             )
         }
         Spacer(Modifier.width(8.dp))
+        if (confirming) {
+            Text(
+                text = "Cancel",
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { confirming = false }
+                    .semantics { contentDescription = "Keep this saved area" }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "Confirm",
+                color = Tuning.RedBanner,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        confirming = false
+                        onDelete()
+                    }
+                    .semantics { contentDescription = "Confirm deleting this saved area" }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        } else {
+            Text(
+                text = "Delete",
+                color = Tuning.RedBanner.copy(alpha = 0.95f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { confirming = true }
+                    .semantics { contentDescription = "Delete this saved area" }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+    }
+    if (confirming) {
         Text(
-            text = "Delete",
-            color = Tuning.RedBanner.copy(alpha = 0.95f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onDelete() }
-                .semantics { contentDescription = "Delete this saved area" }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+            text = if (shared > 0) {
+                "Delete this area? ${area.tileCount - shared} map images go; " +
+                    "$shared are shared with another saved area and stay."
+            } else {
+                "Delete this area? All ${area.tileCount} map images go. " +
+                    "Getting them back needs a connection."
+            },
+            color = Color.White.copy(alpha = 0.7f),
+            fontSize = 10.sp,
+            modifier = Modifier.padding(bottom = 6.dp),
         )
     }
 }
@@ -461,13 +524,21 @@ private fun RadiusChip(
 }
 
 @Composable
-private fun PrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun PrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .clip(RoundedCornerShape(9.dp))
-            .background(Accent)
-            .clickable { onClick() }
+            .background(if (enabled) Accent else Accent.copy(alpha = 0.3f))
+            // enabled = false also takes it out of the gesture and
+            // accessibility trees, so a disabled button cannot ripple under a
+            // press and then do nothing.
+            .clickable(enabled = enabled) { onClick() }
             .padding(vertical = 10.dp),
     ) {
         Text(

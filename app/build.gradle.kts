@@ -12,7 +12,7 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 54
+        versionCode = 57
 
         // MapLibre ships native .so files for four ABIs. x86 and x86_64 are
         // emulator-only for a phone app, and they were adding ~28 MB of

@@ -170,7 +170,21 @@ class MainActivity : ComponentActivity() {
  * viewports: returning to bounds already scanned then costs nothing instead of
  * re-scanning the dataset.
  */
-private data class MapBounds(
+/**
+ * Where a map is looking, shared across the two renderers.
+ *
+ * Switching maps used to restart the incoming one at its own default - the
+ * whole United States for MapLibre, the osmdroid default otherwise - so the
+ * user lost their place every time they flipped the test switch. Both maps
+ * now report this on idle and both consume it on open.
+ */
+internal data class MapCameraPosition(
+    val latitude: Double,
+    val longitude: Double,
+    val zoom: Double,
+)
+
+internal data class MapBounds(
     val south: Double,
     val north: Double,
     val west: Double,
@@ -187,7 +201,7 @@ private data class MapBounds(
  * until it does.
  */
 @Stable
-private class MapZoomControls {
+internal class MapZoomControls {
     internal var zoomIn: (() -> Unit)? = null
     internal var zoomOut: (() -> Unit)? = null
 }
@@ -224,6 +238,20 @@ fun KatydidScreen() {
     // Bumped to ask the map for a fresh fix + re-centre.
     var locateRequest by remember { mutableIntStateOf(0) }
 
+    /**
+     * One line of map state the user needs to see: a source that failed to
+     * load, or a locate tap that has nothing to centre on yet.
+     *
+     * A failed source renders an EMPTY map, which is visually identical to
+     * "there are no cameras here" - the most dangerous thing this app can
+     * show. It must say so out loud.
+     *
+     * Declared HERE, above the shared-location effect that clears it, because
+     * Kotlin resolves locals in declaration order and the effect runs earlier
+     * in this function than the map-switch state does.
+     */
+    var mapNotice by remember { mutableStateOf<String?>(null) }
+
     // Location is owned HERE, above both maps, and neither map owns it.
     //
     // In 2A the only thing feeding `userLocation` was OsmMap's
@@ -244,6 +272,11 @@ fun KatydidScreen() {
     LaunchedEffect(sharedLocation.value) {
         val fix = sharedLocation.value
         if (LocationPolicy.isBetter(fix, userLocation)) userLocation = fix
+        // A fix arriving answers "Waiting for GPS", so the notice clears
+        // itself rather than sitting there after the problem is solved.
+        if (fix != null && mapNotice != null && mapNotice!!.startsWith("Waiting")) {
+            mapNotice = null
+        }
     }
 
     val dataset = remember { CameraDatasetRepository(context.applicationContext) }
@@ -263,7 +296,16 @@ fun KatydidScreen() {
     var lastMatchLon by remember { mutableStateOf(Double.NaN) }
 
     // Map view state: what is drawn, how many are in view, what is tapped.
-    var bounds by remember { mutableStateOf<MapBounds?>(null) }
+    // The last rectangle ANY map reported, plus which map reported it.
+    //
+    // Staleness across a map switch is DERIVED from the tag rather than
+    // cleared by an effect. Clearing in a LaunchedEffect keyed on the switch
+    // was a race: MapLibre publishes once at construction, and nothing orders
+    // that first report against the effect, so on launch or on a switch the
+    // clear could land afterwards and wipe the viewport the incoming map had
+    // just correctly reported - leaving the pill blank until the user panned.
+    var rawBounds by remember { mutableStateOf<MapBounds?>(null) }
+    var boundsSource by remember { mutableStateOf<MapSource?>(null) }
     var clusters by remember { mutableStateOf<List<CameraCluster>>(emptyList()) }
     /**
      * Whether the user has dismissed the "no street detail saved here" hint.
@@ -317,7 +359,22 @@ fun KatydidScreen() {
     // which is the safe direction for a default.
     var newMapEnabled by remember { mutableStateOf(false) }
     var newMapReadout by remember { mutableStateOf("") }
-    var newMapTap by remember { mutableStateOf<String?>(null) }
+
+    // Shared between the two maps so flipping the switch keeps the place and
+    // the zoom, in both directions.
+    var sharedCamera by remember { mutableStateOf<MapCameraPosition?>(null) }
+
+    // The viewport, but only if the map currently on screen is the one that
+    // reported it.
+    //
+    // Derived, not cleared. An effect keyed on the switch could not be
+    // ordered against MapLibre's publish-at-construction, so it could wipe
+    // the incoming map's first and only report and leave the pill blank until
+    // the user panned. Reading the tag has no such window: the instant the
+    // switch flips, the other map's rectangle simply stops being current.
+    val currentMapSource = if (newMapEnabled) MapSource.LIBRE else MapSource.OSM
+    val bounds: MapBounds? =
+        if (boundsSource == currentMapSource) rawBounds else null
 
     // The device the user is hunting for with the hot/cold meter, or null when
     // the Locate view is closed. Session state in composition only - like
@@ -468,6 +525,18 @@ fun KatydidScreen() {
         } else {
             locateRequest++
             dataset.ensureReady(scope)
+            // Tapping locate with no fix yet used to do nothing visible: the
+            // request went out, the map stayed put, and the user had no way
+            // to tell the difference between "working on it" and "broken".
+            mapNotice = if (userLocation == null) {
+                if (!providerEnabled) {
+                    "Location is switched off \u2014 turn on GPS to centre the map"
+                } else {
+                    "Waiting for GPS\u2026"
+                }
+            } else {
+                null
+            }
         }
     }
 
@@ -594,8 +663,10 @@ fun KatydidScreen() {
     // The middle of the current viewport - which is what "this area" means.
     // Deliberately the map centre and not the user's fix: saving an area is
     // about where they are looking, and must not depend on a location grant.
-    val centerLatitude = bounds?.let { (it.south + it.north) / 2.0 }
-    val centerLongitude = bounds?.let { (it.west + it.east) / 2.0 }
+    // Centre of whichever map is showing. Null until that map reports.
+    val viewportCentre = MapViewportRules.centre(bounds)
+    val centerLatitude = viewportCentre?.first
+    val centerLongitude = viewportCentre?.second
 
     // Zoomed in to street level somewhere with nothing saved. The map is
     // showing an upscale of the bundled base; offer the download rather than
@@ -666,8 +737,23 @@ fun KatydidScreen() {
                     index = index,
                     enabled = enabledKinds,
                     savedRevision = offline.revision,
-                    onSelect = { newMapTap = it },
+                    startCamera = sharedCamera,
+                    // The SAME shared state the old map and the banner use,
+                    // so the dot, the banner and Following cannot disagree.
+                    userLocation = userLocation,
+                    fixAgeMs = fixAgeMs,
+                    locateRequest = locateRequest,
+                    zoomControls = zoomControls,
+                    // The real card, not a string: tapping a camera on the
+                    // new map opens exactly what the old map opens.
+                    onSelect = { selectedCamera = it },
                     onReadout = { newMapReadout = it },
+                    onSourceError = { mapNotice = it },
+                    onBounds = {
+                        rawBounds = it
+                        boundsSource = MapSource.LIBRE
+                    },
+                    onCamera = { sharedCamera = it },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -684,7 +770,18 @@ fun KatydidScreen() {
                     // and neither can overwrite a newer one with an older.
                     onLocation = { if (LocationPolicy.isBetter(it, userLocation)) userLocation = it },
                     onSelect = { selectedCamera = it },
-                    onBounds = { bounds = it },
+                    onBounds = {
+                        rawBounds = it
+                        boundsSource = MapSource.OSM
+                        // Feed the shared camera from the old map too, or
+                        // switching back to MapLibre would jump to the US.
+                        sharedCamera = MapCameraPosition(
+                            latitude = (it.south + it.north) / 2.0,
+                            longitude = (it.west + it.east) / 2.0,
+                            zoom = it.zoom,
+                        )
+                    },
+                    startCamera = sharedCamera,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -693,10 +790,10 @@ fun KatydidScreen() {
                 NewMapSwitch(
                     enabled = newMapEnabled,
                     readout = newMapReadout,
-                    tapInfo = newMapTap,
                     onToggle = {
                         newMapEnabled = !newMapEnabled
-                        newMapTap = null
+                        // A camera card belongs to the map that was showing.
+                        selectedCamera = null
                         newMapReadout = ""
                     },
                     modifier = Modifier
@@ -721,6 +818,9 @@ fun KatydidScreen() {
                     hasFix = userLocation != null,
                     onRetry = locateMe,
                 )
+                if (mapNotice != null) {
+                    StatusPill(text = mapNotice!!)
+                }
                 CamerasInViewPill(
                     count = inViewCount,
                     filtered = enabledKinds.size < CameraKind.entries.size,
@@ -729,10 +829,16 @@ fun KatydidScreen() {
             }
 
             // Filter control, with its panel hanging directly beneath it.
+            //
+            // zIndex 5f puts this column above the map chrome (3f) and above
+            // the "New map (test)" box (4f). Without it the offline panel sat
+            // at the default 0 and the test box could cover its Delete row -
+            // a destructive control hidden behind a debug widget.
             Column(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .zIndex(5f)
                     .padding(end = 16.dp, top = 8.dp),
             ) {
                 FilterButton(
@@ -771,8 +877,11 @@ fun KatydidScreen() {
                     OfflineMapPanel(
                         state = offline,
                         progress = saveProgress,
-                        centerLatitude = centerLatitude ?: 0.0,
-                        centerLongitude = centerLongitude ?: 0.0,
+                        // Nullable on purpose: an unknown viewport must not
+                        // be silently reported as (0, 0), which is open water
+                        // off West Africa.
+                        centerLatitude = centerLatitude,
+                        centerLongitude = centerLongitude,
                         selected = saveRadius,
                         onSelect = { saveRadius = it },
                         onSave = {
@@ -788,31 +897,47 @@ fun KatydidScreen() {
                 }
             }
 
+            // Attribution stays composed - it is a licence requirement while
+            // map imagery is on screen - but it is explicitly BELOW the
+            // panels, so an open panel covers it the way any dialog would
+            // rather than the credits covering a Delete button.
             MapAttribution(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
+                    .zIndex(1f)
                     .padding(4.dp),
             )
 
-            // Bottom-right, lifted clear of the attribution strip.
-            LocateMeButton(
-                onClick = locateMe,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 32.dp),
-            )
+            // The locate and zoom controls are HIDDEN while a panel is open.
+            //
+            // z-order alone was not enough. In the field photo the zoom (+/-),
+            // the locate button and the credits strip were all sitting over
+            // the open Offline panel's Delete row - they are separate children
+            // of this Box and were drawing after it. Raising the panel fixes
+            // the stacking, but these controls do nothing useful while a panel
+            // is open anyway, and a destructive control must not share space
+            // with anything. So they come off the screen entirely.
+            val panelOpen = offlineOpen || filtersOpen
+            if (!panelOpen) {
+                // Bottom-right, lifted clear of the attribution strip.
+                LocateMeButton(
+                    onClick = locateMe,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 32.dp),
+                )
 
-            // Sits above both the attribution and the locate button.
-            // Zoom controls live on the right edge, vertically centred, so they
-            // cannot collide with the required attribution at the bottom-left
-            // nor with the locate button at the bottom-right.
-            ZoomButtons(
-                onZoomIn = { zoomControls.zoomIn?.invoke() },
-                onZoomOut = { zoomControls.zoomOut?.invoke() },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 16.dp),
-            )
+                // Zoom controls live on the right edge, vertically centred, so
+                // they cannot collide with the required attribution at the
+                // bottom-left nor with the locate button at the bottom-right.
+                ZoomButtons(
+                    onZoomIn = { zoomControls.zoomIn?.invoke() },
+                    onZoomOut = { zoomControls.zoomOut?.invoke() },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 16.dp),
+                )
+            }
 
             // Replaces the silent network fetch an online map would do here.
             //
@@ -1114,18 +1239,13 @@ private fun CamerasInViewPill(
     filtered: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (count == null) return
-    val shown = String.format(Locale.US, "%,d", count)
-    val suffix = if (filtered) " (filtered)" else ""
+    // Unknown count renders nothing at all - never a confident "0".
+    val text = MapViewportRules.inViewText(count, filtered) ?: return
     // No "zoom in to see pins" any more: clusters render at every zoom, so the
     // map is never blank and the hint would be telling the user to fix a
     // problem that no longer exists.
     StatusPill(
-        text = when (count) {
-            0 -> "No cameras in view$suffix"
-            1 -> "1 camera in view$suffix"
-            else -> "$shown cameras in view$suffix"
-        },
+        text = text,
         modifier = modifier,
     )
 }
@@ -1491,6 +1611,8 @@ private fun OsmMap(
     onLocation: (Location) -> Unit,
     onSelect: (CameraSelection?) -> Unit,
     onBounds: (MapBounds) -> Unit,
+    /** Where the other map was looking, so a switch keeps the place. */
+    startCamera: MapCameraPosition?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1533,7 +1655,18 @@ private fun OsmMap(
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
 
             // osmdroid draws its own attribution-free tiles; ours is the Compose overlay.
-            controller.setZoom(Tuning.INITIAL_ZOOM)
+            //
+            // Open where the other map was looking, if it has reported. Read
+            // once at construction rather than observed: this block builds the
+            // MapView, and re-centring on every later change would fight the
+            // user's own panning.
+            val start = startCamera
+            if (start != null) {
+                controller.setZoom(start.zoom)
+                controller.setCenter(GeoPoint(start.latitude, start.longitude))
+            } else {
+                controller.setZoom(Tuning.INITIAL_ZOOM)
+            }
         }
     }
 
