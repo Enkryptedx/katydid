@@ -267,6 +267,50 @@ def tiles_for(region: tuple) -> list:
     return out
 
 
+# Types owned by the other two harvesters, which merge into the same file.
+# This script must never emit or delete them.
+RESERVED_TYPES = frozenset({"speed_camera", "red_light_camera", "traffic_monitoring_camera"})
+
+
+def load_existing(path: str) -> list:
+    """The file as it stands, or [] when there is none yet."""
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def clean_tag(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:48] if text else None
+
+
+def parse_bearing(tags: dict) -> int | None:
+    """A compass bearing in whole degrees, or None.
+
+    `direction` also carries cardinal words (N, SSW) and occasionally a range;
+    only a plain number is taken, because a wrong bearing is worse than none.
+    """
+    for key in ("direction", "camera:direction"):
+        raw = tags.get(key)
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if not text:
+            continue
+        try:
+            return int(round(float(text))) % 360
+        except ValueError:
+            continue
+    return None
+
+
 def camera_type(tags: dict) -> str | None:
     for key in ("surveillance:type", "surveillance"):
         value = tags.get(key)
@@ -305,31 +349,102 @@ def main() -> int:
                     continue
                 by_id[int(element["id"])] = element
 
-    # Dedupe on the rounded position too, not just the node id. Directional
-    # ALPR installations are routinely mapped as several nodes on one point,
-    # which are identical once rounded and would only bloat the file - the
-    # nearest-camera distance is unchanged by dropping them.
-    cameras = []
-    seen_positions = set()
+    # Dedupe on the rounded position, as before - ONE pin per position and
+    # kind, so the camera count does not move.
+    #
+    # What changed: the merged nodes' bearings are no longer thrown away. A
+    # directional ALPR site is routinely mapped as several nodes on one point,
+    # and measuring the cache showed 1,233 merge groups whose members DISAGREE
+    # on direction - two thirds of them by 90 degrees or more, including
+    # gantries with 0/180 and sites carrying all four approaches. Dropping
+    # those lost the only tag that says which way the camera looks. They are
+    # now collected onto the single surviving pin.
+    grouped: dict[tuple, dict] = {}
     for element in by_id.values():
+        tags = element.get("tags") or {}
         lat = round(float(element["lat"]), 5)
         lon = round(float(element["lon"]), 5)
-        kind = camera_type(element.get("tags") or {})
+        kind = camera_type(tags)
         key = (lat, lon, kind)
-        if key in seen_positions:
-            continue
-        seen_positions.add(key)
-        entry = {"lat": lat, "lon": lon}
-        if kind:
-            entry["type"] = kind
+        slot = grouped.get(key)
+        if slot is None:
+            slot = {"lat": lat, "lon": lon, "kind": kind, "dirs": [], "mf": None}
+            grouped[key] = slot
+        bearing = parse_bearing(tags)
+        if bearing is not None and bearing not in slot["dirs"]:
+            slot["dirs"].append(bearing)
+        if slot["mf"] is None:
+            maker = clean_tag(tags.get("manufacturer")) or clean_tag(tags.get("brand"))
+            if maker:
+                slot["mf"] = maker
+
+    # Manufacturer goes in a lookup table: 366 distinct names repeat across
+    # ~195k rows, so an index plus one table is far smaller than the strings.
+    mf_table: list[str] = []
+    mf_index: dict[str, int] = {}
+    cameras = []
+    for slot in grouped.values():
+        entry = {"lat": slot["lat"], "lon": slot["lon"]}
+        if slot["kind"]:
+            entry["type"] = slot["kind"]
+        if slot["mf"]:
+            name = slot["mf"]
+            if name not in mf_index:
+                mf_index[name] = len(mf_table)
+                mf_table.append(name)
+            entry["m"] = mf_index[name]
+        if slot["dirs"]:
+            entry["d"] = sorted(slot["dirs"])
         cameras.append(entry)
+
+    # Rows this harvester does not own must survive its rewrite.
+    #
+    # build_enforcement_dataset.py and build_traffic_camera_dataset.py MERGE
+    # their rows into this same file. This script rewrites the file whole, so
+    # without this it silently deletes every speed, red-light and traffic row
+    # - 12,872 of them in the current dataset - and the only symptom would be
+    # those pins quietly disappearing from the app.
+    preserved = []
+    existing = load_existing(args.out)
+    for row in existing:
+        if not isinstance(row, dict):
+            continue
+        if row.get("type") in RESERVED_TYPES:
+            preserved.append(row)
+    if preserved:
+        # A reserved row is usually a RELABEL of a row this harvester also
+        # emits, not an extra pin: the traffic harvester's own README says
+        # ~9,100 of its nodes were already in the file as surveillance rows.
+        # So the reserved row WINS at its position and our own row there is
+        # dropped. Without this the file gains a duplicate pin per relabel -
+        # measured at 10,506 of them, which inflated the camera count by
+        # exactly that much on the first run of this change.
+        reserved_positions = {(row.get("lat"), row.get("lon")) for row in preserved}
+        before_drop = len(cameras)
+        cameras = [c for c in cameras if (c["lat"], c["lon"]) not in reserved_positions]
+        superseded = before_drop - len(cameras)
+        cameras.extend(preserved)
+        log(
+            f"preserved    : {len(preserved)} reserved-type rows "
+            f"({superseded} of our own rows superseded by them)"
+        )
 
     # Stable order keeps the committed file's diff meaningful between refreshes.
     cameras.sort(key=lambda c: (c["lat"], c["lon"]))
 
+    # The lookup tables ride in a header object with NO lat/lon.
+    #
+    # That shape is deliberate: the app's parser drops any row without both
+    # coordinates and skips unknown keys, so the header is invisible to the
+    # version already on people's phones. The file stays a flat JSON array and
+    # an old build reads exactly the same cameras out of it.
+    payload = [{"tables": {"mf": mf_table}}] + cameras
+
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
-        json.dump(cameras, handle, separators=(",", ":"), ensure_ascii=False)
+        json.dump(payload, handle, separators=(",", ":"), ensure_ascii=False)
+    log(f"manufacturers: {len(mf_table)} distinct, pooled into a lookup table")
+    log(f"directions   : {sum(1 for c in cameras if c.get('d'))} rows carry at least one bearing")
 
     elapsed = time.time() - started
     size = os.path.getsize(args.out)
