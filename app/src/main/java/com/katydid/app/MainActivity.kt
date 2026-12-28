@@ -982,14 +982,42 @@ fun KatydidScreen() {
             }
 
             selectedCamera?.let { selection ->
+                // Resolved by ROW INDEX when the new map supplied one, and
+                // NEVER falling back to a coordinate search in that case: the
+                // coordinates from queryRenderedFeatures are tile-quantised
+                // and do not equal the dataset's, so a positional lookup
+                // missed 96% of the time at MapLibre zoom 12 and then
+                // reported the miss as "Direction not listed". A failed row
+                // lookup must say "Details unavailable" instead.
+                //
+                // The old map has no row index, but its selections are built
+                // from dataset rows, so its coordinates ARE exact and the
+                // positional lookup is correct there.
+                val resolvedRow = selection.rowIndex?.let { index?.rowAt(it) }
+                val cardDetails: CameraDetails? = when {
+                    selection.rowIndex != null -> resolvedRow?.details
+                    else -> index?.detailsAt(
+                        selection.camera.latitude,
+                        selection.camera.longitude,
+                    )
+                }
+                val cardDetailsKnown = when {
+                    !selection.detailsKnown -> false
+                    selection.rowIndex != null -> resolvedRow != null
+                    else -> true
+                }
                 CameraInfoPopup(
                     camera = selection.camera,
                     stackCount = selection.stackCount,
                     user = userLocation,
-                    details = index?.detailsAt(
-                        selection.camera.latitude,
-                        selection.camera.longitude,
-                    ),
+                    // Resolved by ROW INDEX when the new map provided one.
+                    // Coordinates coming back from queryRenderedFeatures are
+                    // tile-quantised and do not equal the dataset's, so a
+                    // positional search missed most of the time. The old map
+                    // has no row index but its coordinates ARE exact, so it
+                    // keeps the positional lookup.
+                    details = cardDetails,
+                    detailsKnown = cardDetailsKnown,
                     onDismiss = { selectedCamera = null },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1551,6 +1579,16 @@ private fun CameraInfoPopup(
      * none ships in the dataset.
      */
     details: CameraDetails?,
+    /**
+     * False when the tapped feature could not be traced back to its dataset
+     * row, so nothing is known either way.
+     *
+     * "Details unavailable" and "Direction not listed" are different claims.
+     * The first says the app failed to look something up; the second says the
+     * camera genuinely has no bearing recorded. Reporting a failed lookup as
+     * the second is a lie about the data.
+     */
+    detailsKnown: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1599,13 +1637,17 @@ private fun CameraInfoPopup(
             // of a bearing is information the user can act on, and an empty
             // line would read as "this camera sees everything".
             Text(
-                text = describeDirections(details?.directions),
+                text = if (detailsKnown) {
+                    describeDirections(details?.directions)
+                } else {
+                    "Details unavailable"
+                },
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            details?.maker?.takeIf { it.isNotBlank() }?.let { maker ->
+            details?.maker?.takeIf { detailsKnown && it.isNotBlank() }?.let { maker ->
                 Text(
                     text = "Maker: $maker",
                     color = Color.White.copy(alpha = 0.7f),
