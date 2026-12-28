@@ -219,10 +219,28 @@ class NightModeTest {
     fun `there is a visible on-off control that states its state in words`() {
         val components = source("design/KatydidComponents.kt")
         assertTrue("the switch must live in the shared bottom bar", components.contains("NightModeSwitch("))
-        // Not a tint: night mode is the mode in which colour stops carrying
-        // meaning, so the control for it cannot be read by colour.
-        assertTrue(components.contains("\"Night on\""))
-        assertTrue(components.contains("\"Night off\""))
+        // Labelled with the NOUN. "Night off" read as the name of a button
+        // that turns night off - a control stating its state and a control
+        // stating its action are indistinguishable at a glance.
+        assertTrue(components.contains("text = \"Night\","))
+        // Checked as a Text LITERAL, not as a bare string: the KDoc above the
+        // composable quotes the old wording to explain why it changed, and a
+        // plain contains() matched the explanation.
+        assertFalse(
+            "the state must not be back in the label",
+            components.contains("text = \"Night on\"") || components.contains("text = \"Night off\""),
+        )
+        assertFalse(
+            components.contains("if (enabled) \"Night on\" else \"Night off\""),
+        )
+        // The state is carried by the moon's FILL, which is a difference in
+        // area rather than hue, so it survives the night filter as a word did.
+        assertTrue(components.contains("if (enabled) {"))
+        assertTrue("filled when on", components.contains("drawCircle(color = tint, radius = r, center = c)"))
+        assertTrue("outlined when off", components.contains("style = Stroke("))
+        // And the whole sentence is still spoken.
+        assertTrue(components.contains("\"Night mode, on. Tap to turn off.\""))
+        assertTrue(components.contains("\"Night mode, off. Tap to turn on.\""))
         // And the long-press stays as a shortcut, not as the only way in.
         assertTrue(source("design/KatydidComponents.kt").contains("onLongPress"))
     }

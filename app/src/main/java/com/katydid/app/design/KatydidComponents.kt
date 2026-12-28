@@ -741,13 +741,26 @@ fun KatydidBottomNav(
 /**
  * The clear on/off control for night mode.
  *
- * ## It says the state in words
+ * ## It is labelled "Night", not "Night off"
  *
- * "Night on" / "Night off", not a colour change and not an icon that fills in.
- * Night mode's entire premise is that hue stops carrying meaning - so a
- * control whose state is carried by a tint would be a control you cannot read
- * in the mode it controls. The crescent fills in as well, but the word is what
- * is actually load-bearing.
+ * The first version put the STATE in the label - "Night on" / "Night off" - on
+ * the reasoning that night mode is the mode in which hue stops carrying
+ * meaning, so a control whose state was carried by a tint would be unreadable
+ * in the mode it controls. The reasoning was right and the wording was wrong:
+ * beside the other items in a navigation bar, "Night off" reads as the name of
+ * a button that TURNS night off. A control that states its own state and a
+ * control that states what it will do are indistinguishable at a glance, and
+ * this one was both at once.
+ *
+ * So the label is the noun - "Night", like "Scan" and "Map" beside it - and the
+ * state moves to the moon: FILLED when on, OUTLINED when off. That keeps the
+ * original requirement intact, because filled versus outlined is a difference
+ * in shape and area, not in hue, so it survives the night filter exactly as a
+ * word would.
+ *
+ * The full state is still spoken. [contentDescription] carries "Night mode, on.
+ * Tap to turn off." - a screen reader gets the whole sentence, which is where
+ * the state belongs for someone who cannot see either the fill or the tint.
  *
  * ## Why it is not a Switch
  *
@@ -799,7 +812,9 @@ fun NightModeSwitch(
         }
         Spacer(modifier = Modifier.height(3.dp))
         Text(
-            text = if (enabled) "Night on" else "Night off",
+            // The noun, matching the nav items beside it. The state is in the
+            // moon's fill and in the spoken description, not in this word.
+            text = "Night",
             color = tint,
             fontFamily = SpaceGrotesk,
             fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium,
