@@ -751,6 +751,16 @@ internal fun NewMapScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         mapView.addOnDidFinishRenderingFrameListener(frameListener)
+        // The dot count is read from what was RENDERED, and the camera-idle
+        // listener fires before the tiles have landed - so a freshly opened
+        // map said "6 cameras in view" with no dot count while four marks were
+        // on screen, and idle never fired again. DidBecomeIdle fires once the
+        // renderer has nothing left to draw: tiles in, sources parsed. Count
+        // then too. Cheap: one rendered-features query per idle.
+        val idleListener = MapView.OnDidBecomeIdleListener {
+            libreMap?.let { map -> onDotsDrawn(countDrawnDots(map)) }
+        }
+        mapView.addOnDidBecomeIdleListener(idleListener)
         val failureListener = MapView.OnDidFailLoadingMapListener { reason ->
             onSourceError(reason ?: "map failed to load")
         }
@@ -758,6 +768,7 @@ internal fun NewMapScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.removeOnDidFinishRenderingFrameListener(frameListener)
+            mapView.removeOnDidBecomeIdleListener(idleListener)
             mapView.removeOnDidFailLoadingMapListener(failureListener)
             mapView.onPause()
             mapView.onStop()
@@ -803,6 +814,10 @@ internal fun NewMapScreen(
                 // read after the gesture settles rather than mid-pinch.
                 map.uiSettings.isRotateGesturesEnabled = false
                 map.uiSettings.isTiltGesturesEnabled = false
+                // Same centre shift as the old map: the camera's target is
+                // measured inside this padding, so a recentre lands the dot
+                // left of the locate / zoom column, never under it.
+                map.setPadding(0, 0, (MapControlLayout.CONTROL_COLUMN_DP * density).toInt(), 0)
 
                 // Publish the viewport whenever it settles. Idle rather than
                 // every frame: the count is quantised by zoom step anyway, and
@@ -914,7 +929,7 @@ internal fun NewMapScreen(
             // Downloaded state maps go in here, before publication, for the
             // same reason the raster does: they are positioned relative to the
             // tint layer, which only exists once the style has loaded.
-            stateMaps?.let { StateMapLayers.sync(style, it.store, night) }
+            stateMaps?.let { maps -> StateMapLayers.sync(style, maps.store, night) { maps.mapFailedToOpen(it) } }
             styleRef = style
         }
     }
@@ -925,7 +940,7 @@ internal fun NewMapScreen(
     LaunchedEffect(styleRef, stateMaps?.installedRevision, night) {
         val style = styleRef ?: return@LaunchedEffect
         val maps = stateMaps ?: return@LaunchedEffect
-        StateMapLayers.sync(style, maps.store, night)
+        StateMapLayers.sync(style, maps.store, night) { maps.mapFailedToOpen(it) }
     }
 
     // ---- the user's own position ---------------------------------------

@@ -63,10 +63,11 @@ class StateMapWordingTest {
         assertTrue(v.cancel); assertFalse(v.delete)
 
         val p = StateMapWording.actions(StateMapStatus.Paused(1, 2, "Cancelled"), busyElsewhere = false)
-        assertEquals(StateMapWording.Actions(download = false, resume = true, cancel = false, delete = true), p)
+        assertEquals(StateMapWording.Actions(download = false, resume = true, cancel = false, delete = false), p)
 
+        // Installed: no row-level buttons; each version under the row has its own.
         val i = StateMapWording.actions(StateMapStatus.Installed, busyElsewhere = false)
-        assertEquals(StateMapWording.Actions(download = false, resume = false, cancel = false, delete = true), i)
+        assertEquals(StateMapWording.Actions(download = false, resume = false, cancel = false, delete = false), i)
 
         val f = StateMapWording.actions(StateMapStatus.Failed("x"), busyElsewhere = false)
         assertTrue(f.download); assertFalse(f.delete)
@@ -76,8 +77,9 @@ class StateMapWordingTest {
     fun `one download at a time - another row cannot start while one runs`() {
         assertFalse(StateMapWording.actions(StateMapStatus.NotInstalled, busyElsewhere = true).download)
         assertFalse(StateMapWording.actions(StateMapStatus.Paused(1, 2, "Cancelled"), busyElsewhere = true).resume)
-        // But Delete on an installed map is never blocked by another download.
-        assertTrue(StateMapWording.actions(StateMapStatus.Installed, busyElsewhere = true).delete)
+        // Delete lives on each version row and is never blocked by another
+        // download (the per-version buttons do not consult busyElsewhere).
+        assertFalse(StateMapWording.actions(StateMapStatus.Installed, busyElsewhere = true).download)
     }
 
     @Test

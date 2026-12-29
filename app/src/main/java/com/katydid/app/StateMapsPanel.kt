@@ -57,9 +57,11 @@ object StateMapWording {
 
     fun actions(status: StateMapStatus?, busyElsewhere: Boolean): Actions = when (status) {
         null, StateMapStatus.NotInstalled -> Actions(download = !busyElsewhere, resume = false, cancel = false, delete = false)
-        StateMapStatus.Installed -> Actions(download = false, resume = false, cancel = false, delete = true)
+        // Installed: nothing at the row level; each VERSION under the row
+        // carries its own Use / Save a copy / Delete.
+        StateMapStatus.Installed -> Actions(download = false, resume = false, cancel = false, delete = false)
         is StateMapStatus.Downloading, StateMapStatus.Verifying -> Actions(download = false, resume = false, cancel = true, delete = false)
-        is StateMapStatus.Paused -> Actions(download = false, resume = !busyElsewhere, cancel = false, delete = true)
+        is StateMapStatus.Paused -> Actions(download = false, resume = !busyElsewhere, cancel = false, delete = false)
         is StateMapStatus.Failed -> Actions(download = !busyElsewhere, resume = false, cancel = false, delete = false)
     }
 }
