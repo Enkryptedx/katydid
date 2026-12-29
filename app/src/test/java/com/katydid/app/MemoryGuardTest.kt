@@ -54,7 +54,7 @@ class MemoryGuardTest {
     fun `the notice says scanning is unaffected and how to get the map back`() {
         val n = MemoryGuard.notice("memory reached 1500 MB")
         assertTrue(n, "Scanning is unaffected" in n)
-        assertTrue(n, "map was released" in n)
-        assertTrue(n, "Open the Map tab" in n)
+        assertTrue(n, "maps were released" in n)
+        assertTrue(n, "rebuilds where you left it" in n)
     }
 }

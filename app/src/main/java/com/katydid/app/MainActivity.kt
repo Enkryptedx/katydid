@@ -560,6 +560,13 @@ fun KatydidScreen() {
     var inViewCount by remember { mutableStateOf<Int?>(null) }
 
     /**
+     * Bumped by the memory guard to throw the old map away and rebuild it.
+     * Keyed into OsmMap so a new MapView (and a new, empty tile cache)
+     * replaces the one holding the memory.
+     */
+    var mapRelease by remember { mutableIntStateOf(0) }
+
+    /**
      * How many marks the showing map actually drew for those cameras - the
      * clusters and lone pins a person can see. Null until a map reports it.
      */
@@ -956,8 +963,16 @@ fun KatydidScreen() {
     // says so out loud.
     LaunchedEffect(radio.memoryPressureNotice) {
         val notice = radio.memoryPressureNotice ?: return@LaunchedEffect
+        // Both maps, not just the new one. Switching the MapLibre map off
+        // disposes its MapView and native sources; bumping mapRelease
+        // re-keys the osmdroid MapView so the old one is detached and its
+        // tile cache, overlays and bitmap pool go with it. The camera
+        // position is kept through sharedCamera, so the rebuilt map opens
+        // where the released one was.
         newMapEnabled = false
         selectedCamera = null
+        mapRelease++
+        BitmapPool.getInstance().clearBitmapPool()
         mapNotice = notice
         radio.memoryPressureNotice = null
     }
@@ -1206,6 +1221,7 @@ fun KatydidScreen() {
                     // there: a covered map still ran its whole tile pipeline
                     // every frame. Invisible, not gone.
                     showing = view == MainView.MAP,
+                    releaseKey = mapRelease,
                     // Still accepted from the old map, but through the same
                     // policy, so whichever source produces the better fix wins
                     // and neither can overwrite a newer one with an older.
@@ -2379,6 +2395,8 @@ private fun OsmMap(
      * Following covers it, and hands osmdroid's recycled-bitmap pool back.
      */
     showing: Boolean = true,
+    /** Changes when the memory guard wants this MapView replaced. */
+    releaseKey: Int = 0,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -2388,7 +2406,7 @@ private fun OsmMap(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnBounds by rememberUpdatedState(onBounds)
 
-    val mapView = remember {
+    val mapView = remember(releaseKey) {
         // The provider is the whole privacy story: it is assembled from the
         // bundled base, the user's saved areas and an upscaler, with NO
         // downloader module. Panning and zooming therefore cannot reach the

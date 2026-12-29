@@ -8,8 +8,9 @@ package com.katydid.app
  * the same 30 s readings the memory log keeps. Two rules, deliberately pure:
  *
  * - Over [releaseMapAtKb] total PSS (or [releaseNativeAtKb] native), the
- *   map is the thing to give up: it is the largest optional allocation and
- *   it can be rebuilt. Scanning is NOT touched - the app exists to listen,
+ *   maps - both of them, the MapLibre map and the osmdroid map with its
+ *   tile cache and bitmap pool - are the thing to give up: they are the
+ *   largest optional allocations and both can be rebuilt. Scanning is NOT touched - the app exists to listen,
  *   and a quiet stop is the one failure this file must never cause. The
  *   user is told, on screen, what happened and why.
  * - The release is said once per climb: after it fires, nothing fires again
@@ -58,7 +59,7 @@ class MemoryGuard(
 
         /** The sentence shown when the map is released. Scanning is unaffected and says so. */
         fun notice(reason: String): String =
-            "Memory is high ($reason), so the map was released to keep Katydid open. " +
-                "Scanning is unaffected. Open the Map tab to bring it back."
+            "Memory is high ($reason), so the maps were released to keep Katydid open. " +
+                "Scanning is unaffected. The map rebuilds where you left it."
     }
 }
