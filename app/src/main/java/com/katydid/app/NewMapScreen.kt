@@ -1164,9 +1164,13 @@ internal fun NewMapScreen(
     // never a stale one, and never after the user dragged (following is off
     // then, until the button). The first move is at street zoom, like the
     // old map's runOnFirstFix; later moves keep the zoom the user chose.
-    LaunchedEffect(userLocation, libreMap, follow.following, headingUp) {
+    // Keyed on styleRef too: a camera move started before the style has
+    // loaded is lost when the style lands (seen on the emulator - following
+    // on, map still on the US), so the first move waits for the style.
+    LaunchedEffect(userLocation, libreMap, styleRef, follow.following, headingUp) {
         val fix = userLocation ?: return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
+        if (styleRef == null) return@LaunchedEffect
         val firstTime = startState.locatePending || !startState.centredOnce
         // The FIRST centre uses the last known fix even if it is old - that
         // is where the user was, and the old map opened there too. After

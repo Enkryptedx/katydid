@@ -45,7 +45,7 @@ class SettingsFixRoundTest {
         val nm = src("NewMapScreen.kt")
         assertTrue(nm.contains("MapStartRule.remembered(context)"))
         assertTrue(nm.contains("REASON_API_GESTURE"))
-        assertTrue(nm.contains("LaunchedEffect(userLocation, libreMap, follow.following, headingUp)"))
+        assertTrue(nm.contains("LaunchedEffect(userLocation, libreMap, styleRef, follow.following, headingUp)"))
         assertTrue(nm.contains("startState = startState.copy(locatePending = true)"))
     }
 
