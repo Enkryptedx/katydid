@@ -79,7 +79,7 @@ class AddressTypeTest {
         val caption = addressKindCaption(Signatures.BluetoothAddressKind.PUBLIC).lowercase()
         assertTrue(caption.contains("fixed"))
         // The user-visible consequence, not just the classification.
-        assertTrue(caption.contains("recognised again"))
+        assertTrue(caption.contains("recognized again"))
     }
 
     @Test

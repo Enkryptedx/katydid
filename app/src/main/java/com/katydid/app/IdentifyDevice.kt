@@ -144,7 +144,7 @@ class IdentifyCorrelator {
             if (awayCount < Tuning.IDENTIFY_MIN_SAMPLES) continue
             scored += IdentifyCandidate(
                 key = key,
-                label = labels[key] ?: "Unrecognised device",
+                label = labels[key] ?: "Unrecognized device",
                 device = devices[key],
                 holdRssi = held,
                 awayRssi = now,
@@ -245,4 +245,4 @@ const val IDENTIFY_ROTATION_NOTE: String =
     "Heads up: many trackers rotate their Bluetooth address every few minutes " +
         "to hours. This identification \u2014 and any name you give it \u2014 is tied to " +
         "the current address, so it can detach later and the device will " +
-        "reappear as a new unrecognised row."
+        "reappear as a new unrecognized row."

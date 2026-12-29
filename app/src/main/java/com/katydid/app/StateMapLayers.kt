@@ -310,12 +310,25 @@ object StateMapLayers {
             // uses the previous id, so the group keeps its internal order.
             var anchor = ANCHOR_ABOVE
             for (layer in buildLayers(code, palette)) {
-                if (style.getLayer(anchor) != null) {
-                    style.addLayerAbove(layer, anchor)
+                if (layer.id.endsWith("-road-label") || layer.id.endsWith("-place")) {
+                    // Labels go ABOVE the camera bubbles, not under them. A
+                    // bubble over "Brownsburg" hid the name; the name now
+                    // draws on top and, because it keeps collision
+                    // detection while the count text ignores placement, the
+                    // name moves aside and the number stays readable.
+                    if (style.getLayer(NewMap.PLACES_LAYER) != null) {
+                        style.addLayerBelow(layer, NewMap.PLACES_LAYER)
+                    } else {
+                        style.addLayer(layer)
+                    }
                 } else {
-                    style.addLayerBelow(layer, NewMap.PLACES_LAYER)
+                    if (style.getLayer(anchor) != null) {
+                        style.addLayerAbove(layer, anchor)
+                    } else {
+                        style.addLayerBelow(layer, NewMap.PLACES_LAYER)
+                    }
+                    anchor = layer.id
                 }
-                anchor = layer.id
             }
         }
     }

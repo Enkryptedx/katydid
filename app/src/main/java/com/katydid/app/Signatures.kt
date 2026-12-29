@@ -422,7 +422,7 @@ object Signatures {
 
     /**
      * Matches one Bluetooth advertisement, or returns null for "not
-     * recognised" - which the UI must render as unknown, never as a guess.
+     * recognized" - which the UI must render as unknown, never as a guess.
      *
      * Order: manufacturer data first (hardest to spoof accidentally), then
      * service UUIDs, then the advertised name.
@@ -597,7 +597,7 @@ object Signatures {
 
             else -> SignatureMatch(
                 label = "Apple Find My beacon",
-                evidence = "Apple Find My beacon, unrecognised category " +
+                evidence = "Apple Find My beacon, unrecognized category " +
                     "(type 0x12, length 0x19, status " +
                     "0x${status.toString(16).uppercase()})",
                 surveillance = false,
@@ -756,7 +756,7 @@ object Signatures {
      *
      * Only [ssid] and [bssid] are consulted, and only the OUI - the first
      * three bytes - of the BSSID is ever compared. Returns null for "not
-     * recognised", which the UI renders as a plain WiFi network.
+     * recognized", which the UI renders as a plain WiFi network.
      *
      * Note what this cannot see: a camera joined to someone's existing WiFi is
      * a *client*, not an access point, so it broadcasts no beacon of its own

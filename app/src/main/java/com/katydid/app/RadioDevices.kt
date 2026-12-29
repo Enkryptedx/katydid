@@ -228,7 +228,7 @@ fun addressKindLabel(kind: Signatures.BluetoothAddressKind): String = when (kind
 fun addressKindCaption(kind: Signatures.BluetoothAddressKind): String = when (kind) {
     Signatures.BluetoothAddressKind.PUBLIC ->
         "IEEE-assigned and fixed \u2014 this device keeps this address, so it " +
-            "can be recognised again later"
+            "can be recognized again later"
     Signatures.BluetoothAddressKind.RANDOM ->
         "Rotates, often about once a day \u2014 it cannot be followed across " +
             "days, and a name marked against it will come loose"

@@ -993,7 +993,7 @@ private fun TrackerSummaryCard(
             )
             Text(
                 text = "A tracker can turn up repeatedly for innocent reasons: a " +
-                    "neighbour on the same commute, a tag in a bag on the same bus. " +
+                    "neighbor on the same commute, a tag in a bag on the same bus. " +
                     "This says the pattern is there, not that someone put it there.",
                 color = KatydidColors.TextMuted,
                 fontFamily = Inter,
