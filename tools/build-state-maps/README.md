@@ -53,6 +53,13 @@ the download.
 measured, copied from the work directory. These are a few hundred bytes each
 and are the only thing from a build that is committed.
 
-Data: (c) OpenStreetMap contributors, ODbL. Boundaries: US Census Bureau
-(public domain). Tiles: Protomaps basemap build (planetiler), attribution in
-the archive metadata.
+## Attribution
+
+Map data © OpenStreetMap contributors, available under the Open Database License (ODbL):
+<https://www.openstreetmap.org/copyright> · <https://opendatacommons.org/licenses/odbl/1-0/>
+
+Tiles built with [Protomaps](https://protomaps.com/) (basemap build, planetiler).
+State and DC boundaries: **US Census Bureau** `cb_2023_us_state_500k` cartographic
+boundary files (public domain).
+
+The archive metadata carries the same attribution, and the release page repeats it.
