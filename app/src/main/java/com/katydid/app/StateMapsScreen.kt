@@ -497,7 +497,7 @@ fun StateMapsScreen(
 
 /** The download question - for one state or for all of them. Same metered rule. */
 @Composable
-private fun DownloadDialog(
+internal fun DownloadDialog(
     title: String,
     metered: Boolean,
     sizeBytes: Long,
@@ -791,7 +791,7 @@ private fun StateSearchBox(query: String, onQuery: (String) -> Unit) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onQuery("") }
-                    .semantics { contentDescription = "Clear search" }
+                    .semantics { contentDescription = "Erase what you typed" }
                     .padding(8.dp),
             )
         }

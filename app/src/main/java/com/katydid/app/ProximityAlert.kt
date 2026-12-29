@@ -55,6 +55,10 @@ fun resolveBanner(
      * existed nothing in the UI could tell the difference.
      */
     fixAgeMs: Long? = null,
+    /** True while the camera list in use is the copy built into the APK. */
+    usingBuiltIn: Boolean = false,
+    /** The real date of that list, "2026-12-28". */
+    dataDate: String? = null
 ): BannerState {
     if (index == null) {
         val detail = when {
@@ -70,12 +74,8 @@ fun resolveBanner(
         )
     }
 
-    val age = when {
-        ageDays == null -> ""
-        ageDays <= 0L -> " \u00b7 updated today"
-        ageDays == 1L -> " \u00b7 1 day old"
-        else -> " \u00b7 $ageDays days old"
-    }
+    // A built-in list is never "updated today", however fresh the build is.
+    val age = DatasetWording.ageSuffix(ageDays, usingBuiltIn, dataDate)
     val onDevice = "${"%,d".format(index.size)} ${if (index.size == 1) "camera" else "cameras"} on device$age"
 
     if (user == null) {

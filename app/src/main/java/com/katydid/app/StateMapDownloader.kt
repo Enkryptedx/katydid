@@ -366,8 +366,20 @@ class StateMapsState internal constructor(
     internal var queue: List<StateMapEntry> = emptyList()
     internal var queueMetered: Boolean = false
 
+    /**
+     * Debug builds only: narrows the "Download all" queue to a few codes, so
+     * Cancel, Resume and the master switch can be driven on small states
+     * instead of 8.4 GB. Set by dropping codes in `files/debug-states`;
+     * absent on a release build and absent unless the file exists.
+     */
+    internal var queueLimit: () -> Set<String>? = { null }
+
     /** Every published state not yet installed at its current version, in catalog order. */
-    fun missing(): List<StateMapEntry> = StateMapCatalog.available.filter { !store.isInstalled(it) }
+    fun missing(): List<StateMapEntry> {
+        val all = StateMapCatalog.available.filter { !store.isInstalled(it) }
+        val only = queueLimit()
+        return if (only.isNullOrEmpty()) all else all.filter { it.code in only }
+    }
 
     /** Starts the queue; each download runs through the same path as a single tap. */
     fun downloadAll(allowMetered: Boolean) {
@@ -389,6 +401,24 @@ fun rememberStateMaps(): StateMapsState {
             .also { it.scope = scope; it.refresh(); it.migrateOnStart() }
     }
     state.scope = scope
+    state.queueLimit = {
+        if (!BuildConfig.DEBUG) {
+            null
+        } else {
+            runCatching {
+                val file = java.io.File(context.filesDir, "debug-states")
+                if (!file.exists()) {
+                    null
+                } else {
+                    file.readText().split(Regex("[^A-Za-z]+"))
+                        .filter { it.length == 2 }
+                        .map { it.uppercase() }
+                        .toSet()
+                        .ifEmpty { null }
+                }
+            }.getOrNull()
+        }
+    }
     state.launch = { entry, allowMetered ->
         if (!state.isBusy) {
             state.activeCode = entry.code

@@ -8,6 +8,44 @@ package com.katydid.app
  */
 object StateListRules {
 
+    /**
+     * Does this state answer to what has been typed?
+     *
+     * Three ways, because people type all three:
+     *
+     *  * the **whole name** from the start - "new york", "west virginia",
+     *    "north c". Matching only single words lost every two-word state,
+     *    which is 11 of the 51.
+     *  * any **word** of the name from the start - "york", "virginia",
+     *    "carolina".
+     *  * the **two-letter code** - "ny", "wv", "dc".
+     *
+     * Plus the names people actually use for the District: "washington dc",
+     * "washington, D.C.". Full stops and commas are dropped and runs of
+     * space collapsed first, so "d.c." and "dc" are the same thing.
+     */
+    fun matches(entry: StateMapEntry, query: String): Boolean {
+        val q = normalize(query)
+        if (q.isEmpty()) return true
+        val name = normalize(entry.name)
+        if (name.startsWith(q)) return true
+        if (name.split(' ', '-').any { it.startsWith(q) }) return true
+        if (entry.code.lowercase().startsWith(q)) return true
+        return ALIASES[entry.code]?.any { it.startsWith(q) } == true
+    }
+
+    /** Lower case, no full stops or commas, single spaces. */
+    fun normalize(text: String): String =
+        text.lowercase().replace(PUNCTUATION, "").replace(RUNS_OF_SPACE, " ").trim()
+
+    private val PUNCTUATION = Regex("[.,'`’]")
+    private val RUNS_OF_SPACE = Regex("\\s+")
+
+    /** What people call a place when its official name is not what they say. */
+    private val ALIASES: Map<String, List<String>> = mapOf(
+        "DC" to listOf("washington dc", "washington district of columbia"),
+    )
+
     /** One headed block of the list. */
     data class Section(val title: String, val entries: List<StateMapEntry>)
 
@@ -32,15 +70,7 @@ object StateListRules {
         suggested: String?,
         query: String,
     ): List<Section> {
-        val q = query.trim().lowercase()
-        // Word prefixes, not substrings anywhere: typing "in" must find
-        // Indiana, not Wyom-in-g. "york" still finds New York, because every
-        // word is tried, and the two-letter code is tried as well.
-        val matches = { e: StateMapEntry ->
-            q.isEmpty() ||
-                e.code.lowercase().startsWith(q) ||
-                e.name.lowercase().split(' ', '-').any { it.startsWith(q) }
-        }
+        val matches = { e: StateMapEntry -> matches(e, query) }
         val byName = compareBy<StateMapEntry> { it.name }
         val here = all.filter { it.code == suggested && it.code !in installed && matches(it) }
         val mine = all.filter { it.code in installed && matches(it) }.sortedWith(byName)

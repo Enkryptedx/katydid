@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-28",
+  "epochMs": 1798465960000,
+  "bytes": 11961839,
+  "sha256": "1d941c3825ce4b708d32739310242acfad07e2bcfd53b5ace1123ea726e80932",
+  "count": 199517,
+  "gzipBytes": 1721906,
+  "source": "data/cameras-us.json",
+  "attribution": "Camera locations from OpenStreetMap contributors, ODbL."
+}

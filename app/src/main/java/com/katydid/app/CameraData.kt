@@ -637,7 +637,14 @@ class CameraIndex(
          * tree: the file is a few MB and a tree of ~100k objects would spike
          * memory for no benefit.
          */
-        fun parse(file: File): CameraIndex {
+        fun parse(file: File): CameraIndex =
+            file.bufferedReader(Charsets.UTF_8).use { parse(it) }
+
+        /** The same parser over a stream, for the copy built into the APK. */
+        fun parse(input: java.io.InputStream): CameraIndex =
+            input.bufferedReader(Charsets.UTF_8).use { parse(it) }
+
+        fun parse(source: java.io.Reader): CameraIndex {
             var lats = DoubleArray(4096)
             var lons = DoubleArray(4096)
             var types = arrayOfNulls<String>(4096)
@@ -660,7 +667,7 @@ class CameraIndex(
             // new enough to carry directions and makers at all.
             var sawDetailsHeader = false
 
-            file.bufferedReader(Charsets.UTF_8).use { source ->
+            run {
                 JsonReader(source).use { reader ->
                     reader.beginArray()
                     while (reader.hasNext()) {
@@ -773,6 +780,18 @@ class CameraDatasetRepository(private val context: Context) {
     var lastError by mutableStateOf<String?>(null)
         private set
 
+    /** True while the list in use is the copy built into the APK. */
+    var usingBuiltIn by mutableStateOf(false)
+        private set
+
+    /** The real date of the list in use, "2026-12-28". */
+    var dataDate by mutableStateOf<String?>(null)
+        private set
+
+    /** Set when a damaged download was replaced by the built-in copy. */
+    var fellBackToBuiltIn by mutableStateOf(false)
+        private set
+
     private var job: Job? = null
 
     private val cacheFile: File
@@ -845,21 +864,82 @@ class CameraDatasetRepository(private val context: Context) {
         job?.let { OfflineSwitch.register(it) }
     }
 
+    /**
+     * Loads whichever camera list is newer: the copy built into the APK, or
+     * one that has been downloaded.
+     *
+     * A first run with no internet used to get an empty map, because the
+     * list only existed as a download. The built-in copy fixes that. A
+     * phone that has since downloaded a newer list keeps using it; if that
+     * download will not parse it is deleted and the built-in copy takes
+     * over, with [fellBackToBuiltIn] set so the screen can say so rather
+     * than quietly showing older data.
+     */
     private suspend fun loadCached() = withContext(Dispatchers.IO) {
+        val builtIn = BuiltInCameras.meta(context)
         val file = cacheFile
-        if (!file.exists() || file.length() < Tuning.DATASET_MIN_BYTES) return@withContext
-        runCatching { CameraIndex.parse(file) }
-            .onSuccess {
-                index = it
-                updatedAt = file.lastModified()
+        val haveDownload = file.exists() && file.length() >= Tuning.DATASET_MIN_BYTES
+        val downloadedAt = if (haveDownload) file.lastModified() else 0L
+        val downloadIsNewer = DatasetWording.pick(
+            builtInEpochMs = builtIn?.epochMs,
+            downloadEpochMs = if (haveDownload) downloadedAt else null,
+        ) == DatasetWording.Use.DOWNLOAD
+
+        if (downloadIsNewer) {
+            val parsed = runCatching { CameraIndex.parse(file) }.getOrNull()
+            if (parsed != null) {
+                index = parsed
+                updatedAt = downloadedAt
+                dataDate = isoDate(downloadedAt)
+                usingBuiltIn = false
+                fellBackToBuiltIn = false
                 lastError = null
+                return@withContext
             }
-            .onFailure {
-                // A truncated or corrupt cache must not wedge the app.
-                file.delete()
+            file.delete()
+            if (loadBuiltIn(builtIn)) {
+                fellBackToBuiltIn = true
+                lastError = null
+            } else {
                 lastError = "cached dataset unreadable"
             }
+            return@withContext
+        }
+
+        if (loadBuiltIn(builtIn)) return@withContext
+
+        // No readable built-in copy (should not happen): use whatever was
+        // downloaded, even though it is older.
+        if (haveDownload) {
+            runCatching { CameraIndex.parse(file) }
+                .onSuccess {
+                    index = it
+                    updatedAt = downloadedAt
+                    dataDate = isoDate(downloadedAt)
+                    usingBuiltIn = false
+                    lastError = null
+                }
+                .onFailure {
+                    file.delete()
+                    lastError = "cached dataset unreadable"
+                }
+        }
     }
+
+    /** Reads the built-in list; true when it is now the one in use. */
+    private fun loadBuiltIn(meta: BuiltInCameras.Meta?): Boolean {
+        if (meta == null) return false
+        val parsed = BuiltInCameras.parse(context) ?: return false
+        index = parsed
+        updatedAt = meta.epochMs
+        dataDate = meta.date
+        usingBuiltIn = true
+        return true
+    }
+
+    private fun isoDate(epochMs: Long): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date(epochMs))
 
     private suspend fun download() = withContext(Dispatchers.IO) {
         val target = cacheFile
@@ -880,6 +960,9 @@ class CameraDatasetRepository(private val context: Context) {
         }.onSuccess { parsed ->
             index = parsed
             updatedAt = target.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+            dataDate = isoDate(updatedAt)
+            usingBuiltIn = false
+            fellBackToBuiltIn = false
             lastError = null
         }.onFailure { failure ->
             temp.delete()

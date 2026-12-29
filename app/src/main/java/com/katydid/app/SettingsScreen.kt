@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.katydid.app.design.Inter
 import com.katydid.app.design.KatydidBottomNav
 import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidGhostButton
 import com.katydid.app.design.SpaceGrotesk
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
@@ -112,6 +113,9 @@ fun SettingsScreen(
     onOpenMap: () -> Unit,
     onOpenFollowing: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    /** Read from real files a moment ago; null while they are still being read. */
+    offlineFacts: OfflineReady.Facts? = null,
+    onFix: (OfflineReady.Fix) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -156,6 +160,22 @@ fun SettingsScreen(
                 .fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
+            // ---- Offline ready ----
+            offlineFacts?.let { facts ->
+                item {
+                    SectionTitle(OfflineReady.TITLE)
+                    Note(OfflineReady.SUBTITLE)
+                    Spacer(Modifier.height(8.dp))
+                    Card {
+                        OfflineReady.rows(facts).forEachIndexed { i, row ->
+                            if (i > 0) Divider()
+                            OfflineReadyRow(row = row, onFix = onFix)
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+
             // ---- Internet ----
             item {
                 SectionTitle(SettingsWording.INTERNET)
@@ -402,6 +422,51 @@ private fun ChoiceRow(title: String, line: String, options: List<String>, select
                 )
                 if (i < options.lastIndex) Spacer(Modifier.width(8.dp))
             }
+        }
+    }
+}
+
+/**
+ * One line of the offline-ready list: what it is, how it stands, and - only
+ * when something is missing - the single button that fixes it.
+ */
+@Composable
+private fun OfflineReadyRow(row: OfflineReady.Row, onFix: (OfflineReady.Fix) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (row.ready) "\u2713" else "\u2022",
+                color = if (row.ready) Tuning.GreenBanner else Tuning.AmberBanner,
+                fontFamily = Inter,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+            Text(
+                text = row.title,
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+            )
+        }
+        Text(
+            text = row.status,
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.padding(start = 21.dp, top = 2.dp),
+        )
+        val fix = row.fix
+        val label = row.fixLabel
+        if (fix != null && label != null) {
+            Spacer(Modifier.height(8.dp))
+            KatydidGhostButton(
+                label = label,
+                onClick = { onFix(fix) },
+                modifier = Modifier.padding(start = 21.dp),
+            )
         }
     }
 }
