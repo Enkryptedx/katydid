@@ -613,16 +613,24 @@ fun SaveThisAreaPrompt(
                 .weight(1f)
                 .clickable { onClick() },
         ) {
+            // Two short lines, each capped at one, so the prompt stays a
+            // strip at every font scale. At 1.3x text it wrapped to five
+            // lines and sat on a cluster and the location dot - the one
+            // thing nothing on this map may do.
             Text(
                 text = "No street detail saved here",
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Text(
-                text = "Tap to save this area — the map never fetches on its own",
+                text = "Tap to save this area",
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = 10.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(4.dp))

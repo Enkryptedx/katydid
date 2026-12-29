@@ -54,3 +54,13 @@ class BiggerMapTest {
         assertTrue(newMap.contains("mapView.removeOnDidBecomeIdleListener(idleListener)"))
     }
 }
+
+class SavePromptStaysSmallTest {
+    @org.junit.Test
+    fun `the save prompt is two single lines so it cannot grow over the map at large text`() {
+        val src = java.io.File("src/main/java/com/katydid/app/OfflineMapPanel.kt").readText()
+        val prompt = src.substring(src.indexOf("fun SaveThisAreaPrompt("))
+        org.junit.Assert.assertEquals(2, Regex("maxLines = 1").findAll(prompt.substring(0, prompt.indexOf("\\u2715"))).count())
+        org.junit.Assert.assertFalse(prompt.contains("the map never fetches on its own"))
+    }
+}
