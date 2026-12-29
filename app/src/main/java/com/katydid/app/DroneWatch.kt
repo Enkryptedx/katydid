@@ -621,7 +621,7 @@ private fun DroneRow(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Drone position: ${coords(drone.latitude, drone.longitude)}" +
-                    (drone.heightMeters?.let { " \u00b7 ${it.roundToInt()} m above takeoff" } ?: "") +
+                    (drone.heightMeters?.let { " \u00b7 ${Units.height(it.toDouble())} above takeoff" } ?: "") +
                     distanceSuffix(drone.latitude, drone.longitude, userLatitude, userLongitude),
                 color = KatydidColors.TextFaint,
                 fontFamily = Inter,
@@ -687,9 +687,5 @@ private fun distanceSuffix(
     if (latitude == null || longitude == null) return ""
     if (userLatitude == null || userLongitude == null) return ""
     val meters = metersBetween(userLatitude, userLongitude, latitude, longitude)
-    return if (meters < 1000) {
-        " \u00b7 ${meters.roundToInt()} m from you"
-    } else {
-        String.format(Locale.US, " \u00b7 %.1f km from you", meters / 1000.0)
-    }
+    return " \u00b7 " + Units.fromYou(meters)
 }

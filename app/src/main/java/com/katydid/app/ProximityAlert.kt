@@ -100,11 +100,11 @@ fun resolveBanner(
     }
 
     if (nearestMeters != null) {
-        val metres = nearestMeters.roundToInt()
+        val near = Units.distance(nearestMeters)
         if (nearestMeters <= Tuning.RED_METERS) {
             return BannerState(
                 level = AlertLevel.RED,
-                headline = "Camera close \u2014 $metres m",
+                headline = "Camera close \u2014 $near",
                 detail = onDevice,
                 color = Tuning.RedBanner,
             )
@@ -112,7 +112,7 @@ fun resolveBanner(
         if (nearestMeters <= Tuning.AMBER_METERS) {
             return BannerState(
                 level = AlertLevel.AMBER,
-                headline = "Camera nearby \u2014 $metres m",
+                headline = "Camera nearby \u2014 $near",
                 detail = onDevice,
                 color = Tuning.AmberBanner,
             )
@@ -126,18 +126,18 @@ fun resolveBanner(
             // and it was accurate about the dataset while being completely
             // wrong about the street.
             headline = "No mapped cameras nearby",
-            detail = "$onDevice \u00b7 nearest $metres m",
+            detail = "$onDevice \u00b7 nearest $near",
             // Neutral, not green. Green reads as reassurance; this is a
             // statement about coverage.
             color = Tuning.UnknownBanner,
         )
     }
 
-    val radiusKm = (Tuning.NEAREST_SEARCH_METERS / 1000.0).roundToInt()
+    val radius = Units.radius(Tuning.NEAREST_SEARCH_METERS.toDouble())
     return BannerState(
         level = AlertLevel.CLEAR,
         headline = "No mapped cameras nearby",
-        detail = "$onDevice \u00b7 none within $radiusKm km",
+        detail = "$onDevice \u00b7 none within $radius",
         color = Tuning.UnknownBanner,
     )
 }

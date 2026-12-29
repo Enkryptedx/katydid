@@ -323,7 +323,7 @@ object FollowMeReport {
         bullet(
             "Location is where THIS PHONE was when the tag was heard \u2014 not where " +
                 "the tag was. The two are within Bluetooth range of each other, " +
-                "normally a few metres up to roughly 100 metres outdoors.",
+                (if (Units.metric) "normally a few metres up to roughly 100 metres outdoors." else "normally a few feet up to roughly 300 feet outdoors."),
         )
         bullet(
             "A blank location means the phone had no position fix at that moment. " +

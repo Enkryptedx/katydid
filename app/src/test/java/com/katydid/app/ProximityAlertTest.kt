@@ -25,6 +25,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ProximityAlertTest {
 
+    @org.junit.Before
+    fun metres() { Units.metric = true }
+
+    @org.junit.After
+    fun restore() { Units.metric = Settings.DEFAULT_METRIC }
+
     private fun index(size: Int): CameraIndex = CameraIndex(
         DoubleArray(size) { 38.0 },
         DoubleArray(size) { -85.0 },
@@ -101,6 +107,7 @@ class ProximityAlertTest {
         // NEUTRAL, not green. Green reads as reassurance about the street;
         // this function only knows about the bundled camera list.
         assertEquals(Tuning.UnknownBanner, banner.color)
+        // Printed in the user's units; this test pins metres.
         assertTrue(banner.detail, banner.detail.contains("nearest 201 m"))
     }
 
