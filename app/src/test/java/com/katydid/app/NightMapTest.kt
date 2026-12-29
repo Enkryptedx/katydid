@@ -177,8 +177,9 @@ class NightMapTest {
     fun `the layer and source enumerations match what the map draws`() {
         // Five layers on the national cell source (bubble, count, cell bubble,
         // cell count, lone pin), three per kind, then the accuracy ring, the
-        // location dot, the saved raster and the dark red wash over it.
-        val expectedLayers = 5 + CameraKind.entries.size * 3 + 4
+        // location dot, its invisible placement claim, the saved raster and
+        // the dark red wash over it.
+        val expectedLayers = 5 + CameraKind.entries.size * 3 + 5
         assertEquals(expectedLayers, NewMap.appLayerIds().size)
         // The national cell source, one per kind, the dot's source and the raster.
         assertEquals(1 + CameraKind.entries.size + 2, NewMap.appSourceIds().size)

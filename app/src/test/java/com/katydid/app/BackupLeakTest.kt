@@ -38,8 +38,17 @@ class BackupLeakTest {
     fun `counts claim their box so place names step aside`() {
         val nm = src("NewMapScreen.kt")
         assertEquals(0, Regex("textIgnorePlacement\\(true\\)").findAll(nm).count())
-        assertEquals(3, Regex("textIgnorePlacement\\(false\\)").findAll(nm).count())
-        assertEquals(3, Regex("textAllowOverlap\\(true\\)").findAll(nm).count())
+        // Three count layers plus the invisible claim under the location dot.
+        assertEquals(4, Regex("textIgnorePlacement\\(false\\)").findAll(nm).count())
+        assertEquals(4, Regex("textAllowOverlap\\(true\\)").findAll(nm).count())
+        assertTrue(nm.contains("SymbolLayer(NewMap.ME_CLAIM_LAYER, NewMap.ME_SOURCE)"))
+        assertTrue(nm.contains("PropertyFactory.textOpacity(0f)"))
+        // Names MOVE around a claimed box instead of vanishing: variable anchors, state and national.
+        assertTrue(src("StateMapLayers.kt").contains("PropertyFactory.textVariableAnchor(PLACE_ANCHORS)"))
+        for (style in listOf("style-app.json", "style-app-night.json")) {
+            val j = File("src/main/assets/$style").readText()
+            assertTrue(style, j.contains("\"text-variable-anchor\""))
+        }
         // State labels are inserted above the camera layers (below us-places), so they are placed after the counts.
         assertTrue(src("StateMapLayers.kt").contains("""layer.id.endsWith("-road-label") || layer.id.endsWith("-place")"""))
     }

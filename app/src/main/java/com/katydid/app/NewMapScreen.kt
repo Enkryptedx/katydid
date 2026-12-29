@@ -157,6 +157,16 @@ object NewMap {
     const val ME_ACCURACY_LAYER = "me-accuracy"
     const val ME_DOT_LAYER = "me-dot"
 
+    /**
+     * An invisible symbol the size of the dot, on the same source. Circle
+     * layers take no part in label placement, so a town name could sit
+     * right under the blue dot (seen at Brownsburg). This symbol claims
+     * the dot's box in the placement pass, and every label placed after it
+     * - state towns, national cities - steps aside. Nothing is drawn: the
+     * text is a single space with zero opacity.
+     */
+    const val ME_CLAIM_LAYER = "me-claim"
+
     /** Live blue, and the grey used when the fix has gone stale. */
     const val ME_LIVE = "#1F6FEB"
     const val ME_STALE = "#8A9199"
@@ -218,6 +228,7 @@ object NewMap {
         }
         add(ME_ACCURACY_LAYER)
         add(ME_DOT_LAYER)
+        add(ME_CLAIM_LAYER)
         add(SAVED_RASTER_LAYER)
         add(SAVED_TINT_LAYER)
     }
@@ -976,6 +987,24 @@ internal fun NewMapScreen(
                     PropertyFactory.circleStrokeWidth(Tuning.LOCATION_DOT_OUTLINE_DP),
                 ).withFilter(Expression.not(Expression.has("ring"))),
                 NewMap.PLACES_LAYER,
+            )
+            // Placement runs in layer order, so the claim must sit BELOW
+            // every label layer that should avoid the dot: the state
+            // towns/roads (if a state is loaded already) as well as the
+            // national places. Below the first state label if there is one.
+            val firstLabel = style.layers.firstOrNull { it.id.endsWith("-road-label") || it.id.endsWith("-place") }?.id
+                ?: NewMap.PLACES_LAYER
+            style.addLayerBelow(
+                SymbolLayer(NewMap.ME_CLAIM_LAYER, NewMap.ME_SOURCE).withProperties(
+                    PropertyFactory.textField(" "),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                    // Big enough that its box covers the dot and its ring.
+                    PropertyFactory.textSize(Tuning.LOCATION_DOT_RADIUS_DP * 2.6f),
+                    PropertyFactory.textOpacity(0f),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(false),
+                ).withFilter(Expression.not(Expression.has("ring"))),
+                firstLabel,
             )
         } else {
             source.setGeoJson(json)
