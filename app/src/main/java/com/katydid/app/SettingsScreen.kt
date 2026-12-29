@@ -74,6 +74,7 @@ object SettingsWording {
     const val ABOUT = "About"
     const val DATA_STAYS = "Your cameras, trackers and records stay on this phone."
     const val DATA_STAYS_LINE = "Katydid never uploads them. A report leaves only if you share it."
+    const val NO_BACKUP = "Katydid is left out of phone backups. A new phone starts empty."
 
     val CREDITS: List<Pair<String, String>> = listOf(
         "Camera data" to "OpenStreetMap contributors, via the Overpass API \u00b7 ODbL 1.0 (openstreetmap.org/copyright)",
@@ -250,6 +251,14 @@ fun SettingsScreen(
                     )
                     Text(
                         text = SettingsWording.DATA_STAYS_LINE,
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = SettingsWording.NO_BACKUP,
                         color = KatydidColors.TextFaint,
                         fontFamily = Inter,
                         fontSize = 11.5.sp,
