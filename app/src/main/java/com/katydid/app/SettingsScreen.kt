@@ -46,11 +46,14 @@ object SettingsWording {
     const val AUTO_UPDATE = "Update the camera list by itself"
     const val AUTO_UPDATE_LINE =
         "Fetches the public camera list from one fixed address when the app opens and the copy on this phone is missing or " +
-            "more than seven days old. The only thing that connects without a tap. Sends nothing about you."
+            "more than seven days old. The only thing that connects without a tap. " +
+            "GitHub can see your internet address. The list is the same for everyone."
     const val STATE_MAPS_ITEM = "State maps"
-    const val STATE_MAPS_LINE = "Downloads a whole state only when you tap Download, Resume or Download all. WiFi only unless you allow mobile data for that one."
+    const val STATE_MAPS_LINE = "Downloads a whole state only when you tap Download, Resume or Download all. WiFi only unless you allow mobile data for that one. " +
+        "GitHub can see your internet address and which state you downloaded."
     const val SAVE_AREA_ITEM = "Save this area"
-    const val SAVE_AREA_LINE = "Downloads the map images for the streets on screen only when you tap Save."
+    const val SAVE_AREA_LINE = "Downloads the map images for the streets on screen only when you tap Save. " +
+        "The map server can see your internet address and the area you asked for. A state map gives away less."
     const val ONLY_ON_TAP = "Only when you tap \u00b7 no switch needed"
     const val BLOCKED_NOTE = "Blocked by \u201cNever use the internet\u201d."
     const val DATASET_BLOCKED_NOTE = "The camera list was not refreshed because of these settings. Tap Update on the Map to fetch it when you want."
@@ -61,6 +64,7 @@ object SettingsWording {
     const val MAP_STYLE_NEW = "New"
     const val MAP_STYLE_OLD = "Old"
     const val MAP_STYLE_LINE = "The new map draws your downloaded states. The old map is the plain one from before; Katydid falls back to it for a session if the new one cannot load."
+    const val USING_OLD_FOR_NOW = "Using the old map for now. Tap New to try the new map again."
 
     // ---- Units ----
     const val UNITS = "Distances"
@@ -68,9 +72,8 @@ object SettingsWording {
 
     // ---- About ----
     const val ABOUT = "About"
-    const val DATA_STAYS = "Your data stays on this phone."
-    const val DATA_STAYS_LINE =
-        "Katydid sends nothing about you anywhere. The only connections it makes are the three downloads above, from public addresses, with no account and no identifier."
+    const val DATA_STAYS = "Your cameras, trackers and records stay on this phone."
+    const val DATA_STAYS_LINE = "Katydid never uploads them. A report leaves only if you share it."
 
     val CREDITS: List<Pair<String, String>> = listOf(
         "Camera data" to "OpenStreetMap contributors, via the Overpass API \u00b7 ODbL 1.0 (openstreetmap.org/copyright)",
@@ -95,6 +98,10 @@ fun SettingsScreen(
     settings: SettingsState,
     /** True when the camera list wanted to refresh and a switch said no. */
     datasetBlocked: Boolean,
+    /** True while the old map is standing in for the new one this session. */
+    mapFellBack: Boolean = false,
+    /** Tapping New after a fallback: clear it and try the new map again. */
+    onRetryNewMap: () -> Unit = {},
     onBack: () -> Unit,
     onOpenScan: () -> Unit,
     onOpenMap: () -> Unit,
@@ -189,12 +196,19 @@ fun SettingsScreen(
             item {
                 SectionTitle(SettingsWording.MAP)
                 Card {
+                    // After a fallback the OLD map is on screen even though the
+                    // setting says New, so the row says so and highlights Old;
+                    // tapping New clears the fallback and tries again.
                     ChoiceRow(
                         title = SettingsWording.MAP_STYLE,
-                        line = SettingsWording.MAP_STYLE_LINE,
+                        line = if (mapFellBack) SettingsWording.USING_OLD_FOR_NOW else SettingsWording.MAP_STYLE_LINE,
                         options = listOf(SettingsWording.MAP_STYLE_NEW, SettingsWording.MAP_STYLE_OLD),
-                        selected = if (settings.mapStyleNew) 0 else 1,
-                        onSelect = { settings.updateMapStyleNew(it == 0) },
+                        selected = if (settings.mapStyleNew && !mapFellBack) 0 else 1,
+                        onSelect = {
+                            settings.updateMapStyleNew(it == 0)
+                            if (it == 0) onRetryNewMap()
+                        },
+                        lineColor = if (mapFellBack) Tuning.AmberBanner else null,
                     )
                 }
                 Spacer(Modifier.height(18.dp))
@@ -343,10 +357,10 @@ private fun PlainRow(title: String, line: String, trailing: String) {
 }
 
 @Composable
-private fun ChoiceRow(title: String, line: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+private fun ChoiceRow(title: String, line: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit, lineColor: Color? = null) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(text = title, color = KatydidColors.TextPrimary, fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
-        Text(text = line, color = KatydidColors.TextFaint, fontFamily = Inter, fontSize = 11.sp, lineHeight = 15.sp)
+        Text(text = line, color = lineColor ?: KatydidColors.TextFaint, fontFamily = Inter, fontSize = 11.sp, lineHeight = 15.sp)
         Spacer(Modifier.height(8.dp))
         Row {
             options.forEachIndexed { i, label ->

@@ -815,7 +815,7 @@ fun KatydidScreen() {
             // to tell the difference between "working on it" and "broken".
             mapNotice = if (userLocation == null) {
                 if (!providerEnabled) {
-                    "Location is switched off \u2014 turn on GPS to centre the map"
+                    "Location is switched off \u2014 turn on GPS to center the map"
                 } else {
                     "Waiting for GPS\u2026"
                 }
@@ -1733,6 +1733,8 @@ fun KatydidScreen() {
                 SettingsScreen(
                     settings = settings,
                     datasetBlocked = dataset.blockedBySettings,
+                    mapFellBack = mapFellBack != null,
+                    onRetryNewMap = { mapFellBack = null },
                     onBack = { view = MainView.MAP },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
@@ -2874,7 +2876,7 @@ private fun MapTopChrome(
             for (kind in MAP_COUNT_KINDS) {
                 val count = perKind[kind] ?: 0
                 CountChip(
-                    label = "$count ${kind.shortLabel}",
+                    label = "${"%,d".format(count)} ${kind.shortLabel}",
                     dotColor = lensColorOf(kind),
                     zero = count == 0,
                 )

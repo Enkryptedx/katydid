@@ -58,7 +58,7 @@ class SettingsTest {
 
     @Test
     fun `the About line is justified by the inventory and the words are exact`() {
-        assertEquals("Your data stays on this phone.", SettingsWording.DATA_STAYS)
+        assertEquals("Your cameras, trackers and records stay on this phone.", SettingsWording.DATA_STAYS)
         assertEquals("Never use the internet", SettingsWording.OFFLINE_ONLY)
         assertTrue(SettingsWording.AUTO_UPDATE_LINE.contains("seven days"))
         assertTrue(SettingsWording.AUTO_UPDATE_LINE.contains("without a tap"))

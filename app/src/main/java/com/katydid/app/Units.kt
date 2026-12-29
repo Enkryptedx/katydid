@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
 /**
  * One place that turns metres into words, in the user's units.
  *
- * Feet and miles by default; metres and kilometres when Settings says so.
+ * Feet and miles by default; meters and kilometers when Settings says so.
  * Every distance the app prints - the alert banner, the camera card, the
  * drone card, the Following report - goes through here, so a unit change
  * changes all of them at once and none can be missed.
@@ -53,5 +53,5 @@ object Units {
 
     /** The Settings labels. */
     const val LABEL_IMPERIAL = "Feet and miles"
-    const val LABEL_METRIC = "Metres and kilometres"
+    const val LABEL_METRIC = "Meters and kilometers"
 }
