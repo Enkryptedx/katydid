@@ -552,7 +552,7 @@ internal fun meArrowBitmap(density: Float, fill: Int): android.graphics.Bitmap {
     return bmp
 }
 
-internal fun meGeoJson(fix: Location?): String {
+internal fun meGeoJson(fix: Location?, course: DriveCamera.Course? = null): String {
     // Same rule as buildGeoJson: a real writer, never hand-placed quotes.
     val out = StringWriter(2048)
     JsonWriter(out).use { w ->
@@ -560,9 +560,11 @@ internal fun meGeoJson(fix: Location?): String {
         if (fix != null) {
             val lat = fix.latitude
             val lon = fix.longitude
+            // The course may come from the fix or from the last two fixes (see DriveCamera.courseFrom).
+            val c = course ?: DriveCamera.Course(if (fix.hasSpeed()) fix.speed else 0f, if (fix.hasBearing()) fix.bearing else null, fix.hasBearing())
             w.pointFeature(lat, lon) {
-                it.name("bearing").value(if (fix.hasBearing()) fix.bearing.toDouble() else 0.0)
-                it.name("moving").value(fix.hasBearing() && fix.hasSpeed() && fix.speed >= DriveCamera.MIN_SPEED_MPS)
+                it.name("bearing").value(c.bearingDeg?.toDouble() ?: 0.0)
+                it.name("moving").value(c.hasBearing && c.speedMps >= DriveCamera.MIN_SPEED_MPS)
             }
             val accuracy = if (fix.hasAccuracy()) fix.accuracy.toDouble() else 0.0
             if (accuracy > 1.0) {
@@ -719,6 +721,9 @@ internal fun NewMapScreen(
     // The heading the map is turned to right now (0 = north up). Session
     // state: a fresh open starts north-up and turns on the first moving fix.
     var heading by remember { mutableStateOf(0.0) }
+    // The previous followed fix, for a course when the fix carries no bearing.
+    var lastFollowedFix by remember { mutableStateOf<Location?>(null) }
+    var lastCourse by remember { mutableStateOf<DriveCamera.Course?>(null) }
     val followNow by rememberUpdatedState(follow)
     val headingUpNow by rememberUpdatedState(headingUp)
 
@@ -1014,9 +1019,9 @@ internal fun NewMapScreen(
     // Our own layer, fed by the shared location. Deliberately NOT
     // LocationComponent: its default engine pulls in Play Services location,
     // which this app does not ship and must not start shipping for a dot.
-    LaunchedEffect(styleRef, userLocation, fixAgeMs, night) {
+    LaunchedEffect(styleRef, userLocation, fixAgeMs, night, lastCourse) {
         val style = styleRef ?: return@LaunchedEffect
-        val json = meGeoJson(userLocation)
+        val json = meGeoJson(userLocation, lastCourse)
         val source = style.getSource(NewMap.ME_SOURCE) as? GeoJsonSource
         if (source == null) {
             style.addSource(GeoJsonSource(NewMap.ME_SOURCE, json))
@@ -1120,11 +1125,16 @@ internal fun NewMapScreen(
      */
     fun moveTo(map: MapLibreMap, fix: Location, firstTime: Boolean) {
         val density = context.resources.displayMetrics.density
-        val course = DriveCamera.Course(
+        val prev = lastFollowedFix
+        val course = DriveCamera.courseFrom(
+            prev?.latitude, prev?.longitude, prev?.time,
+            fix.latitude, fix.longitude, fix.time,
             speedMps = if (fix.hasSpeed()) fix.speed else 0f,
             bearingDeg = if (fix.hasBearing()) fix.bearing else null,
             hasBearing = fix.hasBearing(),
         )
+        lastFollowedFix = fix
+        lastCourse = course
         val wanted = DriveCamera.headingFor(course, headingUpNow, heading)
         heading = wanted
         val right = (MapControlLayout.CONTROL_COLUMN_DP * density).toInt()

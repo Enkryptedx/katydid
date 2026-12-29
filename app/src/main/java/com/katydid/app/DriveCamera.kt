@@ -101,6 +101,40 @@ internal object DriveCamera {
         return if (abs(shortestDelta(held, target)) < WOBBLE_DEG) held else target
     }
 
+    /**
+     * The course from a fix, using the fix's own bearing when it vouches for
+     * one, else the direction from the previous fix to this one - still the
+     * GPS track, never the compass. Some chips (and the emulator) report
+     * speed without a bearing; two positions a couple of seconds apart give
+     * the same answer. Needs at least [MIN_TRACK_METRES] of travel so GPS
+     * jitter while parked cannot invent a direction.
+     */
+    fun courseFrom(
+        prevLat: Double?, prevLon: Double?, prevTimeMs: Long?,
+        lat: Double, lon: Double, timeMs: Long,
+        speedMps: Float, bearingDeg: Float?, hasBearing: Boolean,
+    ): Course {
+        if (hasBearing && bearingDeg != null) return Course(speedMps, bearingDeg, true)
+        if (prevLat == null || prevLon == null || prevTimeMs == null) return Course(speedMps, null, false)
+        val dt = (timeMs - prevTimeMs) / 1000.0
+        if (dt <= 0.0) return Course(speedMps, null, false)
+        val dist = metersBetween(prevLat, prevLon, lat, lon)
+        if (dist < MIN_TRACK_METRES) return Course(speedMps, null, false)
+        val speed = if (speedMps > 0f) speedMps else (dist / dt).toFloat()
+        return Course(speed, bearingBetween(prevLat, prevLon, lat, lon).toFloat(), true)
+    }
+
+    /** Below this much movement between fixes, no direction is read from them. */
+    const val MIN_TRACK_METRES = 8.0
+
+    /** Initial bearing from one point to another, degrees clockwise from north. */
+    fun bearingBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val f1 = Math.toRadians(lat1); val f2 = Math.toRadians(lat2); val dl = Math.toRadians(lon2 - lon1)
+        val y = Math.sin(dl) * Math.cos(f2)
+        val x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)
+        return normalize(Math.toDegrees(Math.atan2(y, x)))
+    }
+
     /** Signed degrees from [from] to [to] the short way round, in (-180, 180]. */
     fun shortestDelta(from: Double, to: Double): Double {
         var d = normalize(to) - normalize(from)

@@ -8,6 +8,7 @@ import java.io.File
 import com.katydid.app.DriveCamera.Follow
 
 /** Items 1-6 of the follow-me-map round. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class DriveCameraTest {
     private fun src(name: String) = File("src/main/java/com/katydid/app/$name").readText()
     private fun course(speed: Float, bearing: Float?, has: Boolean = bearing != null) = DriveCamera.Course(speed, bearing, has)
@@ -72,6 +73,24 @@ class DriveCameraTest {
     }
 
     @Test
+    fun `a course can be read from two fixes when the fix carries no bearing - never from a compass`() {
+        // Fix says bearing: use it.
+        assertEquals(90f, DriveCamera.courseFrom(null, null, null, 39.8, -86.4, 2000, 15f, 90f, true).bearingDeg)
+        // No bearing, no previous fix: unknown.
+        assertFalse(DriveCamera.courseFrom(null, null, null, 39.8, -86.4, 2000, 15f, null, false).hasBearing)
+        // No bearing, previous fix 30 m due east 2 s ago: course 90, speed from the fix.
+        val c = DriveCamera.courseFrom(39.8, -86.4, 0, 39.8, -86.4 + 30.0 / (111_320.0 * Math.cos(Math.toRadians(39.8))), 2000, 15f, null, false)
+        assertTrue(c.hasBearing); assertEquals(90.0, c.bearingDeg!!.toDouble(), 0.5); assertEquals(15f, c.speedMps)
+        // Speed unknown too: from distance over time (~15 m/s).
+        val c2 = DriveCamera.courseFrom(39.8, -86.4, 0, 39.8, -86.4 + 30.0 / (111_320.0 * Math.cos(Math.toRadians(39.8))), 2000, 0f, null, false)
+        assertEquals(15f, c2.speedMps, 0.5f)
+        // Parked with GPS jitter (3 m): no direction invented.
+        assertFalse(DriveCamera.courseFrom(39.8, -86.4, 0, 39.80002, -86.4, 2000, 0f, null, false).hasBearing)
+        assertEquals(0.0, DriveCamera.bearingBetween(39.0, -86.0, 40.0, -86.0), 0.01)
+        assertEquals(180.0, DriveCamera.bearingBetween(40.0, -86.0, 39.0, -86.0), 0.01)
+    }
+
+    @Test
     fun `turns go the short way round`() {
         assertEquals(20.0, DriveCamera.shortestDelta(350.0, 10.0), 0.0)
         assertEquals(-20.0, DriveCamera.shortestDelta(10.0, 350.0), 0.0)
@@ -109,6 +128,7 @@ class DriveCameraTest {
         // Bearing comes from the fix, never a sensor.
         assertFalse(nm.contains("SensorManager")); assertFalse(src("MainActivity.kt").contains("TYPE_ROTATION_VECTOR"))
         assertTrue(nm.contains("bearingDeg = if (fix.hasBearing()) fix.bearing else null"))
+        assertTrue(nm.contains("DriveCamera.courseFrom("))
     }
 
     @Test
