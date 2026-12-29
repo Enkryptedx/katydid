@@ -43,6 +43,8 @@ class DriveCameraTest {
         assertTrue(nm.contains("zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }"))
         assertFalse(nm.contains("startState = startState.copy(userMoved = true)\n                map.animateCamera(CameraUpdateFactory.zoomIn())"))
         assertTrue(nm.contains("DriveCamera.mayMove(follow, age, Tuning.FIX_STALE_AFTER_MS)"))
+        // The first centre uses the last known fix even when old; later moves need a fresh one.
+        assertTrue(nm.contains("val age = if (firstTime) 0L else (fixAgeMs ?: 0L)"))
         val main = src("MainActivity.kt")
         assertTrue(main.contains("var followOn by rememberSaveable { mutableStateOf(true) }"))
         assertTrue(main.contains("var followDragged by rememberSaveable { mutableStateOf(false) }"))

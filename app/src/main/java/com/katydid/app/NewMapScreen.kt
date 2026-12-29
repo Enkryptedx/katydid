@@ -1167,9 +1167,13 @@ internal fun NewMapScreen(
     LaunchedEffect(userLocation, libreMap, follow.following, headingUp) {
         val fix = userLocation ?: return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
-        val age = fixAgeMs ?: 0L
+        val firstTime = startState.locatePending || !startState.centredOnce
+        // The FIRST centre uses the last known fix even if it is old - that
+        // is where the user was, and the old map opened there too. After
+        // that, only a fresh fix may move the map (DriveCamera.mayMove).
+        val age = if (firstTime) 0L else (fixAgeMs ?: 0L)
         if (!DriveCamera.mayMove(follow, age, Tuning.FIX_STALE_AFTER_MS)) return@LaunchedEffect
-        moveTo(map, fix, firstTime = startState.locatePending || !startState.centredOnce)
+        moveTo(map, fix, firstTime)
     }
 
     // North-up chosen while turned: ease back to 0 and drop the top padding
