@@ -476,6 +476,7 @@ fun KatydidScreen() {
      */
     var mapNotice by remember { mutableStateOf<String?>(null) }
 
+
     /**
      * The last radio match that was allowed to alert, and when it fired.
      *
@@ -849,6 +850,12 @@ fun KatydidScreen() {
         }
     }
 
+    // A damaged download is replaced by the built-in list, and the map says
+    // so rather than quietly showing older data.
+    LaunchedEffect(dataset.fellBackToBuiltIn, dataset.dataDate) {
+        if (dataset.fellBackToBuiltIn) mapNotice = DatasetWording.fellBackLine(dataset.dataDate)
+    }
+
     val ageDays = remember(dataset.updatedAt) {
         dataset.updatedAt.takeIf { it > 0L }?.let {
             TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - it)
@@ -880,6 +887,8 @@ fun KatydidScreen() {
             downloading = dataset.isWorking,
             error = dataset.lastError,
             ageDays = ageDays,
+            usingBuiltIn = dataset.usingBuiltIn,
+            dataDate = dataset.dataDate,
             fixAgeMs = fixAgeMs,
         )
     }
@@ -1180,6 +1189,8 @@ fun KatydidScreen() {
                 perKind = inViewPerKind,
                 listening = radio.listening,
                 datasetAgeDays = ageDays,
+                datasetBuiltIn = dataset.usingBuiltIn,
+                datasetDate = dataset.dataDate,
                 datasetUpdating = dataset.isWorking,
                 datasetHasDetails = index?.hasDetails == true,
                 // force = true, so "Update" means update rather than
@@ -2924,6 +2935,8 @@ private fun MapTopChrome(
     listening: ListeningStatus,
     /** Age of the camera list in days, or null when none is loaded. */
     datasetAgeDays: Long?,
+    datasetBuiltIn: Boolean = false,
+    datasetDate: String? = null,
     /** True while a refresh is in flight, so the button can say so. */
     datasetUpdating: Boolean,
     /** Whether the loaded file predates the direction/maker fields. */
@@ -3007,12 +3020,7 @@ private fun MapTopChrome(
         Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = when {
-                    datasetAgeDays == null -> "Camera list: none yet"
-                    datasetAgeDays <= 0L -> "Camera list: updated today"
-                    datasetAgeDays == 1L -> "Camera list: 1 day old"
-                    else -> "Camera list: $datasetAgeDays days old"
-                },
+                text = DatasetWording.settingsLine(datasetAgeDays, datasetBuiltIn, datasetDate),
                 color = KatydidColors.TextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.weight(1f),
