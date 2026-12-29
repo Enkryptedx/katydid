@@ -43,6 +43,7 @@ object Settings {
     const val KEY_OFFLINE_ONLY = "offline_only"
     const val KEY_MAP_STYLE_NEW = "map_style_new"
     const val KEY_METRIC = "metric_units"
+    const val KEY_HEADING_UP = "map_heading_up"
 
     const val DEFAULT_AUTO_UPDATE_CAMERAS = true
     const val DEFAULT_OFFLINE_ONLY = false
@@ -53,6 +54,9 @@ object Settings {
     /** Feet and miles unless the user asks for metres and kilometres. */
     const val DEFAULT_METRIC = false
 
+    /** The map turns the way you are going; north-up is the choice. */
+    const val DEFAULT_HEADING_UP = true
+
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -60,6 +64,7 @@ object Settings {
     fun offlineOnly(context: Context): Boolean = prefs(context).getBoolean(KEY_OFFLINE_ONLY, DEFAULT_OFFLINE_ONLY)
     fun mapStyleNew(context: Context): Boolean = prefs(context).getBoolean(KEY_MAP_STYLE_NEW, DEFAULT_MAP_STYLE_NEW)
     fun metric(context: Context): Boolean = prefs(context).getBoolean(KEY_METRIC, DEFAULT_METRIC)
+    fun headingUp(context: Context): Boolean = prefs(context).getBoolean(KEY_HEADING_UP, DEFAULT_HEADING_UP)
 
     fun set(context: Context, key: String, value: Boolean) {
         prefs(context).edit().putBoolean(key, value).apply()
@@ -137,11 +142,14 @@ class SettingsState internal constructor(private val context: Context) {
         private set
     var metric by mutableStateOf(Settings.metric(context))
         private set
+    var headingUp by mutableStateOf(Settings.headingUp(context))
+        private set
 
     fun updateAutoUpdateCameras(v: Boolean) { autoUpdateCameras = v; Settings.set(context, Settings.KEY_AUTO_UPDATE_CAMERAS, v) }
     fun updateOfflineOnly(v: Boolean) { offlineOnly = v; Settings.set(context, Settings.KEY_OFFLINE_ONLY, v) }
     fun updateMapStyleNew(v: Boolean) { mapStyleNew = v; Settings.set(context, Settings.KEY_MAP_STYLE_NEW, v) }
     fun updateMetric(v: Boolean) { metric = v; Settings.set(context, Settings.KEY_METRIC, v) }
+    fun updateHeadingUp(v: Boolean) { headingUp = v; Settings.set(context, Settings.KEY_HEADING_UP, v) }
 }
 
 @Composable

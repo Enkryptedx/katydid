@@ -155,6 +155,43 @@ class StateMapStore(private val dir: File) {
     /** What the map will open, and the version it passed over, if any. */
     data class Fallback(val using: Installed, val fellBackFrom: Installed?)
 
+    /**
+     * Does an installed, openable state map cover this point? Read from
+     * each archive's PMTiles header (min/max lon/lat, e7 ints at bytes
+     * 102-117), cached per file path. Used to keep the "No street detail
+     * saved here" prompt off the new map where a whole state is on the phone.
+     */
+    fun covers(lat: Double, lon: Double): Boolean = coveringState(lat, lon) != null
+
+    /**
+     * The installed state whose archive really has street detail at this
+     * point, or null. The header's bounding box is only the first cut -
+     * Indiana's box reaches Louisville and slices of Illinois and Ohio
+     * where the file has no streets - so the archive's directory is asked
+     * for the street-zoom tile at that spot (see [PmTilesIndex]).
+     */
+    fun coveringState(lat: Double, lon: Double): String? =
+        installedCodes().firstOrNull { code ->
+            val f = openable(code)?.using?.file ?: return@firstOrNull false
+            val b = boundsCache.getOrPut(f.absolutePath) { pmtilesBounds(f) ?: NO_BOUNDS }
+            if (b === NO_BOUNDS || lat !in b[1]..b[3] || lon !in b[0]..b[2]) return@firstOrNull false
+            val index = indexCache.getOrPut(f.absolutePath) { PmTilesIndex.open(f) ?: PmTilesIndex.EMPTY }
+            index.hasTileAt(lat, lon, StateMapCatalog.MAX_ZOOM)
+        }
+
+    /**
+     * A published state that would cover this point, when no installed one
+     * does: the "Get the Kentucky map" offer. Null when none is published
+     * there or the covering state is already installed.
+     */
+    fun offerFor(lat: Double, lon: Double): StateMapEntry? =
+        StateMapCatalog.available.firstOrNull { e ->
+            e.code !in installedCodes() && StateMapCatalog.boundsOf(e.code)?.let { b -> lat in b[1]..b[3] && lon in b[0]..b[2] } == true
+        }
+
+    private val boundsCache = java.util.concurrent.ConcurrentHashMap<String, DoubleArray>()
+    private val indexCache = java.util.concurrent.ConcurrentHashMap<String, PmTilesIndex>()
+
     /** Deletes ONE version. The user's own Delete; nothing else removes a map. */
     fun deleteVersion(code: String, versionDate: String): Boolean {
         val file = File(dir, "$code-$versionDate.pmtiles")
@@ -374,6 +411,22 @@ class StateMapStore(private val dir: File) {
                     rootOffset >= 127 && rootLength > 0 && rootOffset + rootLength <= file.length()
                 }
             }.getOrDefault(false)
+        }
+
+        private val NO_BOUNDS = DoubleArray(0)
+
+        /** [minLon, minLat, maxLon, maxLat] from a PMTiles v3 header, or null. */
+        fun pmtilesBounds(file: File): DoubleArray? {
+            if (!looksLikePmtiles(file)) return null
+            return runCatching {
+                java.io.RandomAccessFile(file, "r").use { raf ->
+                    val head = ByteArray(127); raf.readFully(head)
+                    fun i32(off: Int): Int =
+                        (head[off].toInt() and 0xff) or ((head[off + 1].toInt() and 0xff) shl 8) or
+                            ((head[off + 2].toInt() and 0xff) shl 16) or ((head[off + 3].toInt() and 0xff) shl 24)
+                    doubleArrayOf(i32(102) / 1e7, i32(106) / 1e7, i32(110) / 1e7, i32(114) / 1e7)
+                }
+            }.getOrNull()
         }
 
         fun sha256(file: File): String {

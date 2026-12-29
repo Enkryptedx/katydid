@@ -594,10 +594,20 @@ private fun SecondaryButton(label: String, onClick: () -> Unit, modifier: Modifi
  * saved. This is what replaces a silent network fetch: the map keeps drawing
  * the upscaled coarse base, and asks.
  */
+/** The save prompt's two forms. */
+object SavePromptWording {
+    const val NO_DETAIL = "No street detail saved here"
+    const val TAP_TO_SAVE = "Tap to save this area"
+    fun getState(name: String) = "Get the $name map"
+    const val WHOLE_STATE = "The whole state, roads and towns, works with no internet"
+}
+
 @Composable
 fun SaveThisAreaPrompt(
     onClick: () -> Unit,
     onDismiss: () -> Unit = {},
+    /** A published state that covers this spot: the prompt offers it instead. */
+    offerState: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -628,7 +638,7 @@ fun SaveThisAreaPrompt(
             // lines and sat on a cluster and the location dot - the one
             // thing nothing on this map may do.
             Text(
-                text = "No street detail saved here",
+                text = if (offerState != null) SavePromptWording.getState(offerState) else SavePromptWording.NO_DETAIL,
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -636,7 +646,7 @@ fun SaveThisAreaPrompt(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Text(
-                text = "Tap to save this area",
+                text = if (offerState != null) SavePromptWording.WHOLE_STATE else SavePromptWording.TAP_TO_SAVE,
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = 10.sp,
                 maxLines = 1,

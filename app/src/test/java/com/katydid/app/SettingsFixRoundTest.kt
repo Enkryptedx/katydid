@@ -45,7 +45,7 @@ class SettingsFixRoundTest {
         val nm = src("NewMapScreen.kt")
         assertTrue(nm.contains("MapStartRule.remembered(context)"))
         assertTrue(nm.contains("REASON_API_GESTURE"))
-        assertTrue(nm.contains("LaunchedEffect(userLocation, libreMap)"))
+        assertTrue(nm.contains("LaunchedEffect(userLocation, libreMap, styleRef, follow.following, headingUp)"))
         assertTrue(nm.contains("startState = startState.copy(locatePending = true)"))
     }
 
@@ -111,7 +111,7 @@ class SettingsFixRoundTest {
         assertEquals(3, Regex("NewMap\\.countText\\(").findAll(nm).count())
         assertTrue(nm.contains("""NumberFormatOption.locale(Expression.literal("en-US"))"""))
         assertEquals("148,984 plate readers", "${"%,d".format(148984)} plate readers")
-        assertTrue(src("MainActivity.kt").contains("""label = "${"$"}{"%,d".format(count)} ${"$"}{kind.shortLabel}""""))
+        assertTrue(src("MainActivity.kt").contains("""label = "${"$"}{"%,d".format(count)} ${"$"}{kind.countLabel(count)}""""))
     }
 
     // ---- 6 ----

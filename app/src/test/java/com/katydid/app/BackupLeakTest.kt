@@ -43,24 +43,27 @@ class BackupLeakTest {
         assertEquals(4, Regex("textAllowOverlap\\(true\\)").findAll(nm).count())
         assertTrue(nm.contains("SymbolLayer(NewMap.ME_CLAIM_LAYER, NewMap.ME_SOURCE)"))
         assertTrue(nm.contains("PropertyFactory.textOpacity(0f)"))
-        // Names MOVE around a claimed box instead of vanishing: variable anchors, state and national.
+        // State town names MOVE around a claimed box instead of vanishing (variable
+        // anchors). The national layer keeps one anchor: with eight, Natural
+        // Earth's duplicate city nodes (two Vancouvers, two Torontos) all found
+        // room and the US view doubled every big name.
         assertTrue(src("StateMapLayers.kt").contains("PropertyFactory.textVariableAnchor(PLACE_ANCHORS)"))
         for (style in listOf("style-app.json", "style-app-night.json")) {
             val j = File("src/main/assets/$style").readText()
-            assertTrue(style, j.contains("\"text-variable-anchor\""))
+            assertFalse(style, j.contains("\"text-variable-anchor\""))
         }
         // State labels are inserted above the camera layers (below us-places), so they are placed after the counts.
         assertTrue(src("StateMapLayers.kt").contains("""layer.id.endsWith("-road-label") || layer.id.endsWith("-place")"""))
     }
 
     @Test
-    fun `a zoom button tap counts as the user moving the map`() {
+    fun `a zoom button tap zooms around the dot and does not stop following`() {
+        // Superseded by the follow-me round: + and - keep following (DriveCamera.onZoomButton).
         val nm = src("NewMapScreen.kt")
-        val zi = nm.substring(nm.indexOf("zoomControls.zoomIn = {"), nm.indexOf("zoomControls.zoomIn = {") + 160)
-        val zo = nm.substring(nm.indexOf("zoomControls.zoomOut = {"), nm.indexOf("zoomControls.zoomOut = {") + 160)
-        assertTrue(zi.contains("startState = startState.copy(userMoved = true)"))
-        assertTrue(zo.contains("startState = startState.copy(userMoved = true)"))
-        // And the rule: moved before the first fix -> the fix does not pull the map.
-        assertEquals(MapStartRule.Action.STAY, MapStartRule.onFix(MapStartRule.State(hasFix = true, centredOnce = false, userMoved = true, locatePending = false)))
+        val zi = nm.substring(nm.indexOf("zoomControls.zoomIn = {"), nm.indexOf("zoomControls.zoomOut = {"))
+        assertFalse(zi.contains("onFollowChange")); assertFalse(zi.contains("userMoved"))
+        assertEquals(DriveCamera.Follow.START, DriveCamera.onZoomButton(DriveCamera.Follow.START))
+        // A drag before the first fix still means the fix does not pull the map.
+        assertFalse(DriveCamera.mayMove(DriveCamera.onUserMoved(DriveCamera.Follow.START), 0, 60_000))
     }
 }

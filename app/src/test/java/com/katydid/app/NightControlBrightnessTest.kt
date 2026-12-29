@@ -175,10 +175,12 @@ class NightControlBrightnessTest {
             "the crosshair is still drawn in the day colour",
             locate.contains("Tuning.GreenBanner,"),
         )
+        // One night decision (accent + disc), from which the following and
+        // not-following looks are both derived.
         assertEquals(
             "the crosshair should be driven by one local",
             1,
-            Regex("""val tint = if \(LocalNightMode""").findAll(locate).count(),
+            Regex("""val accent = if \(night\)""").findAll(locate).count(),
         )
     }
 

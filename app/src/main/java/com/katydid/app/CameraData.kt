@@ -83,7 +83,31 @@ enum class CameraKind(
     // category describes what the camera watches, which is true everywhere,
     // instead of who is presumed to own it.
     TRAFFIC("Traffic / road-monitoring camera", "traffic cams", alerts = false),
-    OTHER("Other / unspecified", "other"),
+    OTHER("Other / unspecified", "other");
+
+    /**
+     * The label for a count: "1 camera", "2 cameras". The plural is the
+     * stored [shortLabel]; the singular drops the final s, except for kinds
+     * whose plural is irregular in English (none here, but the branch is
+     * explicit so a future "lens" cannot become "len").
+     */
+    fun countLabel(count: Int): String = if (count == 1) SINGULAR[this] ?: shortLabel.removeSuffix("s") else shortLabel
+
+    companion object {
+        private val SINGULAR: Map<CameraKind, String> by lazy {
+            entries.associateWith { k ->
+                when (k) {
+                    ALPR -> "plate reader"
+                    CAMERA -> "camera"
+                    GUNSHOT -> "gunshot detector"
+                    SPEED -> "speed camera"
+                    RED_LIGHT -> "red-light camera"
+                    TRAFFIC -> "traffic cam"
+                    OTHER -> "other"
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -456,6 +480,8 @@ class CameraIndex(
         cellLatDeg: Double,
         cellLonDeg: Double,
         maxClusters: Int,
+        /** The turned screen, when the map is not north-up; see MapBounds.quad. */
+        quad: ViewQuad? = null,
     ): CameraViewport {
         if (allowed.isEmpty()) {
             return CameraViewport(emptyList(), 0, false, emptyMap())
@@ -507,6 +533,8 @@ class CameraIndex(
                 longitude >= west && longitude <= east
             }
             if (!inside) continue
+            // The box is the cheap first cut; the turned screen is the truth.
+            if (quad != null && !quad.contains(latitude, longitude)) continue
             val kindOrdinal = kinds[index].toInt()
             if (CameraKind.entries[kindOrdinal] !in allowed) continue
             total++
