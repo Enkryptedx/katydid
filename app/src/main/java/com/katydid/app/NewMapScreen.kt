@@ -24,6 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -295,32 +299,28 @@ fun NewMapSwitch(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Night: a bright blue box is a bright RED box once the overlay filter
-    // collapses it to luminance, and this one sits permanently on the map.
+    // One line of small text, drawn in the chrome under the map - not a box
+    // on it. The blue box this replaced sat over the map's bottom-left and
+    // hid cameras; a photo in Evansville read "4 cameras in view" with one
+    // dot showing. Nothing about this control may cover a pin.
     val night = LocalNightMode.current.enabled
-    Column(
-        modifier = modifier
-            .background(
-                when {
-                    night -> NightPalette.CONTROL_FILL_NIGHT
-                    enabled -> Color(0xE61F6FEB)
-                    else -> Color(0xCC101418)
-                },
-                RoundedCornerShape(10.dp),
-            )
-            .clickable { onToggle() }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
+    Column(modifier = modifier) {
         Text(
-            text = if (enabled) "New map (test): ON" else "New map (test): off",
-            color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFFFFFFFF),
-            fontSize = 12.sp,
+            text = if (enabled) "New map (test): ON \u00b7 tap for the old map" else "New map (test): off \u00b7 tap to try it",
+            color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF8FB3E6),
+            fontSize = 11.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onToggle() }
+                .semantics { contentDescription = if (enabled) "New map is on. Tap for the old map." else "New map is off. Tap to try it." }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 4.dp, vertical = 14.dp),
         )
         if (enabled && readout.isNotEmpty()) {
             Text(
                 text = readout,
-                color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFFD7E3F4),
-                fontSize = 11.sp,
+                color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF8FB3E6).copy(alpha = 0.8f),
+                fontSize = 10.5.sp,
             )
         }
     }
@@ -552,6 +552,12 @@ internal fun NewMapScreen(
     onSelect: (CameraSelection?) -> Unit,
     onReadout: (String) -> Unit,
     /**
+     * How many camera marks (lone pins + cluster bubbles) are drawn in the
+     * viewport right now, counted from what MapLibre says it rendered. The
+     * "N cameras in view" pill says this beside the count when it differs.
+     */
+    onDotsDrawn: (Int) -> Unit = {},
+    /**
      * Reports a map or source failure, or null when healthy.
      *
      * A failed source renders nothing, which is visually identical to "there
@@ -755,7 +761,10 @@ internal fun NewMapScreen(
                         ),
                     )
                 }
-                map.addOnCameraIdleListener { publish() }
+                map.addOnCameraIdleListener {
+                    publish()
+                    onDotsDrawn(countDrawnDots(map))
+                }
                 // Once at startup: an idle listener does not fire until the
                 // camera actually moves, so without this the first viewport is
                 // never reported and the pill stays blank until the user pans.
@@ -1372,6 +1381,31 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
             Expression.gt(sum, Expression.literal(0)),
         ),
     )
+}
+
+/**
+ * The number of distinct camera marks on screen: lone pins by row index,
+ * clusters by cluster id (a cluster drawn as several per-kind bubbles is one
+ * mark). Asked of the renderer, so it counts what was drawn, not what the
+ * dataset holds.
+ */
+private fun countDrawnDots(map: MapLibreMap): Int {
+    val w = map.width.toFloat()
+    val h = map.height.toFloat()
+    if (w <= 0f || h <= 0f) return 0
+    val whole = RectF(0f, 0f, w, h)
+    val layers = NewMap.pinLayerIds().toTypedArray()
+    val features = runCatching { map.queryRenderedFeatures(whole, *layers) }.getOrDefault(emptyList())
+    val seen = HashSet<String>(features.size)
+    for (f in features) {
+        val key = when {
+            f.hasProperty("cluster_id") -> "c:" + f.getNumberProperty("cluster_id")?.toLong()
+            f.hasProperty("i") -> "i:" + f.getNumberProperty("i")?.toInt()
+            else -> continue
+        }
+        seen += key
+    }
+    return seen.size
 }
 
 /**

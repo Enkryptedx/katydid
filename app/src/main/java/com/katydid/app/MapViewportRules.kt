@@ -37,14 +37,33 @@ internal object MapViewportRules {
      *
      * A real zero, from a viewport that WAS measured, is still reported.
      */
-    fun inViewText(count: Int?, filtered: Boolean): String? {
+    fun inViewText(count: Int?, filtered: Boolean): String? = inViewText(count, filtered, dots = null)
+
+    /**
+     * The pill, with the number of DOTS actually drawn when that is known
+     * and smaller than the camera count: "4 cameras in view \u00b7 1 dot".
+     *
+     * A count of cameras inside the viewport and a count of marks on screen
+     * are different numbers whenever cameras cluster, and a reader who sees
+     * "4" and one dot concludes three are missing. Saying "1 dot" makes the
+     * grouping visible. The dot count is what the map reports it drew
+     * (MapLibre: rendered features; osmdroid: the cluster list), so it is a
+     * fact about pixels, not another estimate.
+     */
+    fun inViewText(count: Int?, filtered: Boolean, dots: Int?): String? {
         if (count == null) return null
         val suffix = if (filtered) " (filtered)" else ""
-        return when (count) {
-            0 -> "No cameras in view$suffix"
-            1 -> "1 camera in view$suffix"
-            else -> "%,d cameras in view$suffix".format(count)
+        val base = when (count) {
+            0 -> "No cameras in view"
+            1 -> "1 camera in view"
+            else -> "%,d cameras in view".format(count)
         }
+        val grouped = if (dots != null && count > 1 && dots in 1 until count) {
+            " \u00b7 ${if (dots == 1) "1 dot" else "$dots dots"}"
+        } else {
+            ""
+        }
+        return "$base$grouped$suffix"
     }
 
     /**

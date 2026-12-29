@@ -558,6 +558,12 @@ fun KatydidScreen() {
     var saveHintDismissed by remember { mutableStateOf(false) }
 
     var inViewCount by remember { mutableStateOf<Int?>(null) }
+
+    /**
+     * How many marks the showing map actually drew for those cameras - the
+     * clusters and lone pins a person can see. Null until a map reports it.
+     */
+    var dotsInView by remember { mutableStateOf<Int?>(null) }
     // Per-kind in-view counts, so the filter panel can say "0 in view" for a
     // kind the user's area simply does not have.
     var inViewPerKind by remember { mutableStateOf<Map<CameraKind, Int>>(emptyMap()) }
@@ -767,6 +773,8 @@ fun KatydidScreen() {
         clusters = viewport.clusters
         inViewCount = viewport.total
         inViewPerKind = viewport.perKind
+        // The old map draws exactly these clusters; the new map reports its own.
+        if (!newMapEnabled) dotsInView = viewport.clusters.size
     }
 
     /** Locate-me: fresh fix, clean re-centre, and a dataset refresh if due. */
@@ -1181,6 +1189,7 @@ fun KatydidScreen() {
                         boundsSource = MapSource.LIBRE
                     },
                     onCamera = { sharedCamera = it },
+                    onDotsDrawn = { dotsInView = it },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -1246,40 +1255,10 @@ fun KatydidScreen() {
                     .fillMaxSize()
                     .nightVisionOverlay(stealth),
             ) {
-            if (view == MainView.MAP) {
-                NewMapSwitch(
-                    enabled = newMapEnabled,
-                    readout = newMapReadout,
-                    onToggle = {
-                        newMapEnabled = !newMapEnabled
-                        // A camera card belongs to the map that was showing.
-                        selectedCamera = null
-                        newMapReadout = ""
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        // ABOVE the credits, and above the save prompt too.
-                        //
-                        // At 10dp this box sat straight on top of the
-                        // OpenStreetMap credit strip, which is a licence
-                        // requirement and has to stay readable - a debug widget
-                        // is the last thing that may cover it. Raising it only
-                        // past the attribution would then have put it on the
-                        // save prompt, which shares this corner, so the offset
-                        // is derived from where MapControlLayout actually ends
-                        // that prompt rather than from a number that happens to
-                        // look right today.
-                        .padding(
-                            start = MapControlLayout.EDGE_DP.dp,
-                            bottom = (
-                                MapControlLayout.ATTRIBUTION_CLEARANCE_DP +
-                                    MapControlLayout.SAVE_PROMPT_HEIGHT_DP +
-                                    MapControlLayout.GAP_DP
-                                ).dp,
-                        )
-                        .zIndex(4f),
-                )
-            }
+            // The "New map (test)" switch used to float here, over the map's
+            // bottom-left corner, where it covered cameras: a photo in
+            // Evansville read "4 cameras in view" with one dot visible. It
+            // now lives OFF the map, in MapBottomChrome.
 
             if (view == MainView.MAP) {
             // Stacked so a wide "Location unavailable" pill and the in-view
@@ -1301,6 +1280,7 @@ fun KatydidScreen() {
                 }
                 CamerasInViewPill(
                     count = inViewCount,
+                    dots = dotsInView,
                     filtered = enabledKinds.size < CameraKind.entries.size,
                     modifier = Modifier.padding(top = 6.dp),
                 )
@@ -1753,6 +1733,14 @@ fun KatydidScreen() {
             MapBottomChrome(
                 onSaveArea = { offlineOpen = true },
                 onStateMaps = { view = MainView.STATE_MAPS },
+                newMapEnabled = newMapEnabled,
+                newMapReadout = newMapReadout,
+                onToggleNewMap = {
+                    newMapEnabled = !newMapEnabled
+                    // A camera card belongs to the map that was showing.
+                    selectedCamera = null
+                    newMapReadout = ""
+                },
                 modifier = Modifier
                     .zIndex(3f)
                     .nightVisionOverlay(stealth),
@@ -1904,11 +1892,12 @@ private fun GpsStatusPill(
 @Composable
 private fun CamerasInViewPill(
     count: Int?,
+    dots: Int?,
     filtered: Boolean,
     modifier: Modifier = Modifier,
 ) {
     // Unknown count renders nothing at all - never a confident "0".
-    val text = MapViewportRules.inViewText(count, filtered) ?: return
+    val text = MapViewportRules.inViewText(count, filtered, dots) ?: return
     // No "zoom in to see pins" any more: clusters render at every zoom, so the
     // map is never blank and the hint would be telling the user to fix a
     // problem that no longer exists.
@@ -2913,6 +2902,9 @@ private fun MapTopChrome(
 private fun MapBottomChrome(
     onSaveArea: () -> Unit,
     onStateMaps: () -> Unit,
+    newMapEnabled: Boolean,
+    newMapReadout: String,
+    onToggleNewMap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -2967,7 +2959,15 @@ private fun MapBottomChrome(
                 modifier = Modifier.weight(1f),
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+        // Off the map, as one line of text: nothing here can cover a camera.
+        NewMapSwitch(
+            enabled = newMapEnabled,
+            readout = newMapReadout,
+            onToggle = onToggleNewMap,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             KatydidPrimaryButton(
                 label = "Add a camera",
