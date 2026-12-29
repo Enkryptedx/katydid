@@ -85,6 +85,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.BitmapPool
 import org.osmdroid.events.DelayedMapListener
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
@@ -920,6 +921,22 @@ fun KatydidScreen() {
         onRetireAlerts = { keys -> radioAlerts.keys.removeAll(keys.toSet()) },
     )
 
+    // THE SAFETY NET. When the 30 s memory reading crosses MemoryGuard's
+    // line, the map - the largest thing the app holds that can be rebuilt -
+    // is released: the MapLibre switch goes off (which disposes the MapView,
+    // its sources and its native memory) and the user is told why, on the
+    // Map's notice line and on Scan. Scanning is not touched: the scan
+    // effects are keyed on foreground and radio state only, so nothing here
+    // can stop them, and if anything ever did the listening status already
+    // says so out loud.
+    LaunchedEffect(radio.memoryPressureNotice) {
+        val notice = radio.memoryPressureNotice ?: return@LaunchedEffect
+        newMapEnabled = false
+        selectedCamera = null
+        mapNotice = notice
+        radio.memoryPressureNotice = null
+    }
+
     // The banner follows the LIVE device record, not the snapshot captured
     // when the alert fired.
     //
@@ -1152,6 +1169,11 @@ fun KatydidScreen() {
                     zoomControls = zoomControls,
                     tileStore = tileStore,
                     savedRevision = offline.revision,
+                    // The map stays composed under Scan and Following so it
+                    // keeps its position and its fix, but it must not DRAW
+                    // there: a covered map still ran its whole tile pipeline
+                    // every frame. Invisible, not gone.
+                    showing = view == MainView.MAP,
                     // Still accepted from the old map, but through the same
                     // policy, so whichever source produces the better fix wins
                     // and neither can overwrite a newer one with an older.
@@ -2327,6 +2349,12 @@ private fun OsmMap(
     /** Where the other map was looking, so a switch keeps the place. */
     startCamera: MapCameraPosition?,
     modifier: Modifier = Modifier,
+    /**
+     * Whether the Map tab is on top. False keeps the view alive but
+     * INVISIBLE, so it neither draws nor requests tiles while Scan or
+     * Following covers it, and hands osmdroid's recycled-bitmap pool back.
+     */
+    showing: Boolean = true,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -2567,6 +2595,18 @@ private fun OsmMap(
             settleBounds(mapView, reportBounds)
         }
         mapView.invalidate()
+    }
+
+    // A covered map does no work. osmdroid draws whenever the view is
+    // invalidated - by a tile arriving, by an overlay change, by Compose
+    // re-laying it out - and each draw asks the provider for every visible
+    // tile. INVISIBLE skips the draw entirely, which is the one place all of
+    // that stops. The pool of recycled tile bitmaps is unbounded in osmdroid
+    // 6.1.20 (BitmapPool.returnDrawableToPool adds without a cap), so it is
+    // emptied each time the map goes under; it refills from the next draws.
+    LaunchedEffect(mapView, showing) {
+        mapView.visibility = if (showing) android.view.View.VISIBLE else android.view.View.INVISIBLE
+        if (!showing) BitmapPool.getInstance().clearBitmapPool() else mapView.invalidate()
     }
 
     AndroidView(

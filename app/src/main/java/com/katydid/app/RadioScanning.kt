@@ -106,6 +106,14 @@ class RadioScanState {
         internal set
 
     /**
+     * Set when [MemoryGuard] decides the map must be released. The host
+     * drops the map, shows the sentence, and clears this. Scanning never
+     * stops for it - see MemoryGuard.
+     */
+    var memoryPressureNotice by mutableStateOf<String?>(null)
+        internal set
+
+    /**
      * The live smoothed reading for the device the user is trying to find, or
      * null when Locate is closed or nothing has been heard yet.
      *
@@ -689,16 +697,46 @@ fun rememberRadioScan(
         }
     }
 
+    // Synthetic feed for emulator soak tests. Present only when a debug build
+    // has had filesDir/debug-feed.json pushed in; a phone never has the file.
+    // Goes through the same record/alert/sighting path as a real
+    // advertisement so the whole pipeline is exercised, not a stub.
+    val debugFeed = remember { DebugFeed.load(context.applicationContext) }
+    LaunchedEffect(running, debugFeed) {
+        val feed = debugFeed ?: return@LaunchedEffect
+        if (!running) return@LaunchedEffect
+        val onDevice: (DetectedDevice) -> Unit = { device ->
+            smoother.offer(device, SystemClock.elapsedRealtime())
+            currentSighting(device)
+            if (store.record(device)) currentAlert(device)
+        }
+        var wifiAt = 0L
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            repeat(feed.bluetoothPerSecond) { onDevice(feed.nextBluetooth(now)) }
+            if (now - wifiAt >= Tuning.WIFI_SCAN_INTERVAL_MS) {
+                wifiAt = now
+                feed.nextWifi(now).forEach(onDevice)
+            }
+            delay(1_000L)
+        }
+    }
+
     // The memory log: one reading every 30 s while the app is in the
     // foreground, with the store's collection sizes alongside, so a climb in
     // native or graphics memory can be read against what the scan was
     // holding at the time. See MemoryLog.
     val memoryLog = remember { MemoryLog(context.applicationContext) }
+    val memoryGuard = remember { MemoryGuard() }
     LaunchedEffect(foreground) {
         if (!foreground) return@LaunchedEffect
         while (true) {
             val lists = store.sizes() + " flagged=" + state.flagged.size + " budget=" + startBudget.recentStarts(SystemClock.elapsedRealtime())
-            memoryLog.append(memoryLog.sample(lists))
+            val sample = memoryLog.sample(lists)
+            memoryLog.append(sample)
+            if (memoryGuard.evaluate(sample) == MemoryGuard.Action.RELEASE_MAP) {
+                state.memoryPressureNotice = MemoryGuard.notice(memoryGuard.lastReason ?: "memory high")
+            }
             delay(MemoryLog.INTERVAL_MS)
         }
     }

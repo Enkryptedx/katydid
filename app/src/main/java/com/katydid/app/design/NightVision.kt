@@ -140,12 +140,17 @@ fun Modifier.nightVision(enabled: Boolean): Modifier =
     } else {
         this.drawWithContent {
             drawIntoCanvas { canvas ->
-                val paint = Paint().apply {
-                    colorFilter = ColorFilter.colorMatrix(NightVisionMatrix)
-                }
-                canvas.saveLayer(Rect(Offset.Zero, size), paint)
+                // One Paint for the process, not one per frame: a Paint owns a
+                // native peer, and at night this ran on every draw of the whole
+                // app - dozens of times a second while the scan is busy.
+                canvas.saveLayer(Rect(Offset.Zero, size), NightVisionPaint)
                 drawContent()
                 canvas.restore()
             }
         }
     }
+
+/** The filter paint, built once. Immutable after construction; main thread only. */
+private val NightVisionPaint: Paint by lazy {
+    Paint().apply { colorFilter = ColorFilter.colorMatrix(NightVisionMatrix) }
+}

@@ -3,6 +3,7 @@ package com.katydid.app
 import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -61,16 +62,87 @@ object OfflineTiles {
 
         // The approximater needs somewhere to find the lower-zoom tile it
         // scales up, so both offline modules are registered with it.
-        val approximater = MapTileApproximater().apply {
-            addProvider(saved)
-            addProvider(bundled)
-        }
+        //
+        // FinalApproximater, not the stock MapTileApproximater. See its KDoc:
+        // the stock one marks every upscaled tile SCALED, and osmdroid
+        // re-requests a SCALED tile on EVERY draw, so a view with no saved
+        // street detail - every zoom past the bundled base - decoded WebP and
+        // allocated fresh bitmaps continuously, measured at ~300 MB/s of
+        // native allocation on the emulator with the map covered by Scan.
+        val approximater = FinalApproximater(app.resources, listOf(saved, bundled))
 
         return MapTileProviderArray(
             source,
             SimpleRegisterReceiver(app),
             arrayOf<MapTileModuleProviderBase>(saved, bundled, approximater),
         )
+    }
+}
+
+/**
+ * An approximater whose upscaled tiles are FINAL.
+ *
+ * osmdroid's [MapTileApproximater] hands back each upscaled tile as an
+ * `ExpirableBitmapDrawable` in state SCALED, meaning "a placeholder - keep
+ * asking for the real one". `MapTileProviderArray.getMapTile` honours that
+ * by re-queuing a request for any cached tile whose state is not UP_TO_DATE,
+ * on every call, i.e. on every draw of every visible tile. That is right for
+ * an online map, where the real tile is on its way. Here there is no online
+ * module: past the bundled base, outside a saved area, the upscale IS the
+ * final answer, so the stock behaviour becomes an endless loop - decode the
+ * base WebP, allocate a bitmap, scale, hand it over, discard it, repeat, for
+ * every tile, every frame, whether or not the map is even on top.
+ *
+ * heapprofd on the emulator, Scan screen covering the map at street zoom,
+ * 90 s: 466,023 mallocs totalling 28.5 GB, almost all of it
+ * `SkWebpCodec` decode and `Bitmap.createBitmap` under
+ * `MapTileApproximater`. With the result marked final the loop does not
+ * exist: a tile is approximated once and served from the cache until the
+ * cache is cleared.
+ *
+ * What still refreshes an approximation: a save or delete bumps
+ * `savedRevision`, which already clears the tile cache, so a newly saved
+ * area replaces its upscaled placeholders on the next draw as before.
+ */
+internal class FinalApproximater(
+    private val resources: Resources,
+    private val providers: List<MapTileModuleProviderBase>,
+    /** osmdroid's own upscaler; replaceable so the finality rule is testable without a renderer. */
+    private val approximate: (MapTileModuleProviderBase, Long, Int) -> Bitmap? =
+        { provider, index, diff -> MapTileApproximater.approximateTileFromLowerZoom(provider, index, diff) },
+) : MapTileModuleProviderBase(APPROXIMATE_THREADS, APPROXIMATE_QUEUE) {
+
+    override fun getUsesDataConnection(): Boolean = false
+    override fun getMinimumZoomLevel(): Int = providers.minOfOrNull { it.minimumZoomLevel }?.plus(1) ?: 0
+    override fun getMaximumZoomLevel(): Int = MapTiles.MAP_MAX_ZOOM.toInt()
+    override fun setTileSource(tileSource: ITileSource?) = Unit
+    override fun getName(): String = "katydid-final-approximater"
+    override fun getThreadGroupName(): String = name
+
+    /** The upscale for one tile, exactly as osmdroid receives it. */
+    internal fun upscale(pMapTileIndex: Long): Drawable? {
+        val zoom = MapTileIndex.getZoom(pMapTileIndex)
+        // Same search the stock approximater makes: nearest lower zoom first,
+        // each registered provider in turn, stop at the first that has it.
+        for (diff in 1..zoom) {
+            for (provider in providers) {
+                if (zoom - diff < provider.minimumZoomLevel || zoom - diff > provider.maximumZoomLevel) continue
+                val bitmap = runCatching { approximate(provider, pMapTileIndex, diff) }.getOrNull() ?: continue
+                // A plain BitmapDrawable reads as UP_TO_DATE to
+                // ExpirableBitmapDrawable.getState, which is the whole fix.
+                return BitmapDrawable(resources, bitmap)
+            }
+        }
+        return null
+    }
+
+    override fun getTileLoader(): TileLoader = object : TileLoader() {
+        override fun loadTile(pMapTileIndex: Long): Drawable? = upscale(pMapTileIndex)
+    }
+
+    private companion object {
+        const val APPROXIMATE_THREADS = 1
+        const val APPROXIMATE_QUEUE = 40
     }
 }
 
