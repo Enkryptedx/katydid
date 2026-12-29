@@ -360,8 +360,29 @@ data class RadarBlip(
 fun HonestRadar(
     blips: List<RadarBlip>,
     modifier: Modifier = Modifier,
+    /** The dot drawn with a bright ring: the card the user is looking at. */
+    highlightedId: String? = null,
+    /**
+     * Called with the dots under a tap, nearest first, inside a 48 dp touch
+     * target. Empty list = the tap hit nothing. Null = not tappable.
+     */
+    onTapBlips: ((List<RadarBlip>) -> Unit)? = null,
 ) {
-    Canvas(modifier = modifier) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val touchRadiusPx = with(density) { (RadarGeometry.MIN_TOUCH_DP / 2f).dp.toPx() }
+    val description = radarDescription(blips.size, highlightedId != null)
+    val tappable = if (onTapBlips != null) {
+        modifier.pointerInput(blips) {
+            detectTapGestures { tap ->
+                val centre = Offset(size.width / 2f, size.height / 2f)
+                val maxRadius = minOf(size.width, size.height) / 2f * 0.92f
+                onTapBlips(RadarGeometry.hitTest(RadarGeometry.place(blips, centre, maxRadius), tap, touchRadiusPx))
+            }
+        }
+    } else {
+        modifier
+    }
+    Canvas(modifier = tappable.semantics { contentDescription = description }) {
         val centre = Offset(size.width / 2f, size.height / 2f)
         val maxRadius = size.minDimension / 2f * 0.92f
 
@@ -407,16 +428,27 @@ fun HonestRadar(
         )
 
         // Device dots. Radius from strength, angle from a hash — see the KDoc.
-        for (blip in blips) {
-            val clamped = blip.strength.coerceIn(0f, 1f)
-            val fraction = (1f - clamped).coerceIn(0.20f, 0.94f)
-            val degrees = (((blip.id.hashCode() % 360) + 360) % 360).toFloat()
-            val radians = Math.toRadians(degrees.toDouble())
-            val point = Offset(
-                x = centre.x + (cos(radians) * maxRadius * fraction).toFloat(),
-                y = centre.y + (sin(radians) * maxRadius * fraction).toFloat(),
-            )
+        // Placement is RadarGeometry.place, the same function the tap uses,
+        // so what is drawn and what is hit are one thing.
+        for (placed in RadarGeometry.place(blips, centre, maxRadius)) {
+            val blip = placed.blip
+            val point = placed.centre
             val dot = 5.5.dp.toPx()
+            if (blip.id == highlightedId) {
+                // The selected dot: a wide bright ring plus a soft fill, so it
+                // reads at arm's length and in the red night filter alike.
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.18f),
+                    radius = dot * 3.2f,
+                    center = point,
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.9f),
+                    radius = dot * 2.6f,
+                    center = point,
+                    style = Stroke(width = 1.6.dp.toPx()),
+                )
+            }
             if (blip.ringed) {
                 drawCircle(
                     color = blip.color.copy(alpha = 0.65f),
@@ -440,6 +472,22 @@ fun HonestRadar(
         )
         drawCircle(color = KatydidColors.Green, radius = 7.dp.toPx(), center = centre)
     }
+}
+
+/**
+ * What TalkBack says for the radar. Says what the rings mean and what they
+ * do not, every time, so a screen reader hears the same honesty the caption
+ * prints. Pure, for the test.
+ */
+fun radarDescription(count: Int, hasHighlight: Boolean): String {
+    val signals = when (count) {
+        0 -> "no signals heard"
+        1 -> "1 signal heard"
+        else -> "$count signals heard"
+    }
+    val tail = if (hasHighlight) " One is highlighted; its card is open below." else ""
+    return "Radar: $signals. Rings show how close each is by strength, not which direction. " +
+        "Tap a dot to open its card.$tail"
 }
 
 /**
