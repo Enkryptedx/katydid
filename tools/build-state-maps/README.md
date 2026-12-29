@@ -42,6 +42,11 @@ https://github.com/Enkryptedx/katydid/releases/download/state-maps-<build>/katyd
 and the SHA-256 shipped in the APK must match the record, or the app rejects
 the download.
 
+## Published
+
+- `state-maps-20261228` (2026-12-28): KY 105,729,755 B, IN 137,703,050 B. Both
+  downloaded back from the public URLs and SHA-256-verified against `records/`.
+
 ## Records
 
 `records/` holds the provenance JSON for every state that has been built or
