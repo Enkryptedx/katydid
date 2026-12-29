@@ -175,13 +175,13 @@ class NightMapTest {
 
     @Test
     fun `the layer and source enumerations match what the map draws`() {
-        // Three layers on the one camera source (national bubble, its count,
-        // every lone pin), a bubble and a count per kind, then the accuracy
-        // ring, the location dot, the saved raster and the dark red wash.
-        val expectedLayers = 3 + CameraKind.entries.size * 2 + 4
+        // Five layers on the national cell source (bubble, count, cell bubble,
+        // cell count, lone pin), three per kind, then the accuracy ring, the
+        // location dot, the saved raster and the dark red wash over it.
+        val expectedLayers = 5 + CameraKind.entries.size * 3 + 4
         assertEquals(expectedLayers, NewMap.appLayerIds().size)
-        // ONE camera source (every camera loaded once), the dot's source and the raster.
-        assertEquals(1 + 2, NewMap.appSourceIds().size)
+        // The national cell source, one per kind, the dot's source and the raster.
+        assertEquals(1 + CameraKind.entries.size + 2, NewMap.appSourceIds().size)
         // No duplicates: a repeated id would mean two layers fighting over one
         // name, and MapLibre silently keeps whichever was added last.
         assertEquals(NewMap.appLayerIds().size, NewMap.appLayerIds().toSet().size)

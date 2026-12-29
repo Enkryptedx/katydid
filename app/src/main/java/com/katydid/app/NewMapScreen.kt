@@ -189,6 +189,14 @@ object NewMap {
     const val ALL_COUNT_LAYER = "cam-all-count"
 
     /**
+     * A national CELL that no cluster reached but that holds more than one
+     * camera: drawn as a small bubble with its count, like a cluster, so a
+     * group of cameras is never shown as a single pin.
+     */
+    const val ALL_CELL_LAYER = "cam-all-cell"
+    const val ALL_CELL_COUNT_LAYER = "cam-all-cell-count"
+
+    /**
      * Every layer the app adds to the basemap, in no particular order.
      *
      * Enumerated once, here, because "re-add every source and layer after the
@@ -199,10 +207,13 @@ object NewMap {
     fun appLayerIds(): List<String> = buildList {
         add(ALL_CLUSTER_LAYER)
         add(ALL_COUNT_LAYER)
+        add(ALL_CELL_LAYER)
+        add(ALL_CELL_COUNT_LAYER)
         add(ALL_POINT_LAYER)
         for (kind in CameraKind.entries) {
             add(clusterLayer(kind))
             add(countLayer(kind))
+            add(pointLayer(kind))
         }
         add(ME_ACCURACY_LAYER)
         add(ME_DOT_LAYER)
@@ -213,35 +224,16 @@ object NewMap {
     /** Every source the app adds. */
     fun appSourceIds(): List<String> = buildList {
         add(ALL_SOURCE)
+        for (kind in CameraKind.entries) add(sourceId(kind))
         add(ME_SOURCE)
         add(SAVED_SOURCE)
     }
 
-    /** Cluster radius in px, one value for every zoom now that there is one source. */
-    const val CLUSTER_RADIUS_PX = 48
-
-    /** Clusters exist up to this zoom; past it every camera is a lone pin. */
-    const val CLUSTER_MAX_ZOOM = 14
-
-    /** The source stops generating tiles here; the renderer overzooms past it. */
+    /** The per-kind sources stop generating tiles here; the renderer overzooms past it. */
     const val SOURCE_MAX_ZOOM = 16
 
-    /**
-     * Where each kind's bubble sits relative to the shared cluster centroid,
-     * in px: seven points on a small ring, so a cluster holding several
-     * families shows several bubbles side by side rather than one on top of
-     * another. The ring is small enough that a tap on the group still lands
-     * on the cluster.
-     */
-    fun kindFanOffsetPx(kind: CameraKind): Pair<Float, Float> {
-        val n = CameraKind.entries.size
-        val i = CameraKind.entries.indexOf(kind)
-        val angle = Math.toRadians(-90.0 + 360.0 * i / n)
-        val r = FAN_RADIUS_PX
-        return (r * Math.cos(angle)).toFloat() to (r * Math.sin(angle)).toFloat()
-    }
-
-    const val FAN_RADIUS_PX = 14.0
+    /** The national cell source is only ever drawn at zoom <= 7. */
+    const val NATIONAL_SOURCE_MAX_ZOOM = 9
 
     /** The saved-tile raster, which predates the per-kind naming scheme. */
     const val SAVED_SOURCE = "saved-tiles"
@@ -259,13 +251,18 @@ object NewMap {
     /** The camera circle layers, which are the ones dimmed at night. */
     fun pinLayerIds(): List<String> = buildList {
         add(ALL_CLUSTER_LAYER)
+        add(ALL_CELL_LAYER)
         add(ALL_POINT_LAYER)
-        for (kind in CameraKind.entries) add(clusterLayer(kind))
+        for (kind in CameraKind.entries) {
+            add(clusterLayer(kind))
+            add(pointLayer(kind))
+        }
     }
 
     /** The count labels drawn on top of the cluster bubbles. */
     fun countLayerIds(): List<String> = buildList {
         add(ALL_COUNT_LAYER)
+        add(ALL_CELL_COUNT_LAYER)
         for (kind in CameraKind.entries) add(countLayer(kind))
     }
 
@@ -353,7 +350,30 @@ private fun lensHex(kind: CameraKind): String {
  * GeoJSON objects costs far more than the text, and MapLibre parses the text
  * natively anyway.
  */
-internal fun buildGeoJson(index: CameraIndex): String {
+/**
+ * The camera GeoJSON: one per-kind collection holding every camera exactly
+ * once, plus a small NATIONAL collection of cells for the zoomed-out bubble.
+ *
+ * ## Why two shapes, and why this is "loaded once"
+ *
+ * The map used to hold every camera twice: once across seven per-kind
+ * sources (the coloured clusters) and once more in a combined source for
+ * the one-bubble-per-area national view - 199,517 points, eight native
+ * supercluster indexes, 461 MB. Folding everything into ONE source with
+ * per-kind cluster counts was tried first and measured WORSE (813 MB):
+ * supercluster keeps a property map on every cluster node at every zoom,
+ * and seven per-kind counters through zoom 14 is millions of maps.
+ *
+ * So each camera lives in exactly one per-kind source, as before, and the
+ * national source no longer holds cameras at all: it holds CELLS. Cameras
+ * are binned into [NATIONAL_CELL_DEG] squares per kind; a cell carries its
+ * kind, its count, and - only when it holds exactly one camera - that
+ * camera's row index, so an isolated camera at national zoom is still a
+ * tappable pin. A few tens of thousands of cells clustered to zoom 7 costs
+ * a fraction of 199,517 points, and the bubble shows the same number: the
+ * cluster property sums cell counts instead of counting points.
+ */
+internal fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, String> {
     // Written with a real JSON writer, NOT by hand-placing quotes.
     //
     // The hand-written version shipped broken: the fragment
@@ -362,30 +382,73 @@ internal fun buildGeoJson(index: CameraIndex): String {
     // swallowed by the closing triple-quote, so every per-kind feature
     // emitted {"t":ALPR"} - invalid JSON. MapLibre rejected the whole source,
     // which made every pin and cluster above the combined zoom silently
-    // disappear.
-    //
-    // ONE collection, not eight. The map used to hold every camera twice:
-    // once in a combined source for the national bubbles and once more
-    // spread over seven per-kind sources for the coloured clusters, each
-    // with its own native supercluster index for every zoom level. That was
-    // 461 MB of native memory for 199,517 points. Every camera is now in
-    // this one source, with its kind as a property; the per-kind clusters
-    // are drawn from the cluster's per-kind counts instead.
-    val out = StringWriter(1 shl 20)
-    val writer = JsonWriter(out).apply { beginFeatureCollection() }
+    // disappear. JsonWriter cannot make that mistake.
+    val writers = CameraKind.entries.associateWith {
+        val out = StringWriter(1 shl 14)
+        out to JsonWriter(out).apply { beginFeatureCollection() }
+    }
+    // (kind, cellLat, cellLon) -> running sums for the national cells.
+    val cells = HashMap<Long, NationalCell>()
+
     index.forEachCamera { row, lat, lon, kind, rawType ->
         // The ROW INDEX is what a tap uses to find this camera again.
         // Coordinates cannot do it: queryRenderedFeatures returns tile-
         // quantised positions, which do not equal the dataset's values.
-        writer.pointFeature(lat, lon) { w ->
+        writers.getValue(kind).second.pointFeature(lat, lon) { w ->
             w.name("i").value(row)
-            w.name("kind").value(kind.name)
             if (rawType != null) w.name("t").value(rawType)
         }
+        val key = nationalCellKey(kind, lat, lon)
+        val cell = cells.getOrPut(key) { NationalCell(kind) }
+        cell.add(row, lat, lon)
     }
-    writer.endFeatureCollection()
-    writer.close()
-    return out.toString()
+
+    val perKind = writers.mapValues { (_, pair) ->
+        val (out, writer) = pair
+        writer.endFeatureCollection()
+        writer.close()
+        out.toString()
+    }
+
+    val nationalOut = StringWriter(1 shl 18)
+    val national = JsonWriter(nationalOut).apply { beginFeatureCollection() }
+    for (cell in cells.values) {
+        national.pointFeature(cell.meanLat, cell.meanLon) { w ->
+            w.name("kind").value(cell.kind.name)
+            w.name("n").value(cell.count)
+            // Per-kind counts as separate properties so the cluster sums
+            // ("+" over n_KIND) need no per-feature expression.
+            for (k in CameraKind.entries) w.name(NewMap.clusterCountProperty(k)).value(if (k == cell.kind) cell.count else 0)
+            if (cell.count == 1) w.name("i").value(cell.onlyRow)
+        }
+    }
+    national.endFeatureCollection()
+    national.close()
+    return perKind to nationalOut.toString()
+}
+
+/** Side of a national cell, degrees. ~2 km; well under the 60 px cluster radius at zoom 7 (~70 km). */
+internal const val NATIONAL_CELL_DEG = 0.02
+
+internal fun nationalCellKey(kind: CameraKind, lat: Double, lon: Double): Long {
+    val cy = Math.floor((lat + 90.0) / NATIONAL_CELL_DEG).toLong()
+    val cx = Math.floor((lon + 180.0) / NATIONAL_CELL_DEG).toLong()
+    return (kind.ordinal.toLong() shl 40) or (cy shl 20) or cx
+}
+
+internal class NationalCell(val kind: CameraKind) {
+    var count = 0
+    var onlyRow = -1
+    private var sumLat = 0.0
+    private var sumLon = 0.0
+    val meanLat: Double get() = sumLat / count
+    val meanLon: Double get() = sumLon / count
+    fun add(row: Int, lat: Double, lon: Double) {
+        count++
+        onlyRow = if (count == 1) row else -1
+        sumLat += lat
+        sumLon += lon
+    }
 }
 
 private fun JsonWriter.beginFeatureCollection() {
@@ -506,7 +569,7 @@ internal fun meGeoJson(fix: Location?): String {
 internal fun enabledSum(enabled: Set<CameraKind>): Expression {
     val terms = CameraKind.entries
         .filter { it in enabled }
-        .map { Expression.toNumber(Expression.get(NewMap.clusterCountProperty(it))) }
+        .map { Expression.toNumber(Expression.coalesce(Expression.get(NewMap.clusterCountProperty(it)), Expression.literal(0))) }
     return when (terms.size) {
         0 -> Expression.literal(0)
         1 -> terms[0]
@@ -963,19 +1026,27 @@ internal fun NewMapScreen(
         // Structural check before anything is handed to MapLibre. A source it
         // rejects draws nothing and looks exactly like an empty area, so the
         // failure is caught here where it can still be reported.
-        if (!looksLikeFeatureCollection(built)) {
-            onSourceError("camera layer failed to build")
+        val broken = (built.first.entries.map { it.key.name to it.value } +
+            listOf("national" to built.second))
+            .firstOrNull { !looksLikeFeatureCollection(it.second) }
+        if (broken != null) {
+            onSourceError("camera layer ${broken.first} failed to build")
             return@LaunchedEffect
         }
         // The style can be torn down while the build was running.
         if (styleRef !== style) return@LaunchedEffect
 
         if (style.getSource(NewMap.ALL_SOURCE) == null) {
-            addCameraLayers(style, built)
+            addCameraLayers(style, built.first, built.second)
         } else {
             // Already on the map: REPLACE the data rather than skipping. The
             // layers, filters and ordering all stay exactly as they are.
-            (style.getSource(NewMap.ALL_SOURCE) as? GeoJsonSource)?.setGeoJson(built)
+            for (kind in CameraKind.entries) {
+                (style.getSource(NewMap.sourceId(kind)) as? GeoJsonSource)
+                    ?.setGeoJson(built.first.getValue(kind))
+            }
+            (style.getSource(NewMap.ALL_SOURCE) as? GeoJsonSource)
+                ?.setGeoJson(built.second)
         }
         // Published together with the data, so a tap can never read row
         // numbers against a dataset the sources were not built from.
@@ -1155,65 +1226,47 @@ private fun applyNightDimming(style: Style, night: Boolean) {
 }
 
 /**
- * Adds the one camera source and every camera layer.
- *
- * ## One source
- *
- * Clustered with per-kind counts (`n_ALPR`, `n_CAMERA`, ...) as cluster
- * properties, so a cluster knows how many of each family it holds.
- * `clusterMaxZoom` reaches 14, which used to be the per-kind sources' job.
- *
- * ## The same picture from it
- *
- * - At national zoom (<= [COMBINED_CLUSTER_MAX_ZOOM]): one blue bubble per
- *   area with the total of the ENABLED kinds, exactly as before.
- * - Above it: one bubble PER KIND present in the cluster, in that kind's
- *   colour with that kind's count, fanned a few pixels out from the shared
- *   centroid by `circle-translate` so they do not stack. Filters hide a
- *   kind's bubbles by visibility, as before; a bubble whose kind has no
- *   members in the cluster is filtered out by its own count.
- * - Lone cameras: one layer at every zoom, coloured by `kind` and filtered
- *   by the enabled kinds.
- *
- * The counts are the same numbers the per-kind sources produced (each
- * bubble counts one family); what changes is that the families now share a
- * cluster centroid instead of each clustering on its own.
+ * Adds the national cell source, the per-kind camera sources, and every
+ * camera layer. See [buildGeoJson] for why the national source holds cells
+ * rather than cameras.
  *
  * Takes the already-built GeoJSON rather than the index: the building is the
  * slow part and belongs off the main thread, while this must run on it.
  */
-private fun addCameraLayers(style: Style, allJson: String) {
-    // clusterMinPoints MUST be >= 2.
+private fun addCameraLayers(
+    style: Style,
+    perKind: Map<CameraKind, String>,
+    nationalJson: String,
+) {
+    // ---- national source: cells, clustered to zoom 7 -----------------------
+    //
+    // clusterProperties sum each kind's cell counts, so a bubble can show the
+    // total of only the ENABLED kinds without the source being rebuilt when a
+    // filter changes. clusterMinPoints MUST be >= 2.
     //
     // With 1, native supercluster turns a lone point into a "cluster" of
     // num_points 1 whose id is (i << 5) + zoom + 1 - an index into the cluster
     // table, not into the point array. getTile then reads features[c.id] out
     // of bounds and the process segfaults. Reproduced at tile zoom 7 on the
     // real dataset. This is a crash, not a rendering artefact.
-    val options = GeoJsonOptions()
+    val allOptions = GeoJsonOptions()
         .withCluster(true)
-        .withClusterRadius(NewMap.CLUSTER_RADIUS_PX)
-        .withClusterMaxZoom(NewMap.CLUSTER_MAX_ZOOM)
+        .withClusterRadius(60)
+        .withClusterMaxZoom(COMBINED_CLUSTER_MAX_ZOOM)
         .withClusterMinPoints(NewMap.COMBINED_CLUSTER_MIN_POINTS)
-        // Tiles are never needed past the cluster ceiling plus a few levels
-        // of overzoom; the default of 18 kept more tile data than it drew.
-        .withMaxZoom(NewMap.SOURCE_MAX_ZOOM)
+        .withMaxZoom(NewMap.NATIONAL_SOURCE_MAX_ZOOM)
     CameraKind.entries.forEach { kind ->
-        options.withClusterProperty(
+        allOptions.withClusterProperty(
             NewMap.clusterCountProperty(kind),
             Expression.literal("+"),
-            Expression.switchCase(
-                Expression.eq(Expression.get("kind"), Expression.literal(kind.name)),
-                Expression.literal(1),
-                Expression.literal(0),
-            ),
+            Expression.toNumber(Expression.get(NewMap.clusterCountProperty(kind))),
         )
     }
-    style.addSource(GeoJsonSource(NewMap.ALL_SOURCE, allJson, options))
+    style.addSource(GeoJsonSource(NewMap.ALL_SOURCE, nationalJson, allOptions))
 
-    // ---- national zoom: ONE bubble per area ---------------------------------
+    // One bubble per area (a supercluster cluster of cells).
     style.addLayerBelow(
-        CircleLayer("cam-all-cluster", NewMap.ALL_SOURCE).withProperties(
+        CircleLayer(NewMap.ALL_CLUSTER_LAYER, NewMap.ALL_SOURCE).withProperties(
             PropertyFactory.circleColor("#1F6FEB"),
             PropertyFactory.circleOpacity(0.78f),
             PropertyFactory.circleStrokeColor("#101418"),
@@ -1222,7 +1275,7 @@ private fun addCameraLayers(style: Style, allJson: String) {
         NewMap.PLACES_LAYER,
     )
     style.addLayerBelow(
-        SymbolLayer("cam-all-count", NewMap.ALL_SOURCE).withProperties(
+        SymbolLayer(NewMap.ALL_COUNT_LAYER, NewMap.ALL_SOURCE).withProperties(
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
             PropertyFactory.textSize(12f),
             PropertyFactory.textColor("#FFFFFF"),
@@ -1232,62 +1285,101 @@ private fun addCameraLayers(style: Style, allJson: String) {
         NewMap.PLACES_LAYER,
     )
 
-    // ---- lone cameras, every zoom ---------------------------------------------
-    //
-    // Drawn as single pins in their own type's colour; they obey the filters
-    // through `kind`, never through the cluster sums - an unclustered feature
-    // has no n_* property at all.
+    // A cell that no cluster reached but holds several cameras: a small
+    // bubble with the count, so a group is never drawn as one pin. Its count
+    // and size follow the enabled kinds, set in applyFilters.
+    style.addLayerBelow(
+        CircleLayer(NewMap.ALL_CELL_LAYER, NewMap.ALL_SOURCE).withProperties(
+            PropertyFactory.circleColor("#1F6FEB"),
+            PropertyFactory.circleOpacity(0.78f),
+            PropertyFactory.circleStrokeColor("#101418"),
+            PropertyFactory.circleStrokeWidth(1.2f),
+        ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
+        NewMap.PLACES_LAYER,
+    )
+    style.addLayerBelow(
+        SymbolLayer(NewMap.ALL_CELL_COUNT_LAYER, NewMap.ALL_SOURCE).withProperties(
+            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+            PropertyFactory.textSize(11f),
+            PropertyFactory.textColor("#FFFFFF"),
+            PropertyFactory.textAllowOverlap(true),
+            PropertyFactory.textIgnorePlacement(true),
+        ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
+        NewMap.PLACES_LAYER,
+    )
+
+    // Lone cameras at national zoom: a cell of exactly one camera that no
+    // cluster reached. Drawn as a pin in its kind's colour, tappable by row.
+    // Filtered through `kind`, never through the sums - see lonePointFilter.
     style.addLayerBelow(
         CircleLayer(NewMap.ALL_POINT_LAYER, NewMap.ALL_SOURCE).withProperties(
             PropertyFactory.circleColor(kindColourExpression()),
             PropertyFactory.circleRadius(5.0f),
             PropertyFactory.circleStrokeColor("#0F172A"),
             PropertyFactory.circleStrokeWidth(1.4f),
-        ),
+        ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
         NewMap.PLACES_LAYER,
     )
 
-    // ---- per-kind cluster bubbles above national zoom, ALPR last on top -----
+    // ---- per-kind sources, ALPR last so plate readers stay on top --------
     val drawOrder = CameraKind.entries.filter { it != CameraKind.ALPR } + CameraKind.ALPR
     for (kind in drawOrder) {
-        val colour = lensHex(kind)
-        val count = Expression.get(NewMap.clusterCountProperty(kind))
-        val present = Expression.all(
-            Expression.has("point_count"),
-            Expression.gt(Expression.coalesce(count, Expression.literal(0)), Expression.literal(0)),
+        val source = NewMap.sourceId(kind)
+        style.addSource(
+            GeoJsonSource(
+                source,
+                perKind.getValue(kind),
+                GeoJsonOptions()
+                    .withCluster(true)
+                    .withClusterRadius(48)
+                    .withClusterMaxZoom(14)
+                    .withClusterMinPoints(2)
+                    // Tiles are never needed past the cluster ceiling plus a
+                    // couple of levels of overzoom; the default of 18 kept
+                    // more tile data than it drew.
+                    .withMaxZoom(NewMap.SOURCE_MAX_ZOOM),
+            ),
         )
-        val offset = NewMap.kindFanOffsetPx(kind)
+        val colour = lensHex(kind)
+
         style.addLayerBelow(
-            CircleLayer(NewMap.clusterLayer(kind), NewMap.ALL_SOURCE).withProperties(
+            CircleLayer(NewMap.clusterLayer(kind), source).withProperties(
                 PropertyFactory.circleColor(colour),
                 PropertyFactory.circleOpacity(0.75f),
                 PropertyFactory.circleRadius(
                     Expression.interpolate(
-                        Expression.linear(), Expression.coalesce(count, Expression.literal(0)),
-                        Expression.stop(1, 8f),
+                        Expression.linear(), Expression.get("point_count"),
                         Expression.stop(2, 10f),
                         Expression.stop(50, 16f),
                         Expression.stop(500, 24f),
                     ),
                 ),
-                PropertyFactory.circleTranslate(arrayOf(offset.first, offset.second)),
                 PropertyFactory.circleStrokeColor("#1A1A1A"),
                 PropertyFactory.circleStrokeWidth(1.2f),
-            ).withFilter(present)
+            ).withFilter(Expression.has("point_count"))
                 .apply { minZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
             NewMap.PLACES_LAYER,
         )
         style.addLayerBelow(
-            SymbolLayer(NewMap.countLayer(kind), NewMap.ALL_SOURCE).withProperties(
-                PropertyFactory.textField(Expression.toString(count)),
+            SymbolLayer(NewMap.countLayer(kind), source).withProperties(
+                PropertyFactory.textField(Expression.toString(Expression.get("point_count"))),
                 PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
                 PropertyFactory.textSize(11f),
                 PropertyFactory.textColor("#101418"),
-                PropertyFactory.textTranslate(arrayOf(offset.first, offset.second)),
                 PropertyFactory.textAllowOverlap(true),
                 // Counts must not evict city names from label placement.
                 PropertyFactory.textIgnorePlacement(true),
-            ).withFilter(present)
+            ).withFilter(Expression.has("point_count"))
+                .apply { minZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
+            NewMap.PLACES_LAYER,
+        )
+        style.addLayerBelow(
+            CircleLayer(NewMap.pointLayer(kind), source).withProperties(
+                PropertyFactory.circleColor(colour),
+                PropertyFactory.circleRadius(5.0f),
+                PropertyFactory.circleStrokeColor("#0F172A"),
+                PropertyFactory.circleStrokeWidth(1.4f),
+            ).withFilter(Expression.not(Expression.has("point_count")))
                 .apply { minZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
             NewMap.PLACES_LAYER,
         )
@@ -1329,7 +1421,12 @@ internal fun lonePointFilter(enabled: Set<CameraKind>): Expression {
             Expression.eq(Expression.get("kind"), Expression.literal(kind.name))
         }.toTypedArray(),
     )
-    return Expression.all(Expression.not(Expression.has("point_count")), anyEnabledKind)
+    return Expression.all(
+        Expression.not(Expression.has("point_count")),
+        // A national cell is a pin only when it holds exactly one camera.
+        Expression.eq(Expression.toNumber(Expression.coalesce(Expression.get("n"), Expression.literal(1))), Expression.literal(1)),
+        anyEnabledKind,
+    )
 }
 
 /** Applies the filter row to both the per-kind layers and the combined bubble. */
@@ -1339,6 +1436,7 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
         listOf(
             NewMap.clusterLayer(kind),
             NewMap.countLayer(kind),
+            NewMap.pointLayer(kind),
         ).forEach { id ->
             style.getLayer(id)?.setProperties(PropertyFactory.visibility(visibility))
         }
@@ -1381,6 +1479,30 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
             Expression.gt(sum, Expression.literal(0)),
         ),
     )
+
+    // Unclustered multi-camera cells: same sums, same gating, smaller bubble.
+    val multiCell = Expression.all(
+        Expression.not(Expression.has("point_count")),
+        Expression.gt(Expression.toNumber(Expression.coalesce(Expression.get("n"), Expression.literal(1))), Expression.literal(1)),
+        Expression.gt(sum, Expression.literal(0)),
+    )
+    (style.getLayer(NewMap.ALL_CELL_LAYER) as? CircleLayer)?.let { layer ->
+        layer.setProperties(
+            PropertyFactory.circleRadius(
+                Expression.interpolate(
+                    Expression.linear(), sum,
+                    Expression.stop(2, 9f),
+                    Expression.stop(50, 14f),
+                    Expression.stop(500, 20f),
+                ),
+            ),
+        )
+        layer.setFilter(multiCell)
+    }
+    (style.getLayer(NewMap.ALL_CELL_COUNT_LAYER) as? SymbolLayer)?.let { layer ->
+        layer.setProperties(PropertyFactory.textField(Expression.toString(sum)))
+        layer.setFilter(multiCell)
+    }
 }
 
 /**
@@ -1401,7 +1523,8 @@ private fun countDrawnDots(map: MapLibreMap): Int {
         val key = when {
             f.hasProperty("cluster_id") -> "c:" + f.getNumberProperty("cluster_id")?.toLong()
             f.hasProperty("i") -> "i:" + f.getNumberProperty("i")?.toInt()
-            else -> continue
+            // A multi-camera national cell: one mark, keyed by where it is.
+            else -> "p:" + (f.geometry() as? Point)?.coordinates()?.toString()
         }
         seen += key
     }
@@ -1427,10 +1550,16 @@ private fun cameraAt(
         screen.x - slopPx, screen.y - slopPx,
         screen.x + slopPx, screen.y + slopPx,
     )
+    val perKindPoint = CameraKind.entries.map { NewMap.pointLayer(it) }
     val perKindCluster = CameraKind.entries.map { NewMap.clusterLayer(it) }
 
-    // Individual cameras first: a pin under the finger beats a cluster. One
-    // layer now draws every lone camera at every zoom.
+    // Individual cameras first: a pin under the finger beats a cluster.
+    val points = map.queryRenderedFeatures(box, *perKindPoint.toTypedArray())
+    if (points.isNotEmpty()) {
+        selectionFrom(points, index)?.let { return Tapped.Single(it) }
+    }
+
+    // Lone cameras at national zoom are real cameras too, not an area total.
     val lone = map.queryRenderedFeatures(box, NewMap.ALL_POINT_LAYER)
     if (lone.isNotEmpty()) {
         selectionFrom(lone, index)?.let { return Tapped.Single(it) }
@@ -1440,7 +1569,7 @@ private fun cameraAt(
     val clusters = map.queryRenderedFeatures(box, *perKindCluster.toTypedArray())
     if (clusters.isNotEmpty()) return Tapped.Cluster
 
-    val combined = map.queryRenderedFeatures(box, "cam-all-cluster")
+    val combined = map.queryRenderedFeatures(box, "cam-all-cluster", NewMap.ALL_CELL_LAYER)
     if (combined.isNotEmpty()) return Tapped.Cluster
 
     return null

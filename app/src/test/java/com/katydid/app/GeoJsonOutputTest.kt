@@ -56,49 +56,76 @@ class GeoJsonOutputTest {
     }
 
     @Test
-    fun `the one source is valid JSON and holds every camera with its kind`() {
+    fun `every per-kind source is valid JSON and together they hold each camera once`() {
         val index = indexOf(
             "ALPR", "camera", "gunshot_detector", "speed_camera",
             "red_light_camera", "traffic_monitoring_camera", "guard", null,
         )
-        val combined = buildGeoJson(index)
-        val feats = features(combined)          // parses or the test fails
-        assertEquals("the source must hold every camera", index.size, feats.length())
-        val kinds = (0 until feats.length()).map { feats.getJSONObject(it).getJSONObject("properties").getString("kind") }
-        assertTrue(kinds.all { k -> CameraKind.entries.any { it.name == k } })
+        val (perKind, national) = buildGeoJson(index)
+        var counted = 0
+        val rows = HashSet<Int>()
+        for (kind in CameraKind.entries) {
+            val feats = features(perKind.getValue(kind))          // parses or the test fails
+            counted += feats.length()
+            for (i in 0 until feats.length()) rows += feats.getJSONObject(i).getJSONObject("properties").getInt("i")
+        }
+        assertEquals("per-kind features must total the dataset", index.size, counted)
+        assertEquals("no camera appears twice", index.size, rows.size)
+        // The national source holds CELLS whose counts sum to the dataset.
+        val cells = features(national)
+        var sum = 0
+        for (i in 0 until cells.length()) sum += cells.getJSONObject(i).getJSONObject("properties").getInt("n")
+        assertEquals(index.size, sum)
     }
 
     @Test
-    fun `per-kind counts come out of the one source`() {
+    fun `feature counts match the dataset for every kind`() {
         val index = indexOf("ALPR", "ALPR", "camera", "gunshot_detector", "ALPR")
-        val feats = features(buildGeoJson(index))
-        val byKind = (0 until feats.length()).groupingBy {
-            feats.getJSONObject(it).getJSONObject("properties").getString("kind")
-        }.eachCount()
-        assertEquals(3, byKind[CameraKind.ALPR.name])
-        assertEquals(1, byKind[CameraKind.CAMERA.name])
-        assertEquals(1, byKind[CameraKind.GUNSHOT.name])
-        assertEquals(null, byKind[CameraKind.SPEED.name])
+        val (perKind, _) = buildGeoJson(index)
+        assertEquals(3, features(perKind.getValue(CameraKind.ALPR)).length())
+        assertEquals(1, features(perKind.getValue(CameraKind.CAMERA)).length())
+        assertEquals(1, features(perKind.getValue(CameraKind.GUNSHOT)).length())
+        assertEquals(0, features(perKind.getValue(CameraKind.SPEED)).length())
+    }
+
+    @Test
+    fun `a national cell of one camera keeps its row, a cell of many does not`() {
+        // indexOf steps cameras 0.001 deg apart (see helper), inside one 0.02 deg cell, so
+        // three ALPRs share one cell and the lone camera has its own.
+        val index = indexOf("ALPR", "ALPR", "ALPR", "camera")
+        val (_, national) = buildGeoJson(index)
+        val cells = features(national)
+        assertEquals(2, cells.length())
+        for (i in 0 until cells.length()) {
+            val p = cells.getJSONObject(i).getJSONObject("properties")
+            if (p.getString("kind") == "ALPR") {
+                assertEquals(3, p.getInt("n")); assertEquals(3, p.getInt("n_ALPR")); assertFalse(p.has("i"))
+            } else {
+                assertEquals(1, p.getInt("n")); assertEquals(1, p.getInt("n_CAMERA")); assertTrue(p.has("i"))
+            }
+        }
     }
 
     @Test
     fun `the exact broken shape never appears again`() {
-        val combined = buildGeoJson(indexOf("ALPR"))
+        val (perKind, national) = buildGeoJson(indexOf("ALPR"))
+        val alpr = perKind.getValue(CameraKind.ALPR)
         // The precise output of the shipped bug.
-        assertFalse(combined, combined.contains("\"t\":ALPR"))
+        assertFalse(alpr, alpr.contains("\"t\":ALPR"))
+        assertFalse(national, national.contains("\"t\":ALPR"))
         // And the property must actually be there, properly quoted.
-        val props = features(combined).getJSONObject(0).getJSONObject("properties")
+        val props = features(alpr).getJSONObject(0).getJSONObject("properties")
         assertEquals("ALPR", props.getString("t"))
     }
 
     @Test
     fun `a null type yields a feature with no type property`() {
-        val combined = buildGeoJson(indexOf(null))
-        val feats = features(combined)
+        val (perKind, national) = buildGeoJson(indexOf(null))
+        val feats = features(perKind.getValue(CameraKind.OTHER))
         assertEquals(1, feats.length())
         val props = feats.getJSONObject(0).getJSONObject("properties")
         assertFalse("a null type must be omitted, not written as \"null\"", props.has("t"))
-        // The kind is always carried.
-        assertEquals(CameraKind.OTHER.name, props.getString("kind"))
+        // The national cell carries the kind.
+        assertEquals(CameraKind.OTHER.name, features(national).getJSONObject(0).getJSONObject("properties").getString("kind"))
     }
 }

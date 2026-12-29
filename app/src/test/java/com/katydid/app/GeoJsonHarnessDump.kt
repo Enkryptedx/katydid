@@ -28,15 +28,17 @@ class GeoJsonHarnessDump {
         assumeTrue("dataset not present; skipping dump", dataset.isFile)
 
         val index = CameraIndex.parse(dataset)
-        val combined = buildGeoJson(index)
+        val (perKind, national) = buildGeoJson(index)
 
         val out = File("/tmp/katydid-harness")
         out.mkdirs()
-        File(out, "cam-all.geojson").writeText(combined)
+        for ((kind, json) in perKind) File(out, "cam-${kind.name}.geojson").writeText(json)
+        File(out, "cam-all.geojson").writeText(national)
 
         val summary = buildString {
             append("cameras=").append(index.size).append('\n')
-            append("combined ").append(combined.length).append(" bytes\n")
+            for ((kind, json) in perKind) append(kind.name).append(' ').append(json.length).append(" bytes\n")
+            append("national cells ").append(national.length).append(" bytes\n")
         }
         File(out, "SUMMARY.txt").writeText(summary)
         println("harness dump written to ${out.absolutePath}\n$summary")
