@@ -790,6 +790,39 @@ object Signatures {
      * setting and confidence tier; nothing is promoted or demoted by being
      * seen over a different radio.
      */
+    /** Hex digits of an address, no separators, upper case. */
+    private fun hexOf(address: String?): String? = address
+        ?.replace(":", "")
+        ?.replace("-", "")
+        ?.uppercase(Locale.US)
+        ?.takeIf { it.length >= 6 && it.all { c -> c in '0'..'9' || c in 'A'..'F' } }
+
+    /**
+     * Longest registered prefix wins: 9 hex digits (MA-S), then 7 (MA-M),
+     * then 6 (MA-L).
+     *
+     * Some makers own a 28- or 36-bit block rather than a whole 24-bit one.
+     * Their first six digits are an IEEE container shared with thousands of
+     * unrelated firms - 70:B3:D5 alone covers over four thousand - so a maker
+     * that owns a longer block is NEVER matched on six digits. That falls out
+     * of keying each entry by its full registered length: a nine-digit entry
+     * is simply absent from the six-digit lookup, and [SignatureTables.CONTAINER_PREFIXES]
+     * stops the generic vendor table from naming the container instead.
+     */
+    private fun longestPrefixMatch(
+        table: Map<String, SignatureMatch>,
+        hex: String,
+    ): SignatureMatch? {
+        for (length in PREFIX_LENGTHS) {
+            if (hex.length < length) continue
+            table[hex.substring(0, length)]?.let { return it }
+        }
+        return null
+    }
+
+    /** Longest first; see [longestPrefixMatch]. */
+    private val PREFIX_LENGTHS = intArrayOf(9, 7, 6)
+
     private fun buildOuiSignatures(transport: String): Map<String, SignatureMatch> = buildMap {
         fun add(
             prefixes: Set<String>,
@@ -950,13 +983,8 @@ object Signatures {
             BluetoothAddressKind.UNKNOWN ->
                 if (isRandomBluetoothAddress(address)) return null
         }
-        val prefix = address
-            ?.replace(":", "")
-            ?.uppercase(Locale.US)
-            ?.takeIf { it.length >= 6 }
-            ?.substring(0, 6)
-            ?: return null
-        return OUI_SIGNATURES_BT[prefix]
+        val hex = hexOf(address) ?: return null
+        return longestPrefixMatch(OUI_SIGNATURES_BT, hex)
     }
 
     /**
@@ -983,16 +1011,20 @@ object Signatures {
     )
 
     fun matchWifi(ssid: String?, bssid: String?): SignatureMatch? {
-        val prefix = bssid
-            ?.replace(":", "")
-            ?.uppercase(Locale.US)
-            ?.takeIf { it.length >= 6 }
-            ?.substring(0, 6)
+        val hex = hexOf(bssid)
+        val prefix = hex?.substring(0, 6)
 
-        if (prefix != null) {
-            // More specific families first; see OUI_SIGNATURES.
-            OUI_SIGNATURES[prefix]?.let { return it }
+        if (hex != null) {
+            // More specific families first; see OUI_SIGNATURES. Longest
+            // registered prefix wins, so a 36-bit maker is not mistaken for
+            // whoever else shares its first six digits.
+            longestPrefixMatch(OUI_SIGNATURES, hex)?.let { return it }
+        }
 
+        // The generic vendor table is 24-bit only, so it must refuse the
+        // containers: naming "IEEE Registration Authority" as the maker of a
+        // camera would be a guess dressed as a fact.
+        if (prefix != null && prefix !in SignatureTables.CONTAINER_PREFIXES) {
             WifiOuiTable.BY_PREFIX[prefix]?.let { vendor ->
                 val generic = vendor in GENERIC_IOT_VENDORS
                 return SignatureMatch(

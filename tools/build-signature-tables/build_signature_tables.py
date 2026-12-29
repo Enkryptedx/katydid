@@ -54,6 +54,12 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 CACHE = os.path.join(HERE, ".cache")
 
 OUI_URL = "https://standards-oui.ieee.org/oui/oui.csv"
+# MA-M (28-bit) and MA-S (36-bit) assignments. A company that owns one of
+# these does NOT own the 24 bits above it: that block is an IEEE container
+# shared by thousands of unrelated firms, so it must never be matched on its
+# first six hex digits.
+MAM_URL = "https://standards-oui.ieee.org/oui28/mam.csv"
+MAS_URL = "https://standards-oui.ieee.org/oui36/oui36.csv"
 SIG_URL = (
     "https://bitbucket.org/bluetooth-SIG/public/raw/main/"
     "assigned_numbers/company_identifiers/company_identifiers.yaml"
@@ -165,6 +171,29 @@ def load_sig_mirror() -> dict[int, str]:
     return {e["code"]: e["name"] for e in json.load(open(path, encoding="utf-8", errors="replace"))}
 
 
+def load_csv_registry(filename: str, minimum: int) -> list[tuple[str, str]]:
+    """One IEEE CSV: [(assignment, organisation)]. Assignments are 6, 7 or 9 hex digits."""
+    path = os.path.join(CACHE, filename)
+    rows = list(csv.DictReader(open(path, encoding="utf-8", errors="replace")))
+    if len(rows) < minimum:
+        raise SystemExit(f"{filename} parsed to only {len(rows)} rows; download may be truncated")
+    return [(r["Assignment"].strip().upper(), r["Organization Name"].strip()) for r in rows]
+
+
+def container_prefixes() -> list[str]:
+    """
+    The 24-bit blocks that hold MA-M or MA-S assignments.
+
+    These are the prefixes a six-digit lookup must refuse. 70:B3:D5 alone
+    covers over four thousand different companies and MA-L calls it only
+    "IEEE Registration Authority"; reporting that as the maker of a radio
+    would be worse than saying nothing.
+    """
+    mam = load_csv_registry("mam.csv", 2_000)
+    mas = load_csv_registry("oui36.csv", 2_000)
+    return sorted({a[:6] for a, _ in mam} | {a[:6] for a, _ in mas})
+
+
 def load_oui() -> list[tuple[str, str]]:
     path = os.path.join(CACHE, "oui.csv")
     rows = list(csv.DictReader(open(path, encoding="utf-8", errors="replace")))
@@ -195,6 +224,8 @@ def main() -> int:
     if args.fetch or not os.path.exists(os.path.join(CACHE, "oui.csv")):
         log("downloading registries")
         fetch(OUI_URL, os.path.join(CACHE, "oui.csv"))
+        fetch(MAM_URL, os.path.join(CACHE, "mam.csv"))
+        fetch(MAS_URL, os.path.join(CACHE, "oui36.csv"))
         fetch(SIG_URL, os.path.join(CACHE, "company_identifiers.yaml"))
         try:
             fetch(SIG_MIRROR_URL, os.path.join(CACHE, "company_ids.json"))
@@ -288,6 +319,24 @@ def emit(sig_hits, oui_hits, mirror) -> None:
             w("        " + ", ".join(f'"{p}"' for p in chunk) + ",")
         w("    )")
         w("")
+    # ---- the 24-bit blocks a six-digit lookup must refuse ----
+    containers = container_prefixes()
+    w("")
+    w("    /**")
+    w("     * The 24-bit blocks that hold MA-M (28-bit) or MA-S (36-bit) assignments.")
+    w("     *")
+    w("     * A company owning one of those smaller blocks does NOT own the 24 bits")
+    w("     * above it. 70:B3:D5 covers over four thousand unrelated firms and the")
+    w("     * MA-L registry calls it only IEEE Registration Authority, so naming a")
+    w("     * maker from six digits here would be a guess dressed as a fact. Matching")
+    w("     * refuses these prefixes and falls back to the longer assignment or to")
+    w("     * nothing at all.")
+    w("     */")
+    w("    val CONTAINER_PREFIXES: Set<String> = setOf(")
+    for chunk_start in range(0, len(containers), 8):
+        chunk = containers[chunk_start:chunk_start + 8]
+        w("        " + ", ".join(f'"{c}"' for c in chunk) + ",")
+    w("    )")
     w("}")
     with open(out_path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
