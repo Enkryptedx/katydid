@@ -18,7 +18,7 @@ class StateMapsScreenTest {
         val inn = StateMapCatalog.entry("IN")!!
         assertEquals("Use mobile data (105.7 MB)", StateMapsScreenWording.useMobileData(ky.sizeBytes))
         assertEquals("Use mobile data (137.7 MB)", StateMapsScreenWording.useMobileData(inn.sizeBytes))
-        assertEquals("Wait for WiFi", StateMapsScreenWording.WAIT_WIFI)
+        assertEquals("Not now", StateMapsScreenWording.NOT_NOW)
     }
 
     @Test

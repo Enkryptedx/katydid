@@ -41,6 +41,8 @@ import com.katydid.app.design.KatydidPrimaryButton
 import com.katydid.app.design.SpaceGrotesk
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
+import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
 
 /**
  * Whole-state maps, on their own screen.
@@ -60,7 +62,13 @@ object StateMapsScreenWording {
     const val TITLE = "State maps"
     const val INTRO = "A whole state, roads and towns, saved on this phone. Works with no internet once downloaded."
     const val METERED_LINE = "You're on mobile data \u2014 a phone hotspot counts as mobile data too."
-    const val WAIT_WIFI = "Wait for WiFi"
+    /**
+     * The metered dialog's second button. Named for what it does - it closes
+     * the dialog and nothing downloads later - and the line under it says
+     * what to do instead.
+     */
+    const val NOT_NOW = "Not now"
+    const val WIFI_HINT = "Connect to WiFi, then tap Download."
     fun useMobileData(sizeBytes: Long): String = "Use mobile data (${StateMapCatalog.sizeLabel(sizeBytes)})"
     const val BACKGROUND_LINE =
         "Keeps downloading if you switch apps or the screen turns off, for as long as Android keeps Katydid running. " +
@@ -195,9 +203,8 @@ fun StateMapsScreen(
     }
 
     asking?.let { entry ->
-        AlertDialog(
+        NightAwareDialog(
             onDismissRequest = { asking = null },
-            containerColor = KatydidColors.CardSurface,
             title = {
                 Text(
                     text = "Download ${entry.name} (${StateMapCatalog.sizeLabel(entry.sizeBytes)})?",
@@ -226,6 +233,14 @@ fun StateMapsScreen(
                             fontSize = 12.5.sp,
                             lineHeight = 17.sp,
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = StateMapsScreenWording.WIFI_HINT,
+                            color = KatydidColors.TextFaint,
+                            fontFamily = Inter,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
                     }
                 }
             },
@@ -250,7 +265,7 @@ fun StateMapsScreen(
             },
             dismissButton = {
                 KatydidGhostButton(
-                    label = if (askingMetered) StateMapsScreenWording.WAIT_WIFI else "Not now",
+                    label = StateMapsScreenWording.NOT_NOW,
                     onClick = { asking = null },
                 )
             },
@@ -258,9 +273,8 @@ fun StateMapsScreen(
     }
 
     deleting?.let { entry ->
-        AlertDialog(
+        NightAwareDialog(
             onDismissRequest = { deleting = null },
-            containerColor = KatydidColors.CardSurface,
             title = {
                 Text(
                     text = "Delete the ${entry.name} map?",
@@ -294,6 +308,34 @@ fun StateMapsScreen(
             },
         )
     }
+}
+
+/**
+ * An [AlertDialog] that follows night mode.
+ *
+ * A dialog opens in its own window, so the red filter the app draws over
+ * its content never reaches it: at night the download and delete pop-ups
+ * came up bright. The window's surface is given the night control fill and
+ * the dialog's content is drawn through the same [nightVision] filter the
+ * rest of the screen uses, so the pop-up is the same red.
+ */
+@Composable
+private fun NightAwareDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+) {
+    val night = LocalNightMode.current.enabled
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        containerColor = if (night) NightPalette.CONTROL_FILL_NIGHT else KatydidColors.CardSurface,
+        title = { Box(Modifier.nightVisionDialog(night)) { title() } },
+        text = { Box(Modifier.nightVisionDialog(night)) { text() } },
+        confirmButton = { Box(Modifier.nightVisionDialog(night)) { confirmButton() } },
+        dismissButton = { Box(Modifier.nightVisionDialog(night)) { dismissButton() } },
+    )
 }
 
 @Composable
