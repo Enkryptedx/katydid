@@ -68,6 +68,16 @@ import javax.crypto.spec.SecretKeySpec
  * Every method here does file I/O and must be called off the main thread;
  * [FollowMeEngine] owns that discipline and is the only caller.
  */
+/**
+ * The names of the files Following keeps, where anything may read them.
+ *
+ * The Offline-ready section asks whether a record exists by looking for the
+ * file itself rather than trusting a flag, and it must not guess the name.
+ */
+internal object FollowMeFiles {
+    const val RECORD = "followme.enc"
+}
+
 class FollowMeLog(context: Context) {
 
     private val appContext = context.applicationContext
@@ -469,7 +479,7 @@ class FollowMeLog(context: Context) {
     }.getOrNull()
 
     private companion object {
-        const val FILENAME = "followme.enc"
+        const val FILENAME = FollowMeFiles.RECORD
 
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128

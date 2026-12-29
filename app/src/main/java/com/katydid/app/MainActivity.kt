@@ -850,6 +850,28 @@ fun KatydidScreen() {
         }
     }
 
+    // Offline ready: read from the things themselves, never from a flag.
+    // installedRevision and the dataset's own state re-read it when either
+    // changes, so the section cannot go stale while it is on screen.
+    val offlineFacts = remember(
+        index, dataset.dataDate, dataset.usingBuiltIn, suggestedState,
+        stateMaps.installedRevision, locationGranted, providerEnabled, view,
+    ) {
+        val installedCodes = stateMaps.store.installedCodes()
+        OfflineReady.Facts(
+            cameraCount = index?.size,
+            cameraDate = dataset.dataDate,
+            cameraBuiltIn = dataset.usingBuiltIn,
+            stateCode = suggestedState,
+            stateName = suggestedState?.let { code -> StateMapCatalog.allStates.firstOrNull { it.first == code }?.second },
+            stateInstalled = suggestedState != null && suggestedState in installedCodes,
+            statePublished = suggestedState != null && StateMapCatalog.isAvailable(suggestedState),
+            locationGranted = locationGranted,
+            locationProviderEnabled = providerEnabled,
+            followingSetUp = java.io.File(context.filesDir, FollowMeFiles.RECORD).exists(),
+        )
+    }
+
     // A damaged download is replaced by the built-in list, and the map says
     // so rather than quietly showing older data.
     LaunchedEffect(dataset.fellBackToBuiltIn, dataset.dataDate) {
@@ -1806,6 +1828,21 @@ fun KatydidScreen() {
             if (view == MainView.SETTINGS) {
                 SettingsScreen(
                     settings = settings,
+                    offlineFacts = offlineFacts,
+                    onFix = { fix ->
+                        when (fix) {
+                            OfflineReady.Fix.UPDATE_CAMERAS -> dataset.ensureReady(scope, force = true)
+                            OfflineReady.Fix.GET_STATE_MAP -> view = MainView.STATE_MAPS
+                            OfflineReady.Fix.ALLOW_LOCATION -> requestPermission()
+                            OfflineReady.Fix.OPEN_LOCATION_SETTINGS -> runCatching {
+                                context.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                            OfflineReady.Fix.SET_UP_FOLLOWING -> view = MainView.FOLLOWING
+                        }
+                    },
                     datasetBlocked = dataset.blockedBySettings,
                     mapFellBack = mapFellBack != null,
                     onRetryNewMap = { mapFellBack = null },

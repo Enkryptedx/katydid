@@ -791,7 +791,7 @@ private fun StateSearchBox(query: String, onQuery: (String) -> Unit) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onQuery("") }
-                    .semantics { contentDescription = "Clear search" }
+                    .semantics { contentDescription = "Erase what you typed" }
                     .padding(8.dp),
             )
         }
