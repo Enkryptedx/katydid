@@ -45,6 +45,9 @@ object Settings {
     const val KEY_METRIC = "metric_units"
     const val KEY_HEADING_UP = "map_heading_up"
 
+    /** Whether the first-start state-map offer has ever been shown. */
+    const val KEY_STATE_OFFER_ASKED = "state_offer_asked"
+
     const val DEFAULT_AUTO_UPDATE_CAMERAS = true
     const val DEFAULT_OFFLINE_ONLY = false
 
@@ -65,6 +68,7 @@ object Settings {
     fun mapStyleNew(context: Context): Boolean = prefs(context).getBoolean(KEY_MAP_STYLE_NEW, DEFAULT_MAP_STYLE_NEW)
     fun metric(context: Context): Boolean = prefs(context).getBoolean(KEY_METRIC, DEFAULT_METRIC)
     fun headingUp(context: Context): Boolean = prefs(context).getBoolean(KEY_HEADING_UP, DEFAULT_HEADING_UP)
+    fun stateOfferAsked(context: Context): Boolean = prefs(context).getBoolean(KEY_STATE_OFFER_ASKED, false)
 
     fun set(context: Context, key: String, value: Boolean) {
         prefs(context).edit().putBoolean(key, value).apply()
@@ -144,12 +148,20 @@ class SettingsState internal constructor(private val context: Context) {
         private set
     var headingUp by mutableStateOf(Settings.headingUp(context))
         private set
+    var stateOfferAsked by mutableStateOf(Settings.stateOfferAsked(context))
+        private set
 
     fun updateAutoUpdateCameras(v: Boolean) { autoUpdateCameras = v; Settings.set(context, Settings.KEY_AUTO_UPDATE_CAMERAS, v) }
     fun updateOfflineOnly(v: Boolean) { offlineOnly = v; Settings.set(context, Settings.KEY_OFFLINE_ONLY, v) }
     fun updateMapStyleNew(v: Boolean) { mapStyleNew = v; Settings.set(context, Settings.KEY_MAP_STYLE_NEW, v) }
     fun updateMetric(v: Boolean) { metric = v; Settings.set(context, Settings.KEY_METRIC, v) }
     fun updateHeadingUp(v: Boolean) { headingUp = v; Settings.set(context, Settings.KEY_HEADING_UP, v) }
+
+    /** Marked the moment the offer is shown, so "Not now" is never asked twice. */
+    fun markStateOfferAsked() {
+        stateOfferAsked = true
+        Settings.set(context, Settings.KEY_STATE_OFFER_ASKED, true)
+    }
 }
 
 @Composable

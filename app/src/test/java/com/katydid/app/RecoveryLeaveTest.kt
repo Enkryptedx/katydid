@@ -33,7 +33,13 @@ class RecoveryLeaveTest {
         assertTrue(!src.contains("Wait for WiFi"))
         // Every state-map pop-up goes through the night-aware dialog: the
         // shared DownloadDialog (one state / all states) and the delete.
-        assertTrue(src.contains("private fun DownloadDialog("))
+        // One shared dialog, now internal so the first-start offer in
+        // MainActivity asks the very same mobile-data question.
+        assertTrue(src.contains("internal fun DownloadDialog("))
+        assertTrue(
+            File("src/main/java/com/katydid/app/MainActivity.kt").readText()
+                .contains("DownloadDialog(\n                    title = FirstRunOffer.title("),
+        )
         assertTrue(Regex("NightAwareDialog\\(").findAll(src).count() >= 3)
     }
 

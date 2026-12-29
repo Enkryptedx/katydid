@@ -497,7 +497,7 @@ fun StateMapsScreen(
 
 /** The download question - for one state or for all of them. Same metered rule. */
 @Composable
-private fun DownloadDialog(
+internal fun DownloadDialog(
     title: String,
     metered: Boolean,
     sizeBytes: Long,

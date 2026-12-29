@@ -579,6 +579,10 @@ fun KatydidScreen() {
      */
     var saveHintDismissed by remember { mutableStateOf(false) }
 
+    // The one offer a brand new install makes; see FirstRunOffer.
+    var firstRunOffer by remember { mutableStateOf<StateMapEntry?>(null) }
+    var firstRunMetered by remember { mutableStateOf(false) }
+
     var inViewCount by remember { mutableStateOf<Int?>(null) }
 
     /**
@@ -870,6 +874,25 @@ fun KatydidScreen() {
             locationProviderEnabled = providerEnabled,
             followingSetUp = java.io.File(context.filesDir, FollowMeFiles.RECORD).exists(),
         )
+    }
+
+    // FIRST START: offer the map for the state the phone is in, once. The
+    // question is marked as asked the moment it is shown, so "Not now" is
+    // never put again. Which state it is comes from the outlines in the
+    // APK - nothing is asked of anything.
+    LaunchedEffect(suggestedState, stateMaps.installedRevision, settings.stateOfferAsked) {
+        val code = suggestedState ?: return@LaunchedEffect
+        val offer = FirstRunOffer.shouldOffer(
+            alreadyAsked = settings.stateOfferAsked,
+            anyStateInstalled = stateMaps.store.installedCodes().isNotEmpty(),
+            stateCode = code,
+            statePublished = StateMapCatalog.isAvailable(code),
+        )
+        if (!offer) return@LaunchedEffect
+        val entry = StateMapCatalog.entry(code) ?: return@LaunchedEffect
+        firstRunMetered = StateMapDownloader.networkState(context).metered
+        firstRunOffer = entry
+        settings.markStateOfferAsked()
     }
 
     // A damaged download is replaced by the built-in list, and the map says
@@ -1643,6 +1666,20 @@ fun KatydidScreen() {
                             bottom = promptRect.bottom.dp,
                         )
                         .width((promptRect.right - promptRect.left).dp),
+                )
+            }
+
+            firstRunOffer?.let { entry ->
+                DownloadDialog(
+                    title = FirstRunOffer.title(entry.name, entry.sizeBytes),
+                    metered = firstRunMetered,
+                    sizeBytes = entry.sizeBytes,
+                    spaceLine = FirstRunOffer.BODY,
+                    onConfirm = { allowMetered ->
+                        firstRunOffer = null
+                        stateMaps.download(entry, allowMetered)
+                    },
+                    onDismiss = { firstRunOffer = null },
                 )
             }
 
