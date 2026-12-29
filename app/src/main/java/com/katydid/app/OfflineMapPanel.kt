@@ -210,6 +210,8 @@ fun OfflineMapPanel(
     onDelete: (Long) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Whole-state downloads. Null hides the section (old-map-only hosts, tests). */
+    stateMaps: StateMapsState? = null,
 ) {
     val haveCentre = centerLatitude != null && centerLongitude != null
     val (tiles, estimatedBytes) = remember(centerLatitude, centerLongitude, selected) {
@@ -246,6 +248,13 @@ fun OfflineMapPanel(
         }
 
         Spacer(Modifier.height(8.dp))
+
+        // Whole-state maps first: once a state is on the phone, saving an
+        // area inside it is redundant, so the bigger option leads.
+        stateMaps?.let { maps ->
+            StateMapsSection(state = maps)
+            Spacer(Modifier.height(10.dp))
+        }
 
         if (progress != null) {
             DownloadProgress(progress, onCancel)

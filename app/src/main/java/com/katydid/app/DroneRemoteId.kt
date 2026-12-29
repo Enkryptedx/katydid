@@ -27,8 +27,9 @@ package com.katydid.app
  *
  * 1. **Silence is not absence.** Remote ID is what a drone *chooses* to
  *    broadcast. Older aircraft, home-built ones, and anything with the feature
- *    disabled or removed broadcast nothing at all. "No drone detected" means
- *    "nothing announced itself", never "no drones here".
+ *    disabled or removed broadcast nothing at all. An empty list means
+ *    "nothing announced itself", and the UI never says it any other way - see
+ *    [DRONE_FORBIDDEN_PHRASE].
  * 2. **A broadcast is a self-report.** None of it is authenticated by default,
  *    so an identifier, a position and an operator location can all be
  *    fabricated by whatever is transmitting. The ASTM Authentication message
@@ -50,6 +51,42 @@ object DroneRemoteId {
 
     /** AD Application Code 0x0D = Open Drone ID, the first service-data byte. */
     const val APP_CODE = 0x0D
+
+    /**
+     * The WiFi Beacon transport: IEEE 802.11 Vendor Specific information
+     * element, element ID 221 (0xDD).
+     *
+     * Layout of the element BODY, which is what Android's
+     * `ScanResult.InformationElement.getBytes()` hands back (the ID and length
+     * octets are already stripped):
+     *
+     * ```
+     * [0..2]  OUI FA:0B:BC          (ASD-STAN)
+     * [3]     OUI type 0x0D         (Open Drone ID)
+     * [4]     message counter
+     * [5..]   message pack          (or a single 25-byte message)
+     * ```
+     *
+     * Verified against the Apache-2.0 reference implementation before this
+     * was written, in two places:
+     *
+     * - `opendroneid-core-c`, `libopendroneid/wifi.c`,
+     *   `odid_wifi_build_message_pack_beacon_frame()`: `asd_stan_oui[3] =
+     *   { 0xFA, 0x0B, 0xBC }`, `vendor->element_id = IEEE80211_ELEMID_VENDOR`
+     *   (0xDD), `vendor->oui_type = 0x0D`, then a one-byte
+     *   `ODID_service_info.message_counter`, then `odid_message_build_pack()`.
+     * - `receiver-android`, `.../bluetooth/WiFiBeaconScanner.java`:
+     *   `DRI_CID = {0xFA, 0x0B, 0xBC}`, `VendorTypeValue = 0x0D`,
+     *   `DriStartByteOffset = 4` (the counter), and it reads only elements
+     *   whose `getId() == 221`.
+     *
+     * Bytes 3 onward are therefore the same `[application code][counter]
+     * [message area]` shape as the Bluetooth service data, so one decoder
+     * serves both transports.
+     */
+    const val WIFI_VENDOR_ELEMENT_ID = 221
+    val WIFI_OUI: ByteArray = byteArrayOf(0xFA.toByte(), 0x0B, 0xBC.toByte())
+    const val WIFI_OUI_TYPE = 0x0D
 
     /** Every ASTM message is exactly 25 bytes. */
     const val MESSAGE_SIZE = 25
@@ -91,6 +128,27 @@ object DroneRemoteId {
         // data[1] is the message counter; it carries no information about the
         // drone and is deliberately ignored rather than surfaced.
         return parseMessageArea(data, 2)
+    }
+
+    /**
+     * Parses the body of a WiFi vendor-specific information element.
+     *
+     * Returns empty for every element that is not an Open Drone ID one - a
+     * different OUI, a different OUI type, or too short to hold a single
+     * message - and for anything the message decoder rejects. Every length is
+     * checked before it is read; a malformed element must never become a
+     * drone on the map.
+     */
+    fun parseWifiVendorElement(body: ByteArray?): List<RemoteIdMessage> {
+        if (body == null) return emptyList()
+        // OUI (3) + type (1) + counter (1) + at least one message.
+        if (body.size < 5 + MESSAGE_SIZE) return emptyList()
+        if (body[0] != WIFI_OUI[0] || body[1] != WIFI_OUI[1] || body[2] != WIFI_OUI[2]) {
+            return emptyList()
+        }
+        if ((body[3].toInt() and 0xFF) != WIFI_OUI_TYPE) return emptyList()
+        // body[4] is the message counter: ignored, as on Bluetooth.
+        return parseMessageArea(body, 5)
     }
 
     /**
@@ -278,6 +336,150 @@ object DroneRemoteId {
     }
 }
 
+/**
+ * Encoders for the ASTM message layouts [DroneRemoteId] decodes.
+ *
+ * Exist for exactly two callers: the unit tests, which need a known full
+ * message pack to prove the parser walks all of it, and the Test drone button,
+ * which has to push a realistic frame through the REAL parser rather than
+ * fabricate a sighting. Nothing here is ever transmitted - Katydid has no
+ * advertising or beacon path at all - these bytes only ever travel into
+ * [DroneRemoteId] in-process.
+ *
+ * Field positions mirror the decoder byte for byte; a drift between the two
+ * fails the pack test.
+ */
+object RemoteIdFrames {
+
+    /** Protocol version in the header's low nibble; 2 = ASTM F3411-22. */
+    private const val VERSION = 2
+
+    private fun frame(type: Int): ByteArray = ByteArray(DroneRemoteId.MESSAGE_SIZE).also {
+        it[0] = ((type shl 4) or VERSION).toByte()
+    }
+
+    private fun ByteArray.putAscii(offset: Int, length: Int, text: String) {
+        val bytes = text.toByteArray(Charsets.US_ASCII)
+        for (index in 0 until length) {
+            this[offset + index] = if (index < bytes.size) bytes[index] else 0
+        }
+    }
+
+    private fun ByteArray.putInt32(offset: Int, value: Int) {
+        this[offset] = (value and 0xFF).toByte()
+        this[offset + 1] = ((value shr 8) and 0xFF).toByte()
+        this[offset + 2] = ((value shr 16) and 0xFF).toByte()
+        this[offset + 3] = ((value shr 24) and 0xFF).toByte()
+    }
+
+    private fun ByteArray.putUint16(offset: Int, value: Int) {
+        this[offset] = (value and 0xFF).toByte()
+        this[offset + 1] = ((value shr 8) and 0xFF).toByte()
+    }
+
+    /** 1e-7 degree fixed point, the inverse of the decoder's `coordinate`. */
+    private fun coordinate(degrees: Double): Int = Math.round(degrees * 1e7).toInt()
+
+    /** 0.5 m steps from -1000 m, the inverse of the decoder's `altitude`. */
+    private fun altitude(meters: Double): Int = Math.round((meters + 1000.0) * 2).toInt()
+
+    fun basicId(idType: Int, uaType: Int, uasId: String): ByteArray =
+        frame(DroneRemoteId.TYPE_BASIC_ID).also {
+            it[1] = (((idType and 0x0F) shl 4) or (uaType and 0x0F)).toByte()
+            it.putAscii(2, 20, uasId)
+        }
+
+    fun location(
+        status: Int,
+        trackDegrees: Int,
+        speedMetersPerSecond: Double,
+        latitude: Double,
+        longitude: Double,
+        altitudeGeoMeters: Double,
+        heightMeters: Double,
+    ): ByteArray = frame(DroneRemoteId.TYPE_LOCATION).also {
+        val eastWest = if (trackDegrees >= 180) 1 else 0
+        // Speeds under the switchover use the 0.25 m/s step, multiplier 0.
+        val speedMultiplier = if (speedMetersPerSecond < 255 * 0.25) 0 else 1
+        it[1] = (((status and 0x0F) shl 4) or (eastWest shl 1) or speedMultiplier).toByte()
+        it[2] = (if (eastWest == 1) trackDegrees - 180 else trackDegrees).toByte()
+        it[3] = if (speedMultiplier == 0) {
+            Math.round(speedMetersPerSecond / 0.25).toInt().toByte()
+        } else {
+            Math.round((speedMetersPerSecond - 255 * 0.25) / 0.75).toInt().toByte()
+        }
+        it[4] = 0 // vertical speed: level
+        it.putInt32(5, coordinate(latitude))
+        it.putInt32(9, coordinate(longitude))
+        it.putUint16(13, 0) // baro altitude: not reported
+        it.putUint16(15, altitude(altitudeGeoMeters))
+        it.putUint16(17, altitude(heightMeters))
+    }
+
+    fun system(
+        operatorLocationType: Int,
+        operatorLatitude: Double,
+        operatorLongitude: Double,
+        operatorAltitudeGeoMeters: Double,
+    ): ByteArray = frame(DroneRemoteId.TYPE_SYSTEM).also {
+        it[1] = (operatorLocationType and 0x03).toByte()
+        it.putInt32(2, coordinate(operatorLatitude))
+        it.putInt32(6, coordinate(operatorLongitude))
+        it.putUint16(10, 1) // area count, default 1
+        it.putUint16(18, altitude(operatorAltitudeGeoMeters))
+    }
+
+    fun operatorId(operatorId: String): ByteArray =
+        frame(DroneRemoteId.TYPE_OPERATOR_ID).also { it.putAscii(2, 20, operatorId) }
+
+    fun selfId(description: String): ByteArray =
+        frame(DroneRemoteId.TYPE_SELF_ID).also {
+            it[1] = 0 // ODID_DESC_TYPE_TEXT
+            it.putAscii(2, 23, description)
+        }
+
+    /** An authentication page, which the decoder deliberately skips. */
+    fun authPage(page: Int): ByteArray = frame(DroneRemoteId.TYPE_AUTH).also {
+        it[1] = (page and 0x0F).toByte()
+    }
+
+    /**
+     * A message pack: header, single-message size, count, then the messages.
+     * The caller passes 1..[DroneRemoteId.PACK_MAX_MESSAGES] frames.
+     */
+    fun pack(messages: List<ByteArray>): ByteArray {
+        require(messages.size in 1..DroneRemoteId.PACK_MAX_MESSAGES)
+        require(messages.all { it.size == DroneRemoteId.MESSAGE_SIZE })
+        val out = ByteArray(3 + messages.size * DroneRemoteId.MESSAGE_SIZE)
+        out[0] = ((DroneRemoteId.TYPE_PACKED shl 4) or VERSION).toByte()
+        out[1] = DroneRemoteId.MESSAGE_SIZE.toByte()
+        out[2] = messages.size.toByte()
+        var cursor = 3
+        for (message in messages) {
+            message.copyInto(out, cursor)
+            cursor += DroneRemoteId.MESSAGE_SIZE
+        }
+        return out
+    }
+
+    /**
+     * The Bluetooth service-data value as Android hands it to the app: the
+     * application code, a counter, then the message (or pack).
+     */
+    fun bluetoothServiceData(messageArea: ByteArray, counter: Int = 0): ByteArray =
+        byteArrayOf(DroneRemoteId.APP_CODE.toByte(), counter.toByte()) + messageArea
+
+    /**
+     * The body of a WiFi Beacon vendor element (ID 221) as Android hands it
+     * to the app: OUI, OUI type, counter, then the message (or pack). See
+     * [DroneRemoteId.WIFI_VENDOR_ELEMENT_ID] for the reference it mirrors.
+     */
+    fun wifiVendorElement(messageArea: ByteArray, counter: Int = 0): ByteArray =
+        DroneRemoteId.WIFI_OUI +
+            byteArrayOf(DroneRemoteId.WIFI_OUI_TYPE.toByte(), counter.toByte()) +
+            messageArea
+}
+
 /** One decoded Remote ID message. */
 sealed interface RemoteIdMessage {
     data class BasicId(val idType: Int, val uaType: Int, val uasId: String) : RemoteIdMessage
@@ -331,8 +533,26 @@ data class DroneSighting(
     val operatorLocationType: Int? = null,
     val rssi: Int? = null,
     val lastSeenElapsed: Long = 0L,
-    /** Which radio carried it, so the UI can say. */
+    /** Heard in a WiFi beacon at least once, so the UI can say. */
     val viaWifi: Boolean = false,
+    /** Heard in a Bluetooth advertisement at least once. */
+    val viaBluetooth: Boolean = false,
+    /**
+     * When the last WiFi beacon for this drone was read.
+     *
+     * Kept apart from [lastSeenElapsed] because WiFi scans complete roughly
+     * every 35 s, so a position that arrived over WiFi can be that old while
+     * the Bluetooth side is fresh - and the card shows the age rather than
+     * letting a half-minute-old fix read as live.
+     */
+    val wifiLastSeenElapsed: Long? = null,
+    /**
+     * When the last Location message arrived over WiFi, null if the drone's
+     * position has only ever come over Bluetooth.
+     */
+    val wifiPositionElapsed: Long? = null,
+    /** A Test drone frame: labelled as such everywhere, never logged. */
+    val isTest: Boolean = false,
 ) {
     val shortId: String get() = key.takeLast(5)
 
@@ -384,11 +604,42 @@ data class DroneSighting(
  */
 const val DRONE_SILENCE_NOTE: String =
     "Remote ID is what a drone chooses to broadcast. Older drones, home-built " +
-        "ones, and any with it switched off broadcast nothing at all \u2014 so " +
-        "\"no drone detected\" means nothing announced itself, NOT that the sky " +
-        "is clear."
+        "ones, and any with it switched off send nothing at all \u2014 so an " +
+        "empty list means nothing announced itself, NOT that the sky is clear."
 
 const val DRONE_SELF_REPORT_NOTE: String =
-    "Everything here is the drone's own self-report and is not verified. The " +
+    "Everything a drone sends is its own claim and is not verified. The " +
         "ID, its position and the operator location can all be spoofed by " +
         "whatever is transmitting."
+
+/**
+ * The phrase this feature must never print.
+ *
+ * "No drones" (or "no drone detected") is the one reading of an empty list that
+ * is false, and it is the one people reach for. Every string on the drone card
+ * is checked against this in DroneWordingTest.
+ */
+const val DRONE_FORBIDDEN_PHRASE: String = "no drone"
+
+/**
+ * The card's own one-line account of how old a WiFi-delivered position is.
+ *
+ * WiFi scans complete roughly every [Tuning.WIFI_SCAN_INTERVAL_MS], so a
+ * position that came in a beacon can be that old while the row otherwise looks
+ * live. Said in seconds, because that is the scale of the problem; a drone at
+ * 20 m/s has moved 700 m in the longest gap.
+ */
+fun wifiPositionAgeLabel(ageMs: Long): String {
+    val seconds = (ageMs.coerceAtLeast(0L) / 1000L).toInt()
+    return when {
+        seconds < 2 -> "WiFi position \u00b7 just read"
+        else -> "WiFi position \u00b7 $seconds s old"
+    }
+}
+
+/** Which radios have carried this drone, as the row says it. */
+fun droneTransportLabel(viaBluetooth: Boolean, viaWifi: Boolean): String = when {
+    viaBluetooth && viaWifi -> "heard on Bluetooth and WiFi"
+    viaWifi -> "heard on WiFi"
+    else -> "heard on Bluetooth"
+}

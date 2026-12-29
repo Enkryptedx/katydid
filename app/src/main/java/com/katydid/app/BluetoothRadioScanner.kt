@@ -30,6 +30,18 @@ import java.util.Locale
  * higher-power inquiry, and reading names from it needs BLUETOOTH_CONNECT.
  * Devices that advertise only over classic Bluetooth will therefore not
  * appear - a known limitation the UI states.
+ *
+ * ## Extended advertising (Bluetooth 5)
+ *
+ * Android's scanner defaults to `setLegacy(true)`: only Bluetooth 4.x-style
+ * advertisements are reported and every extended advertisement - including
+ * Remote ID over Bluetooth 5 Long Range (Coded PHY), which is how a drone
+ * carries a whole message pack in one frame - is silently dropped. So this
+ * asks for `setLegacy(false)`, on every PHY the controller supports when it
+ * has Coded PHY, which returns BOTH legacy and extended advertisements. A
+ * platform that refuses that (synchronously, or via [ScanCallback.onScanFailed])
+ * is retried once with the legacy settings this class always used, and stays
+ * on them for the life of the scanner. See [chooseBleScanPlan].
  */
 class BluetoothRadioScanner(private val context: Context) {
 
@@ -39,6 +51,21 @@ class BluetoothRadioScanner(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     private var callback: ScanCallback? = null
+
+    /**
+     * Set once the platform has refused a non-legacy scan. Never cleared: a
+     * controller that could not do it a minute ago cannot do it now, and
+     * retrying on every window would spend scan starts against the
+     * 5-in-30-seconds limit for nothing.
+     */
+    private var extendedRefused = false
+
+    /** The settings the live scan (or the last one) actually ran with. */
+    var activePlan: BleScanPlan = BleScanPlan.LEGACY
+        private set
+
+    /** Kept so a fallback restart can re-deliver to the same consumer. */
+    private var consumer: ((DetectedDevice) -> Unit)? = null
 
     /** False on a device with no Bluetooth radio at all. */
     val isSupported: Boolean get() = manager?.adapter != null
@@ -66,14 +93,35 @@ class BluetoothRadioScanner(private val context: Context) {
      */
     fun start(onDevice: (DetectedDevice) -> Unit): Boolean {
         if (callback != null) return true
-        val scanner = manager?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner ?: return false
+        val adapter = manager?.adapter?.takeIf { it.isEnabled } ?: return false
+        val scanner = adapter.bluetoothLeScanner ?: return false
+        consumer = onDevice
 
-        val settings = ScanSettings.Builder()
-            // Foreground, user-initiated, short window: latency matters more
-            // than the small power saving of a balanced scan.
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-            .build()
+        // Both capability reads are API 26 and need no permission. A refused
+        // read counts as "not supported", which lands on the legacy plan - the
+        // settings this class has always used - rather than on a start that
+        // would be refused anyway.
+        val plan = chooseBleScanPlan(
+            extendedAdvertisingSupported =
+                runCatching { adapter.isLeExtendedAdvertisingSupported }.getOrDefault(false),
+            codedPhySupported = runCatching { adapter.isLeCodedPhySupported }.getOrDefault(false),
+            extendedRefused = extendedRefused,
+        )
+        if (startWith(scanner, plan, onDevice)) return true
+        if (plan == BleScanPlan.LEGACY) return false
+
+        // The platform refused the extended scan outright. Fall back to
+        // today's settings, once, and remember the refusal.
+        extendedRefused = true
+        return startWith(scanner, BleScanPlan.LEGACY, onDevice)
+    }
+
+    private fun startWith(
+        scanner: android.bluetooth.le.BluetoothLeScanner,
+        plan: BleScanPlan,
+        onDevice: (DetectedDevice) -> Unit,
+    ): Boolean {
+        val settings = scanSettingsFor(plan)
 
         val created = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult?) {
@@ -88,7 +136,22 @@ class BluetoothRadioScanner(private val context: Context) {
                 // Nothing to report and nothing to log: an error code here is
                 // not scan data, and the UI already distinguishes "radio off"
                 // from "no devices".
-                stop()
+                val wasThisScan = callback === this
+                stopScanOnly()
+                // A non-legacy scan the platform accepted and then failed is
+                // retried once on the legacy settings. Not for "scanning too
+                // frequently" (code 6): that is the start budget, not the
+                // settings, and another start would make it worse.
+                if (wasThisScan && plan != BleScanPlan.LEGACY && errorCode != 6) {
+                    extendedRefused = true
+                    main.post {
+                        // consumer is cleared by stop(), so a window that
+                        // ended before this ran does not get a scan restarted
+                        // into its rest phase.
+                        val again = consumer ?: return@post
+                        if (callback == null) start(again)
+                    }
+                }
             }
         }
 
@@ -100,10 +163,41 @@ class BluetoothRadioScanner(private val context: Context) {
         if (!started) return false
 
         callback = created
+        activePlan = plan
         return true
     }
 
+    /**
+     * Foreground, user-initiated, short window: latency matters more than the
+     * small power saving of a balanced scan. The legacy plan is exactly the
+     * builder this class shipped with; the other two add only the
+     * extended-advertising flags.
+     */
+    private fun scanSettingsFor(plan: BleScanPlan): ScanSettings {
+        val builder = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+        when (plan) {
+            BleScanPlan.LEGACY -> Unit
+            // Legacy AND extended advertisements, on the 1M PHY the
+            // controller scans by default.
+            BleScanPlan.EXTENDED -> builder.setLegacy(false)
+            // Legacy AND extended, on every PHY the controller has - which is
+            // what reaches a Long Range (Coded PHY) Remote ID broadcast.
+            BleScanPlan.EXTENDED_ALL_PHYS -> builder
+                .setLegacy(false)
+                .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+        }
+        return builder.build()
+    }
+
     fun stop() {
+        consumer = null
+        stopScanOnly()
+    }
+
+    /** Tears the platform scan down without forgetting who wanted it. */
+    private fun stopScanOnly() {
         val current = callback ?: return
         callback = null
         runCatching {
@@ -127,6 +221,10 @@ class BluetoothRadioScanner(private val context: Context) {
         // one advertisement, which would put a match and a label at odds.
         val addressKind = bluetoothAddressKind(result)
 
+        // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
+        // here because the ScanRecord does not survive into the device list.
+        val remoteId = parseRemoteId(record)
+
         val device = DetectedDevice(
             key = "bt:$address",
             kind = RadioKind.BLUETOOTH,
@@ -144,21 +242,26 @@ class BluetoothRadioScanner(private val context: Context) {
             // legal IEEE registrations. When the platform states the type,
             // the registry is consulted directly and those 48 become
             // reachable over Bluetooth.
-            match = Signatures.matchBluetooth(
-                record,
-                advertised,
-                address,
-                addressKind,
-            ),
+            // A decoded Remote ID payload outranks a maker lookup: the row is
+            // labelled a drone on Scan, the same label the WiFi side uses, so
+            // one aircraft heard on both radios reads as one thing.
+            match = if (remoteId.isNotEmpty()) {
+                Signatures.droneRemoteId(RadioKind.BLUETOOTH)
+            } else {
+                Signatures.matchBluetooth(
+                    record,
+                    advertised,
+                    address,
+                    addressKind,
+                )
+            },
             // Shown on the detail page as Public / Random / Not reported. This
             // is the platform's answer only - the bit heuristic that stands in
             // for matching is never displayed, because a printed guess reads
             // exactly like a measurement.
             addressKind = addressKind,
             lastSeenElapsed = SystemClock.elapsedRealtime(),
-            // ASTM F3411 Remote ID, when the advertisement carries it. Decoded
-            // here because the ScanRecord does not survive into the device list.
-            remoteId = parseRemoteId(record),
+            remoteId = remoteId,
         )
         main.post { onDevice(device) }
     }
@@ -212,4 +315,39 @@ class BluetoothRadioScanner(private val context: Context) {
         }
         return emptyList()
     }
+}
+
+/**
+ * Which advertisements a Bluetooth LE scan asks the platform for.
+ *
+ * - [LEGACY] is Android's default and what this app always used: Bluetooth
+ *   4.x advertisements only. Every extended advertisement is dropped.
+ * - [EXTENDED] is `setLegacy(false)` on the default 1M PHY: legacy AND
+ *   extended advertisements.
+ * - [EXTENDED_ALL_PHYS] adds `PHY_LE_ALL_SUPPORTED`, which is what reaches a
+ *   Bluetooth 5 Long Range (Coded PHY) broadcast - the transport the Remote ID
+ *   standard uses to send a drone's whole message pack in one frame.
+ *
+ * Legacy devices appear under every plan; the extended plans only add.
+ */
+enum class BleScanPlan { LEGACY, EXTENDED, EXTENDED_ALL_PHYS }
+
+/**
+ * Picks the scan plan from what the controller reports, pure so it is
+ * testable without a radio.
+ *
+ * A controller without extended advertising goes straight to [BleScanPlan.LEGACY]
+ * rather than trying and failing: a refused start still counts against the
+ * platform's 5-starts-in-30-seconds budget. Once the platform has refused a
+ * non-legacy scan ([extendedRefused]) the answer is LEGACY for good.
+ */
+internal fun chooseBleScanPlan(
+    extendedAdvertisingSupported: Boolean,
+    codedPhySupported: Boolean,
+    extendedRefused: Boolean,
+): BleScanPlan = when {
+    extendedRefused -> BleScanPlan.LEGACY
+    !extendedAdvertisingSupported -> BleScanPlan.LEGACY
+    codedPhySupported -> BleScanPlan.EXTENDED_ALL_PHYS
+    else -> BleScanPlan.EXTENDED
 }

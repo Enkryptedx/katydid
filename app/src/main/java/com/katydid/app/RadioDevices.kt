@@ -292,6 +292,9 @@ class RadioDeviceStore {
      */
     private val lastAlertByCategory = HashMap<SignatureCategory?, Long>()
 
+    /** Sizes of every collection this store holds, for the memory log. Numbers only. */
+    fun sizes(): String = "devices=${devices.size} alerted=${alerted.size} lastHeard=${lastHeard.size}"
+
     /**
      * How long a category must stay quiet after a buzz.
      *
