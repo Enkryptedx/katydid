@@ -13,7 +13,7 @@ import java.util.zip.GZIPInputStream
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class BuiltInCamerasTest {
 
-    private val gz = File("src/main/assets/cameras-us.json.gz")
+    private val gz = File("src/main/assets/${BuiltInCameras.ASSET}")
     private val metaFile = File("src/main/assets/cameras-us.meta.json")
     private val meta by lazy { JSONObject(metaFile.readText()) }
 
