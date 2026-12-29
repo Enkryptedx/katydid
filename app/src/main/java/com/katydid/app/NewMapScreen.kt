@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -264,6 +265,14 @@ object NewMap {
         add(ALL_COUNT_LAYER)
         add(ALL_CELL_COUNT_LAYER)
         for (kind in CameraKind.entries) add(countLayer(kind))
+    }
+
+    /** The source a camera layer draws from, by layer id. */
+    fun sourceForLayer(layerId: String): String {
+        for (kind in CameraKind.entries) {
+            if (layerId == clusterLayer(kind) || layerId == countLayer(kind) || layerId == pointLayer(kind)) return sourceId(kind)
+        }
+        return ALL_SOURCE
     }
 
     /** Per-kind cluster property name on the combined source. */
@@ -1064,6 +1073,14 @@ internal fun NewMapScreen(
         val style = styleRef ?: return@LaunchedEffect
         applyFilters(style, enabled)
         applyNightDimming(style, night)
+        // A filter change redraws without moving the camera, so the idle
+        // listener never fires; count the marks again once the new frame has
+        // rendered, or the pill would keep the old dot count.
+        libreMap?.let { map ->
+            withFrameNanos { }
+            withFrameNanos { }
+            onDotsDrawn(countDrawnDots(map))
+        }
     }
 
     // A newly saved area has to appear without restarting the app.
@@ -1516,17 +1533,51 @@ private fun countDrawnDots(map: MapLibreMap): Int {
     val h = map.height.toFloat()
     if (w <= 0f || h <= 0f) return 0
     val whole = RectF(0f, 0f, w, h)
-    val layers = NewMap.pinLayerIds().toTypedArray()
-    val features = runCatching { map.queryRenderedFeatures(whole, *layers) }.getOrDefault(emptyList())
+    // Queried one layer at a time: a returned Feature does not say which
+    // source it came from, and the layer id does. Every pin layer maps to
+    // exactly one source - see NewMap.sourceForLayer.
+    val drawn = ArrayList<DrawnFeature>()
+    for (layer in NewMap.pinLayerIds()) {
+        val source = NewMap.sourceForLayer(layer)
+        val features = runCatching { map.queryRenderedFeatures(whole, layer) }.getOrDefault(emptyList())
+        for (f in features) {
+            drawn += DrawnFeature(
+                sourceId = source,
+                clusterId = if (f.hasProperty("cluster_id")) f.getNumberProperty("cluster_id")?.toLong() else null,
+                row = if (f.hasProperty("i")) f.getNumberProperty("i")?.toInt() else null,
+                position = (f.geometry() as? Point)?.coordinates()?.let { it[0] to it[1] },
+            )
+        }
+    }
+    return countDistinctMarks(drawn)
+}
+
+/** What the renderer handed back for one feature, reduced to what identifies a mark. */
+internal data class DrawnFeature(
+    /** The source the feature came from, or the kind when that is all the feature says. */
+    val sourceId: String,
+    val clusterId: Long?,
+    val row: Int?,
+    val position: Pair<Double, Double>?,
+)
+
+/**
+ * Distinct marks among rendered features.
+ *
+ * A cluster is keyed by (source, cluster_id): supercluster numbers clusters
+ * per source, and every camera kind is its own source, so two different
+ * clusters - one ALPR, one speed camera - can share an id. Keying on the id
+ * alone counted them as one. A lone camera is keyed by row; a national cell
+ * (no cluster id, no row) by position. Pure, for the test.
+ */
+internal fun countDistinctMarks(features: List<DrawnFeature>): Int {
     val seen = HashSet<String>(features.size)
     for (f in features) {
-        val key = when {
-            f.hasProperty("cluster_id") -> "c:" + f.getNumberProperty("cluster_id")?.toLong()
-            f.hasProperty("i") -> "i:" + f.getNumberProperty("i")?.toInt()
-            // A multi-camera national cell: one mark, keyed by where it is.
-            else -> "p:" + (f.geometry() as? Point)?.coordinates()?.toString()
+        seen += when {
+            f.clusterId != null -> "c:${f.sourceId}:${f.clusterId}"
+            f.row != null -> "i:${f.row}"
+            else -> "p:${f.position}"
         }
-        seen += key
     }
     return seen.size
 }
