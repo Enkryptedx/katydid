@@ -31,8 +31,10 @@ class RecoveryLeaveTest {
         assertEquals("Connect to WiFi, then tap Download.", StateMapsScreenWording.WIFI_HINT)
         val src = File("src/main/java/com/katydid/app/StateMapsScreen.kt").readText()
         assertTrue(!src.contains("Wait for WiFi"))
-        // Both state-map pop-ups go through the night-aware dialog (two calls + the definition).
-        assertEquals(2, Regex("        NightAwareDialog\\(\\n").findAll(src).count())
+        // Every state-map pop-up goes through the night-aware dialog: the
+        // shared DownloadDialog (one state / all states) and the delete.
+        assertTrue(src.contains("private fun DownloadDialog("))
+        assertTrue(Regex("NightAwareDialog\\(").findAll(src).count() >= 3)
     }
 
     @Test

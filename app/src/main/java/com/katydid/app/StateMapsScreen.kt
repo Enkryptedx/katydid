@@ -1,5 +1,8 @@
 package com.katydid.app
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -19,9 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,11 +43,14 @@ import com.katydid.app.design.KatydidBottomNav
 import com.katydid.app.design.KatydidColors
 import com.katydid.app.design.KatydidGhostButton
 import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
 import com.katydid.app.design.SpaceGrotesk
 import com.katydid.app.design.katydidBackground
 import com.katydid.app.design.katydidNavItems
-import com.katydid.app.design.LocalNightMode
-import com.katydid.app.design.NightPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Whole-state maps, on their own screen.
@@ -51,17 +59,28 @@ import com.katydid.app.design.NightPalette
  * kilometres on screen as raster tiles; this downloads a whole state as a
  * vector archive. They were one panel and were mistaken for each other.
  *
- * The download question is an [AlertDialog] in FRONT of the list, not a
- * card below it. On a metered connection - mobile data, or a phone's
- * hotspot, which Android reports as metered too - the dialog offers two
- * real buttons: use mobile data, with that state's real size, or wait for
- * WiFi. After Download the dialog closes and the row's progress bar is what
- * the user is looking at.
+ * ## Versions
+ *
+ * A new version of a state never deletes the old one: files are named by
+ * state AND date, and every version on the phone is listed under its state
+ * with its map date and size. The user picks which one the map opens
+ * ("Use") and can delete any one of them. If the chosen one is missing or
+ * fails its fingerprint, the next good version is opened and the screen
+ * says so - see [StateMapStore.openable].
+ *
+ * ## Copies
+ *
+ * "Save a copy" writes a version out through Android's document picker;
+ * "Load a copy" reads one back. Both are the platform's own file dialog, so
+ * no storage permission is involved. A loaded file is accepted only if its
+ * SHA-256 matches a fingerprint Katydid has published - any version, ever -
+ * and refused with a plain reason otherwise.
  */
 object StateMapsScreenWording {
     const val TITLE = "State maps"
     const val INTRO = "A whole state, roads and towns, saved on this phone. Works with no internet once downloaded."
     const val METERED_LINE = "You're on mobile data \u2014 a phone hotspot counts as mobile data too."
+
     /**
      * The metered dialog's second button. Named for what it does - it closes
      * the dialog and nothing downloads later - and the line under it says
@@ -73,6 +92,28 @@ object StateMapsScreenWording {
     const val BACKGROUND_LINE =
         "Keeps downloading if you switch apps or the screen turns off, for as long as Android keeps Katydid running. " +
             "If it is stopped, the part already saved is kept \u2014 come back and tap Resume."
+
+    /** Always on this screen, in this order. */
+    val ALWAYS: List<String> = listOf(
+        "Maps stay on this phone until you delete them.",
+        "They work with no internet.",
+        "Deleting Katydid deletes them too.",
+    )
+
+    /** Before any delete. */
+    const val BEFORE_DELETE = "This can't be undone. You would need to download it again."
+
+    const val SAVE_COPY = "Save a copy"
+    const val LOAD_COPY = "Load a copy"
+    const val DOWNLOAD_ALL = "Download all states"
+    const val USE = "Use"
+    const val IN_USE = "In use"
+
+    fun downloadAllTitle(count: Int, totalBytes: Long): String =
+        "Download $count state${if (count == 1) "" else "s"} (${StateMapCatalog.sizeLabel(totalBytes)})?"
+
+    fun versionLine(versionDate: String, sizeBytes: Long): String =
+        "Map data ${StateMapCatalog.versionLabel(versionDate)} \u00b7 ${StateMapCatalog.sizeLabel(sizeBytes)}"
 
     /** The row's one-line account of what happens off-screen, by status. */
     fun offScreenLine(status: StateMapStatus?): String? = when (status) {
@@ -91,9 +132,66 @@ fun StateMapsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var asking by remember { mutableStateOf<StateMapEntry?>(null) }
+    var askingAll by remember { mutableStateOf(false) }
     var askingMetered by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<StateMapEntry?>(null) }
+    var deleting by remember { mutableStateOf<StateMapStore.Installed?>(null) }
+    var exporting by remember { mutableStateOf<StateMapStore.Installed?>(null) }
+
+    // Re-read the versions list whenever something installs, deletes or loads.
+    val installed = remember(state.installedRevision) { state.store.installed() }
+    val chosen = remember(state.installedRevision) {
+        installed.map { it.code }.distinct().associateWith { state.store.chosen(it)?.versionDate }
+    }
+
+    // Save a copy: the platform's own "create document" dialog. No permission.
+    val saveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri: Uri? ->
+        val source = exporting
+        exporting = null
+        if (uri == null || source == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out -> state.store.exportCopy(source, out) }
+                        ?: error("no stream")
+                }
+            }
+            state.copyNotice = if (result.isSuccess) {
+                "Saved a copy of ${source.code} (${StateMapCatalog.versionLabel(source.versionDate)})."
+            } else {
+                "Could not save the copy."
+            }
+        }
+    }
+
+    // Load a copy: the platform's "open document" dialog. The file is hashed
+    // and matched against every published fingerprint before it is used.
+    val loadLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        state.copyNotice = "Checking the file\u2026"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input -> state.store.importCopy(input) }
+                        ?: StateMapStore.ImportResult.Refused("Could not open the file.")
+                }.getOrElse { StateMapStore.ImportResult.Refused("Could not read the file.") }
+            }
+            state.copyNotice = when (result) {
+                is StateMapStore.ImportResult.Loaded ->
+                    "Loaded ${result.entry.name} (map data ${StateMapCatalog.versionLabel(result.entry.versionDate)})."
+                is StateMapStore.ImportResult.Refused -> result.reason
+            }
+            if (result is StateMapStore.ImportResult.Loaded) {
+                state.refresh()
+                state.installedRevision++
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -146,6 +244,17 @@ fun StateMapsScreen(
                     lineHeight = 17.sp,
                 )
                 Spacer(Modifier.height(6.dp))
+                // Always visible: the three facts a person needs before and after.
+                for (line in StateMapsScreenWording.ALWAYS) {
+                    Text(
+                        text = "\u2022 $line",
+                        color = KatydidColors.TextPrimary,
+                        fontFamily = Inter,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = StateMapWording.WIFI_NOTE,
                     color = KatydidColors.TextFaint,
@@ -153,14 +262,44 @@ fun StateMapsScreen(
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                 )
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    KatydidGhostButton(
+                        label = StateMapsScreenWording.LOAD_COPY,
+                        onClick = { loadLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    val missing = state.missing()
+                    KatydidGhostButton(
+                        label = StateMapsScreenWording.DOWNLOAD_ALL,
+                        enabled = missing.isNotEmpty() && !state.isBusy,
+                        onClick = {
+                            askingMetered = StateMapDownloader.networkState(context).metered
+                            askingAll = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                state.copyNotice?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(text = it, color = KatydidColors.TextFaint, fontFamily = Inter, fontSize = 11.5.sp, lineHeight = 16.sp)
+                }
+                state.fallbackNotice?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(text = it, color = Tuning.AmberBanner, fontFamily = Inter, fontSize = 11.5.sp, lineHeight = 16.sp)
+                }
                 Spacer(Modifier.height(12.dp))
             }
             items(StateMapCatalog.available, key = { it.code }) { entry ->
                 val status = state.status[entry.code]
                 val busyElsewhere = state.isBusy && state.activeCode != entry.code
+                val versions = installed.filter { it.code == entry.code }
                 StateMapScreenRow(
                     entry = entry,
                     status = status,
+                    versions = versions,
+                    chosenVersion = chosen[entry.code],
                     actions = StateMapWording.actions(status, busyElsewhere),
                     onDownload = {
                         askingMetered = StateMapDownloader.networkState(context).metered
@@ -171,7 +310,12 @@ fun StateMapsScreen(
                         if (askingMetered) asking = entry else state.download(entry, allowMetered = false)
                     },
                     onCancel = { state.cancel() },
-                    onDelete = { deleting = entry },
+                    onUse = { v -> state.choose(v.code, v.versionDate) },
+                    onSaveCopy = { v ->
+                        exporting = v
+                        saveLauncher.launch(v.entry?.exportFileName ?: "katydid-${v.code}-${v.versionDate}.pmtiles")
+                    },
+                    onDelete = { v -> deleting = v },
                 )
                 Spacer(Modifier.height(10.dp))
             }
@@ -202,82 +346,42 @@ fun StateMapsScreen(
         )
     }
 
+    // ---- the download question, one state ------------------------------------
     asking?.let { entry ->
-        NightAwareDialog(
-            onDismissRequest = { asking = null },
-            title = {
-                Text(
-                    text = "Download ${entry.name} (${StateMapCatalog.sizeLabel(entry.sizeBytes)})?",
-                    color = KatydidColors.TextPrimary,
-                    fontFamily = SpaceGrotesk,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp,
-                )
+        DownloadDialog(
+            title = "Download ${entry.name} (${StateMapCatalog.sizeLabel(entry.sizeBytes)})?",
+            metered = askingMetered,
+            sizeBytes = entry.sizeBytes,
+            onConfirm = { allowMetered ->
+                asking = null
+                state.download(entry, allowMetered = allowMetered)
             },
-            text = {
-                Column {
-                    Text(
-                        text = StateMapWording.BEFORE_DOWNLOAD,
-                        color = KatydidColors.TextPrimary,
-                        fontFamily = Inter,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
-                    if (askingMetered) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = StateMapsScreenWording.METERED_LINE,
-                            color = Tuning.AmberBanner,
-                            fontFamily = Inter,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = StateMapsScreenWording.WIFI_HINT,
-                            color = KatydidColors.TextFaint,
-                            fontFamily = Inter,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                if (askingMetered) {
-                    KatydidPrimaryButton(
-                        label = StateMapsScreenWording.useMobileData(entry.sizeBytes),
-                        onClick = {
-                            asking = null
-                            state.download(entry, allowMetered = true)
-                        },
-                    )
-                } else {
-                    KatydidPrimaryButton(
-                        label = "Download",
-                        onClick = {
-                            asking = null
-                            state.download(entry, allowMetered = false)
-                        },
-                    )
-                }
-            },
-            dismissButton = {
-                KatydidGhostButton(
-                    label = StateMapsScreenWording.NOT_NOW,
-                    onClick = { asking = null },
-                )
-            },
+            onDismiss = { asking = null },
         )
     }
 
-    deleting?.let { entry ->
+    // ---- the download question, every missing state ----------------------------
+    if (askingAll) {
+        val missing = state.missing()
+        val total = missing.sumOf { it.sizeBytes }
+        DownloadDialog(
+            title = StateMapsScreenWording.downloadAllTitle(missing.size, total),
+            metered = askingMetered,
+            sizeBytes = total,
+            onConfirm = { allowMetered ->
+                askingAll = false
+                state.downloadAll(allowMetered)
+            },
+            onDismiss = { askingAll = false },
+        )
+    }
+
+    deleting?.let { v ->
         NightAwareDialog(
             onDismissRequest = { deleting = null },
             title = {
                 Text(
-                    text = "Delete the ${entry.name} map?",
+                    text = "Delete the ${v.code} map from ${StateMapCatalog.versionLabel(v.versionDate)}?",
                     color = KatydidColors.TextPrimary,
                     fontFamily = SpaceGrotesk,
                     fontWeight = FontWeight.SemiBold,
@@ -286,7 +390,7 @@ fun StateMapsScreen(
             },
             text = {
                 Text(
-                    text = StateMapWording.BEFORE_DELETE,
+                    text = StateMapsScreenWording.BEFORE_DELETE,
                     color = KatydidColors.TextPrimary,
                     fontFamily = Inter,
                     fontSize = 13.sp,
@@ -299,7 +403,7 @@ fun StateMapsScreen(
                     tone = Tuning.AmberBanner,
                     onClick = {
                         deleting = null
-                        state.delete(entry)
+                        state.deleteVersion(v.code, v.versionDate)
                     },
                 )
             },
@@ -310,14 +414,80 @@ fun StateMapsScreen(
     }
 }
 
+/** The download question - for one state or for all of them. Same metered rule. */
+@Composable
+private fun DownloadDialog(
+    title: String,
+    metered: Boolean,
+    sizeBytes: Long,
+    onConfirm: (allowMetered: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    NightAwareDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = title,
+                color = KatydidColors.TextPrimary,
+                fontFamily = SpaceGrotesk,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = StateMapWording.BEFORE_DOWNLOAD,
+                    color = KatydidColors.TextPrimary,
+                    fontFamily = Inter,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+                if (metered) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = StateMapsScreenWording.METERED_LINE,
+                        color = Tuning.AmberBanner,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = StateMapsScreenWording.WIFI_HINT,
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (metered) {
+                KatydidPrimaryButton(
+                    label = StateMapsScreenWording.useMobileData(sizeBytes),
+                    onClick = { onConfirm(true) },
+                )
+            } else {
+                KatydidPrimaryButton(label = "Download", onClick = { onConfirm(false) })
+            }
+        },
+        dismissButton = {
+            KatydidGhostButton(label = StateMapsScreenWording.NOT_NOW, onClick = onDismiss)
+        },
+    )
+}
+
 /**
  * An [AlertDialog] that follows night mode.
  *
  * A dialog opens in its own window, so the red filter the app draws over
  * its content never reaches it: at night the download and delete pop-ups
  * came up bright. The window's surface is given the night control fill and
- * the dialog's content is drawn through the same [nightVision] filter the
- * rest of the screen uses, so the pop-up is the same red.
+ * the dialog's content is drawn through the same filter the rest of the
+ * screen uses, so the pop-up is the same red.
  */
 @Composable
 private fun NightAwareDialog(
@@ -342,11 +512,15 @@ private fun NightAwareDialog(
 private fun StateMapScreenRow(
     entry: StateMapEntry,
     status: StateMapStatus?,
+    versions: List<StateMapStore.Installed>,
+    chosenVersion: String?,
     actions: StateMapWording.Actions,
     onDownload: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
-    onDelete: () -> Unit,
+    onUse: (StateMapStore.Installed) -> Unit,
+    onSaveCopy: (StateMapStore.Installed) -> Unit,
+    onDelete: (StateMapStore.Installed) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -363,8 +537,13 @@ private fun StateMapScreenRow(
             fontSize = 16.sp,
         )
         Spacer(Modifier.height(2.dp))
+        // The current download's line: size + date, or the transfer state.
         Text(
-            text = StateMapWording.statusLine(entry, status),
+            text = if (status == StateMapStatus.Installed && versions.isNotEmpty()) {
+                "Latest version is on this phone"
+            } else {
+                StateMapWording.statusLine(entry, status)
+            },
             color = if (status is StateMapStatus.Failed) Tuning.AmberBanner else KatydidColors.TextFaint,
             fontFamily = Inter,
             fontSize = 12.sp,
@@ -389,23 +568,64 @@ private fun StateMapScreenRow(
         }
         StateMapsScreenWording.offScreenLine(status)?.let {
             Spacer(Modifier.height(6.dp))
-            Text(
-                text = it,
-                color = KatydidColors.TextFaint,
-                fontFamily = Inter,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-            )
+            Text(text = it, color = KatydidColors.TextFaint, fontFamily = Inter, fontSize = 11.sp, lineHeight = 15.sp)
         }
+
+        // Every version on the phone, newest first, each with its own buttons.
+        for (v in versions) {
+            Spacer(Modifier.height(8.dp))
+            val inUse = v.versionDate == chosenVersion
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = if (inUse) 0.10f else 0.05f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = StateMapsScreenWording.versionLine(v.versionDate, v.sizeBytes),
+                        color = KatydidColors.TextPrimary,
+                        fontFamily = Inter,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (inUse) StateMapsScreenWording.IN_USE else StateMapsScreenWording.USE,
+                        color = if (inUse) Tuning.GreenBanner else KatydidColors.TextPrimary,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !inUse) { onUse(v) }
+                            .semantics { contentDescription = if (inUse) "This version is in use" else "Use the ${StateMapCatalog.versionLabel(v.versionDate)} version" }
+                            .heightIn(min = 40.dp)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                    )
+                }
+                Row {
+                    KatydidGhostButton(
+                        label = StateMapsScreenWording.SAVE_COPY,
+                        onClick = { onSaveCopy(v) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    KatydidGhostButton(
+                        label = "Delete",
+                        tone = Tuning.AmberBanner,
+                        onClick = { onDelete(v) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
         Row {
             if (actions.download) KatydidPrimaryButton(label = "Download", onClick = onDownload, modifier = Modifier.weight(1f))
             if (actions.resume) KatydidPrimaryButton(label = "Resume", onClick = onResume, modifier = Modifier.weight(1f))
             if (actions.cancel) KatydidGhostButton(label = "Cancel", onClick = onCancel, modifier = Modifier.weight(1f))
-            if (actions.delete) {
-                if (actions.resume) Spacer(Modifier.width(9.dp))
-                KatydidGhostButton(label = "Delete", tone = Tuning.AmberBanner, onClick = onDelete, modifier = Modifier.weight(1f))
-            }
         }
     }
 }

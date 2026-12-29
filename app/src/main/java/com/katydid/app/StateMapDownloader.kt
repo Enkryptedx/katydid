@@ -268,8 +268,50 @@ class StateMapsState internal constructor(
     fun delete(entry: StateMapEntry) {
         if (activeCode == entry.code) cancel()
         store.delete(entry)
-        status[entry.code] = StateMapStatus.NotInstalled
+        refresh()
         installedRevision++
+    }
+
+    /** Delete ONE version of a state (any version, published or older). */
+    fun deleteVersion(code: String, versionDate: String) {
+        if (activeCode == code) cancel()
+        store.deleteVersion(code, versionDate)
+        refresh()
+        installedRevision++
+    }
+
+    /** Make this version the one the map opens for its state. */
+    fun choose(code: String, versionDate: String) {
+        store.choose(code, versionDate)
+        fallbackNotice = store.openable(code, verify = true)?.let { f ->
+            f.fellBackFrom?.let { bad ->
+                "The ${StateMapCatalog.versionLabel(bad.versionDate)} version of $code did not pass its check, " +
+                    "so the ${StateMapCatalog.versionLabel(f.using.versionDate)} version is in use instead."
+            }
+        }
+        installedRevision++
+    }
+
+    /** Set when the chosen version failed and another was used. Cleared by the UI. */
+    var fallbackNotice by mutableStateOf<String?>(null)
+
+    /** Result of the last Load a copy / Save a copy, for the row to say. */
+    var copyNotice by mutableStateOf<String?>(null)
+
+    /** Queue for "Download all": codes still to fetch, in order. */
+    internal var queue: List<StateMapEntry> = emptyList()
+    internal var queueMetered: Boolean = false
+
+    /** Every published state not yet installed at its current version, in catalog order. */
+    fun missing(): List<StateMapEntry> = StateMapCatalog.available.filter { !store.isInstalled(it) }
+
+    /** Starts the queue; each download runs through the same path as a single tap. */
+    fun downloadAll(allowMetered: Boolean) {
+        val todo = missing()
+        if (todo.isEmpty() || isBusy) return
+        queue = todo.drop(1)
+        queueMetered = allowMetered
+        launch(todo.first(), allowMetered)
     }
 }
 
@@ -294,6 +336,16 @@ fun rememberStateMaps(): StateMapsState {
                 } finally {
                     state.activeCode = null
                     state.refresh()
+                }
+                // "Download all": continue with the next state only after a
+                // success; a failure (no WiFi, no space, cancel) stops the
+                // run so the same reason does not repeat for every state.
+                val next = state.queue.firstOrNull()
+                if (next != null && state.status[entry.code] == StateMapStatus.Installed) {
+                    state.queue = state.queue.drop(1)
+                    state.launch(next, state.queueMetered)
+                } else {
+                    state.queue = emptyList()
                 }
             }
         }
