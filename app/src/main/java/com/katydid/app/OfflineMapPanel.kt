@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -177,8 +178,11 @@ class OfflineMapState(
 fun rememberOfflineMapState(
     store: OfflineTileStore,
     scope: CoroutineScope,
-): OfflineMapState = remember(store) {
-    OfflineMapState(store, SaveAreaDownloader(store), scope)
+): OfflineMapState {
+    val context = LocalContext.current.applicationContext
+    return remember(store) {
+        OfflineMapState(store, SaveAreaDownloader(store) { Settings.offlineOnly(context) }, scope)
+    }
 }
 
 private val PanelBackground = Color(0xF21A1A1A)

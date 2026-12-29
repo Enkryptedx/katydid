@@ -786,6 +786,13 @@ class CameraDatasetRepository(private val context: Context) {
      * Load whatever is cached, then download if it is missing or stale.
      * Safe to call repeatedly; overlapping work is dropped.
      */
+    /**
+     * Set when a refresh was wanted but a Settings switch said no, so the
+     * screen can say why the list is old instead of silently keeping it.
+     */
+    var blockedBySettings: Boolean = false
+        private set
+
     fun ensureReady(scope: CoroutineScope, force: Boolean = false) {
         if (job?.isActive == true) return
         job = scope.launch {
@@ -795,7 +802,13 @@ class CameraDatasetRepository(private val context: Context) {
                     loadCached()
                 }
                 if (force || index == null || isStale) {
-                    download()
+                    // The only network call in the app that can run without
+                    // a tap. "Update" (force) is a tap and needs only the
+                    // master switch; the automatic refresh needs its own
+                    // switch as well. See Settings.
+                    val allowed = if (force) Settings.mayConnectOnTap(context) else Settings.mayAutoUpdateCameras(context)
+                    blockedBySettings = !allowed
+                    if (allowed) download()
                 }
             } finally {
                 isWorking = false

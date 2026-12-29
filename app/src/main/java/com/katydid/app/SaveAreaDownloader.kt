@@ -85,7 +85,11 @@ sealed interface SaveResult {
  * deliberately chose, at a moment they chose, and it is not repeated — the
  * tiles then live on the phone and the same ground is never requested again.
  */
-class SaveAreaDownloader(private val store: OfflineTileStore) {
+class SaveAreaDownloader(
+    private val store: OfflineTileStore,
+    /** "Never use the internet" from Settings; read at every save. */
+    private val offlineOnly: () -> Boolean = { false },
+) {
 
     /**
      * Download every tile in the plan that is not already on disk.
@@ -98,6 +102,8 @@ class SaveAreaDownloader(private val store: OfflineTileStore) {
         radius: SaveRadius,
         onProgress: (SaveProgress) -> Unit,
     ): SaveResult {
+        // Before a single tile request: the master switch wins.
+        if (offlineOnly()) return SaveResult.Failed(Settings.BLOCKED_BY_OFFLINE)
         val ranges = MapTiles.planFor(latitude, longitude, radius)
 
         // DEEPEST ZOOM FIRST.

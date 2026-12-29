@@ -44,6 +44,8 @@ sealed interface StateMapStatus {
 class StateMapDownloader(
     private val store: StateMapStore,
     private val network: () -> NetworkState,
+    /** "Never use the internet" from Settings; read at every start. */
+    private val offlineOnly: () -> Boolean = { false },
 ) {
     data class NetworkState(val online: Boolean, val metered: Boolean)
 
@@ -58,6 +60,10 @@ class StateMapDownloader(
         allowMetered: Boolean,
         onStatus: (StateMapStatus) -> Unit,
     ): StateMapStatus = withContext(Dispatchers.IO) {
+        if (offlineOnly()) {
+            // Before the network is even asked. The part on disk is kept.
+            return@withContext fail(entry, Settings.BLOCKED_BY_OFFLINE, onStatus, keepPartial = true)
+        }
         val net = network()
         val check = StateMapPolicy.startCheck(
             entry = entry,
@@ -375,7 +381,7 @@ fun rememberStateMaps(): StateMapsState {
     val scope = rememberCoroutineScope()
     val state = remember {
         val store = StateMapStore(context)
-        StateMapsState(store, StateMapDownloader(store) { StateMapDownloader.networkState(context) })
+        StateMapsState(store, StateMapDownloader(store, { StateMapDownloader.networkState(context) }, { Settings.offlineOnly(context) }))
             .also { it.scope = scope; it.refresh(); it.migrateOnStart() }
     }
     state.scope = scope
