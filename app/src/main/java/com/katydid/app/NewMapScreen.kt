@@ -1132,11 +1132,27 @@ internal fun NewMapScreen(
             speedMps = if (fix.hasSpeed()) fix.speed else 0f,
             bearingDeg = if (fix.hasBearing()) fix.bearing else null,
             hasBearing = fix.hasBearing(),
+            bearingAccuracyDeg = if (fix.hasBearingAccuracy()) fix.bearingAccuracyDegrees else null,
         )
         lastFollowedFix = fix
         lastCourse = course
         val wanted = DriveCamera.headingFor(course, headingUpNow, heading)
         heading = wanted
+        // Debug builds only, and only when the tester has created the flag
+        // file: one line per move, so a drive can be checked after the fact.
+        if (BuildConfig.DEBUG) {
+            val flag = java.io.File(context.filesDir, "debug-follow")
+            if (flag.exists()) {
+                runCatching {
+                    java.io.File(context.filesDir, "debug-follow.log").appendText(
+                        "%d t=%d spd=%.1f hasSpd=%b brg=%s hasBrg=%b | course spd=%.1f brg=%s has=%b | headingUp=%b held->%.0f camBrg=%.0f first=%b\n".format(
+                            System.currentTimeMillis() / 1000, fix.time / 1000, fix.speed, fix.hasSpeed(), fix.bearing, fix.hasBearing(),
+                            course.speedMps, course.bearingDeg, course.hasBearing, headingUpNow, wanted, map.cameraPosition.bearing, firstTime,
+                        ),
+                    )
+                }
+            }
+        }
         val right = (MapControlLayout.CONTROL_COLUMN_DP * density).toInt()
         val top = if (headingUpNow) (mapView.height * DriveCamera.HEADING_UP_TOP_PADDING).toInt() else 0
         map.setPadding(0, top, right, 0)

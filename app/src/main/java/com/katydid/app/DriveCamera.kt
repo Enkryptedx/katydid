@@ -113,8 +113,14 @@ internal object DriveCamera {
         prevLat: Double?, prevLon: Double?, prevTimeMs: Long?,
         lat: Double, lon: Double, timeMs: Long,
         speedMps: Float, bearingDeg: Float?, hasBearing: Boolean,
+        /** Location.bearingAccuracyDegrees when the fix gives one, else null. */
+        bearingAccuracyDeg: Float? = null,
     ): Course {
-        if (hasBearing && bearingDeg != null) return Course(speedMps, bearingDeg, true)
+        // A bearing the fix vouches for: present, and not flagged as wide.
+        // (The emulator reports hasBearing with 0 degrees and a 30-degree
+        // accuracy; a phone driving at speed reports a few degrees.)
+        val trusted = hasBearing && bearingDeg != null && (bearingAccuracyDeg == null || bearingAccuracyDeg <= TRUST_BEARING_ACCURACY_DEG)
+        if (trusted) return Course(speedMps, bearingDeg, true)
         if (prevLat == null || prevLon == null || prevTimeMs == null) return Course(speedMps, null, false)
         val dt = (timeMs - prevTimeMs) / 1000.0
         if (dt <= 0.0) return Course(speedMps, null, false)
@@ -126,6 +132,9 @@ internal object DriveCamera {
 
     /** Below this much movement between fixes, no direction is read from them. */
     const val MIN_TRACK_METRES = 8.0
+
+    /** A fix bearing with a wider reported accuracy than this is not trusted; the track is used instead. */
+    const val TRUST_BEARING_ACCURACY_DEG = 25f
 
     /** Initial bearing from one point to another, degrees clockwise from north. */
     fun bearingBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

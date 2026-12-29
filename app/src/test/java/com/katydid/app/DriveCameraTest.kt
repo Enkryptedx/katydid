@@ -74,8 +74,14 @@ class DriveCameraTest {
 
     @Test
     fun `a course can be read from two fixes when the fix carries no bearing - never from a compass`() {
-        // Fix says bearing: use it.
+        // Fix says bearing: use it (no accuracy given, or a tight one).
         assertEquals(90f, DriveCamera.courseFrom(null, null, null, 39.8, -86.4, 2000, 15f, 90f, true).bearingDeg)
+        assertEquals(90f, DriveCamera.courseFrom(null, null, null, 39.8, -86.4, 2000, 15f, 90f, true, bearingAccuracyDeg = 5f).bearingDeg)
+        // A wide bearing accuracy (the emulator's 30 degrees at bearing 0) is not trusted: the track wins.
+        val east = -86.4 + 30.0 / (111_320.0 * Math.cos(Math.toRadians(39.8)))
+        val tracked = DriveCamera.courseFrom(39.8, -86.4, 0, 39.8, east, 2000, 15f, 0f, true, bearingAccuracyDeg = 30f)
+        assertTrue(tracked.hasBearing); assertEquals(90.0, tracked.bearingDeg!!.toDouble(), 0.5)
+        assertFalse(DriveCamera.courseFrom(null, null, null, 39.8, -86.4, 2000, 15f, 0f, true, bearingAccuracyDeg = 30f).hasBearing)
         // No bearing, no previous fix: unknown.
         assertFalse(DriveCamera.courseFrom(null, null, null, 39.8, -86.4, 2000, 15f, null, false).hasBearing)
         // No bearing, previous fix 30 m due east 2 s ago: course 90, speed from the fix.
