@@ -1,0 +1,17 @@
+{
+  "state": "AL",
+  "name": "Alabama",
+  "file": "katydid-AL-z14-20261228.pmtiles",
+  "bytes": 145204437,
+  "sha256": "913ee30bccc856b61c8039fe9ec867b2db4b62a2c76d7dece5ec46acc34fec0c",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=AL)",
+  "built_at_utc": "2026-12-29T17:18:56Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "43329"
+}

@@ -121,3 +121,16 @@ Map data © OpenStreetMap contributors — displayed in-app over the map, as the
 [OSM attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines)
 require. The bundled coarse base is rendered from Natural Earth, which is
 public domain; it is credited in the same on-map strip.
+
+### Offline state maps
+
+The same text is on every release of the state archives
+(`state-maps-<build>`) and in `tools/build-state-maps/README.md`:
+
+Map data © OpenStreetMap contributors, available under the Open Database License (ODbL):
+<https://www.openstreetmap.org/copyright> · <https://opendatacommons.org/licenses/odbl/1-0/>
+
+Tiles built with [Protomaps](https://protomaps.com/) (basemap build, planetiler).
+State and DC boundaries: **US Census Bureau** `cb_2023_us_state_500k` cartographic
+boundary files (public domain).
+

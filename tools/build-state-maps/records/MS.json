@@ -1,0 +1,17 @@
+{
+  "state": "MS",
+  "name": "Mississippi",
+  "file": "katydid-MS-z14-20261228.pmtiles",
+  "bytes": 70562137,
+  "sha256": "44c745940398e561deaa6715db005178bf50bdd837a61133cf0a881f3feee6a2",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=MS)",
+  "built_at_utc": "2026-12-29T17:56:19Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "40339"
+}

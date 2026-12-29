@@ -1,0 +1,17 @@
+{
+  "state": "CT",
+  "name": "Connecticut",
+  "file": "katydid-CT-z14-20261228.pmtiles",
+  "bytes": 69940443,
+  "sha256": "c0bab90331c5ff1755f7eb2a563a64d8eeb1920a6599b0943b7f3884557c1060",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=CT)",
+  "built_at_utc": "2026-12-29T17:31:01Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "5530"
+}

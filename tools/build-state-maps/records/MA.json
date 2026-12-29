@@ -1,0 +1,17 @@
+{
+  "state": "MA",
+  "name": "Massachusetts",
+  "file": "katydid-MA-z14-20261228.pmtiles",
+  "bytes": 118967389,
+  "sha256": "ffd62afacf965e8f9c364f3eb5045f2bd3a846f27b790f198018503561adebd8",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=MA)",
+  "built_at_utc": "2026-12-29T17:49:21Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "9604"
+}

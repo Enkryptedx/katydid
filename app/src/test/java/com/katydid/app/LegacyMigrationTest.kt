@@ -128,7 +128,8 @@ class LegacyMigrationTest {
     fun `an import stops reading past the largest published size`() {
         val store = StateMapStore(tmp.newFolder("maps"))
         val limit = StateMapCatalog.largestPublishedBytes
-        assertEquals(StateMapCatalog.entry("IN")!!.sizeBytes, limit)
+        assertEquals(StateMapCatalog.available.maxOf { it.sizeBytes }, limit)
+        assertEquals(StateMapCatalog.entry("FL")!!.sizeBytes, limit)
         // An endless stream: if the cap did not work this would never finish.
         val endless = object : java.io.InputStream() {
             var n = 0L

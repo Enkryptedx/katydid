@@ -7,6 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -141,6 +145,11 @@ fun StateMapsScreen(
     onOpenMap: () -> Unit,
     onOpenFollowing: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    /**
+     * The state the phone worked out it is in, from the shipped outlines -
+     * never from the network. Shown under "Where you are".
+     */
+    suggestedCode: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -153,6 +162,16 @@ fun StateMapsScreen(
 
     // Re-read the versions list whenever something installs, deletes or loads.
     val installed = remember(state.installedRevision) { state.store.installed() }
+    // The search box, and the three blocks the 51 states are shown in.
+    var query by rememberSaveable { mutableStateOf("") }
+    val sections = remember(installed, suggestedCode, query) {
+        StateListRules.sections(
+            all = StateMapCatalog.available,
+            installed = installed.map { it.code }.toSet(),
+            suggested = suggestedCode,
+            query = query,
+        )
+    }
     // Say so on the screen if any state is running on a fallback right now.
     LaunchedEffect(state.installedRevision) {
         if (state.fallbackNotice == null) {
@@ -197,7 +216,14 @@ fun StateMapsScreen(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input -> state.store.importCopy(input) }
+                    // Ask Android how big the picked file is; null when the
+                    // provider will not say, and then the worst case stands.
+                    val declared = runCatching {
+                        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+                        }
+                    }.getOrNull()
+                    context.contentResolver.openInputStream(uri)?.use { input -> state.store.importCopy(input, declared) }
                         ?: StateMapStore.ImportResult.Refused("Could not open the file.")
                 }.getOrElse { StateMapStore.ImportResult.Refused("Could not read the file.") }
             }
@@ -311,7 +337,22 @@ fun StateMapsScreen(
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            items(StateMapCatalog.available, key = { it.code }) { entry ->
+            item(key = "search") {
+                StateSearchBox(query = query, onQuery = { query = it })
+                Spacer(Modifier.height(10.dp))
+            }
+            for (section in sections) {
+                item(key = "head-${section.title}") {
+                    Text(
+                        text = section.title,
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+                    )
+                }
+                items(section.entries, key = { it.code }) { entry ->
                 val status = state.status[entry.code]
                 val busyElsewhere = state.isBusy && state.activeCode != entry.code
                 val versions = installed.filter { it.code == entry.code }
@@ -336,9 +377,21 @@ fun StateMapsScreen(
                         exporting = v
                         saveLauncher.launch(v.entry?.exportFileName ?: "katydid-${v.code}-${v.versionDate}.pmtiles")
                     },
-                    onDelete = { v -> deleting = v },
-                )
-                Spacer(Modifier.height(10.dp))
+                        onDelete = { v -> deleting = v },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+            if (sections.isEmpty()) {
+                item(key = "no-match") {
+                    Text(
+                        text = StateListRules.NO_MATCHES,
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                }
             }
             item {
                 Spacer(Modifier.height(8.dp))
@@ -386,10 +439,16 @@ fun StateMapsScreen(
     if (askingAll) {
         val missing = state.missing()
         val total = missing.sumOf { it.sizeBytes }
+        // The real total of what is missing, and the real free space, read
+        // now rather than assumed; it refuses before anything is downloaded.
+        val free = remember(askingAll, state.installedRevision) { state.store.usableBytes() }
+        val blocked = StateListRules.fits(total, free)
         DownloadDialog(
             title = StateMapsScreenWording.downloadAllTitle(missing.size, total),
             metered = askingMetered,
             sizeBytes = total,
+            spaceLine = StateListRules.batchLine(total, free),
+            blockedReason = blocked,
             onConfirm = { allowMetered ->
                 askingAll = false
                 state.downloadAll(allowMetered)
@@ -442,6 +501,10 @@ private fun DownloadDialog(
     title: String,
     metered: Boolean,
     sizeBytes: Long,
+    /** "12.4 GB of maps - 300 GB free on this phone", for a batch. */
+    spaceLine: String? = null,
+    /** Set when it will not fit: the plain reason, and no way to confirm. */
+    blockedReason: String? = null,
     onConfirm: (allowMetered: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -484,10 +547,34 @@ private fun DownloadDialog(
                         lineHeight = 16.sp,
                     )
                 }
+                spaceLine?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = it,
+                        color = KatydidColors.TextFaint,
+                        fontFamily = Inter,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                blockedReason?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = it,
+                        color = Tuning.AmberBanner,
+                        fontFamily = Inter,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
             }
         },
         confirmButton = {
-            if (metered) {
+            if (blockedReason != null) {
+                // It will not fit: there is nothing to confirm, only to read.
+                KatydidPrimaryButton(label = "OK", onClick = onDismiss)
+            } else if (metered) {
                 KatydidPrimaryButton(
                     label = StateMapsScreenWording.useMobileData(sizeBytes),
                     onClick = { onConfirm(true) },
@@ -497,7 +584,9 @@ private fun DownloadDialog(
             }
         },
         dismissButton = {
-            KatydidGhostButton(label = StateMapsScreenWording.NOT_NOW, onClick = onDismiss)
+            if (blockedReason == null) {
+                KatydidGhostButton(label = StateMapsScreenWording.NOT_NOW, onClick = onDismiss)
+            }
         },
     )
 }
@@ -653,6 +742,58 @@ private fun StateMapScreenRow(
             if (actions.download) KatydidPrimaryButton(label = "Download", onClick = onDownload, modifier = Modifier.weight(1f))
             if (actions.resume) KatydidPrimaryButton(label = "Resume", onClick = onResume, modifier = Modifier.weight(1f))
             if (actions.cancel) KatydidGhostButton(label = "Cancel", onClick = onCancel, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * The search box over a 51-long list. Narrows by name or two-letter code;
+ * the cross clears it. Plain [BasicTextField] so it carries the app's own
+ * font and colours rather than Material's.
+ */
+@Composable
+private fun StateSearchBox(query: String, onQuery: (String) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(KatydidColors.CardSurface)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp),
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (query.isEmpty()) {
+                Text(
+                    text = StateListRules.SEARCH_HINT,
+                    color = KatydidColors.TextMuted,
+                    fontFamily = Inter,
+                    fontSize = 13.sp,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                textStyle = TextStyle(color = KatydidColors.TextPrimary, fontFamily = Inter, fontSize = 13.sp),
+                cursorBrush = SolidColor(KatydidColors.Green),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = StateListRules.SEARCH_HINT },
+            )
+        }
+        if (query.isNotEmpty()) {
+            Text(
+                text = "\u2715",
+                color = KatydidColors.TextFaint,
+                fontFamily = Inter,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onQuery("") }
+                    .semantics { contentDescription = "Clear search" }
+                    .padding(8.dp),
+            )
         }
     }
 }

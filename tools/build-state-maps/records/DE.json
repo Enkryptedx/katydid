@@ -1,0 +1,17 @@
+{
+  "state": "DE",
+  "name": "Delaware",
+  "file": "katydid-DE-z14-20261228.pmtiles",
+  "bytes": 18332269,
+  "sha256": "59be21a0ebe9948de746feae76f56f3f3c563ee5f0a413960423fccf68108afc",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=DE)",
+  "built_at_utc": "2026-12-29T17:32:12Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "2199"
+}

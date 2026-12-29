@@ -43,8 +43,9 @@ class StateMapCatalogTest {
     }
 
     @Test
-    fun `Kentucky and Indiana are published and match the build records`() {
-        for (code in listOf("KY", "IN")) {
+    fun `every published state matches its build record`() {
+        assertEquals(51, StateMapCatalog.available.size)
+        for (code in StateMapCatalog.available.map { it.code }) {
             val entry = StateMapCatalog.entry(code) ?: error("$code missing")
             val record = JSONObject(File("../tools/build-state-maps/records/$code.json").readText())
             assertEquals(record.getLong("bytes"), entry.sizeBytes)
@@ -53,9 +54,11 @@ class StateMapCatalogTest {
             assertEquals(record.getInt("maxzoom"), entry.maxZoom)
             assertTrue(entry.url.endsWith("/" + record.getString("file")))
         }
+        // All 51 are published now; a code that is not a state still is not.
         assertTrue(StateMapCatalog.isAvailable("KY"))
-        assertFalse(StateMapCatalog.isAvailable("TX"))
-        assertNull(StateMapCatalog.entry("TX"))
+        assertTrue(StateMapCatalog.isAvailable("TX"))
+        assertFalse(StateMapCatalog.isAvailable("ZZ"))
+        assertNull(StateMapCatalog.entry("ZZ"))
     }
 
     @Test

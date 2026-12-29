@@ -1,0 +1,17 @@
+{
+  "state": "NM",
+  "name": "New Mexico",
+  "file": "katydid-NM-z14-20261228.pmtiles",
+  "bytes": 121191050,
+  "sha256": "f9f995f745aeddd9e4ebb80a050a38bfbcea1993cf6b7bab729b3d8e73d1c182",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=NM)",
+  "built_at_utc": "2026-12-29T18:11:05Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "102611"
+}

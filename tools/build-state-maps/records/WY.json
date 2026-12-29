@@ -1,0 +1,17 @@
+{
+  "state": "WY",
+  "name": "Wyoming",
+  "file": "katydid-WY-z14-20261228.pmtiles",
+  "bytes": 122536117,
+  "sha256": "5672ffa6bc92a34931d2e69482cc7b349db4406d2046f3852fc89679b3326f79",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=WY)",
+  "built_at_utc": "2026-12-29T18:41:50Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "104111"
+}

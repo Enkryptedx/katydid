@@ -1,0 +1,17 @@
+{
+  "state": "KS",
+  "name": "Kansas",
+  "file": "katydid-KS-z14-20261228.pmtiles",
+  "bytes": 124137481,
+  "sha256": "b15994ba570a3d394eb86af9bae4603aaae8710feb2ae74bc5c34f51b87eed07",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=KS)",
+  "built_at_utc": "2026-12-29T17:43:50Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "78749"
+}

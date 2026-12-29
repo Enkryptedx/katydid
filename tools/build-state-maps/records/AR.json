@@ -1,0 +1,17 @@
+{
+  "state": "AR",
+  "name": "Arkansas",
+  "file": "katydid-AR-z14-20261228.pmtiles",
+  "bytes": 91545683,
+  "sha256": "a57453251a85c8ef03a2a7bb43d8acff5a668b78d365eb921d2c6c81c40f0702",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=AR)",
+  "built_at_utc": "2026-12-29T17:24:10Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "46988"
+}

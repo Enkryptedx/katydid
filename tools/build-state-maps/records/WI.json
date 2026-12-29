@@ -1,0 +1,17 @@
+{
+  "state": "WI",
+  "name": "Wisconsin",
+  "file": "katydid-WI-z14-20261228.pmtiles",
+  "bytes": 224426866,
+  "sha256": "a3f179c4df0081c816ab1107f388808e0147bcb90b0badbbcda8f1762b1ae04a",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=WI)",
+  "built_at_utc": "2026-12-29T18:40:29Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "65705"
+}

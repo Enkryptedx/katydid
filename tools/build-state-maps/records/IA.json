@@ -1,0 +1,17 @@
+{
+  "state": "IA",
+  "name": "Iowa",
+  "file": "katydid-IA-z14-20261228.pmtiles",
+  "bytes": 114287999,
+  "sha256": "b565101b8159d59dbe0295106eab6372c9e8244d7a3b49c77819df089591d780",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=IA)",
+  "built_at_utc": "2026-12-29T17:42:30Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "60069"
+}
