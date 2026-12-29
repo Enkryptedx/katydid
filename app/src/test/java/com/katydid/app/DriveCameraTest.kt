@@ -41,8 +41,9 @@ class DriveCameraTest {
         val nm = src("NewMapScreen.kt")
         assertTrue(nm.contains("if (followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))"))
         assertTrue(nm.contains("if (hit != null && followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))"))
-        assertTrue(nm.contains("zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }"))
-        assertFalse(nm.contains("startState = startState.copy(userMoved = true)\n                map.animateCamera(CameraUpdateFactory.zoomIn())"))
+        // + / - do not touch follow state; they step the intended zoom (FollowFixRoundTest).
+        val zi = nm.substring(nm.indexOf("zoomControls.zoomIn = {"), nm.indexOf("zoomControls.zoomOut = {"))
+        assertFalse(zi.contains("onFollowChange")); assertFalse(zi.contains("userMoved"))
         assertTrue(nm.contains("DriveCamera.mayMove(follow, age, Tuning.FIX_STALE_AFTER_MS)"))
         // The first centre uses the last known fix even when old; later moves need a fresh one.
         assertTrue(nm.contains("val age = if (firstTime) 0L else (fixAgeMs ?: 0L)"))
@@ -192,19 +193,8 @@ class DriveCameraTest {
     @Test
     fun `no street-detail prompt on the new map over an installed state`() {
         assertTrue(src("MainActivity.kt").contains("newMapEnabled && stateMaps.store.covers((box.south + box.north) / 2.0, (box.west + box.east) / 2.0) -> false"))
-        val tmp = java.nio.file.Files.createTempDirectory("maps").toFile()
-        val store = StateMapStore(tmp)
-        // A PMTiles header with bounds lon -88..-84, lat 37..42 (Indiana-ish).
-        val b = ByteArray(300); "PMTiles".toByteArray(Charsets.US_ASCII).copyInto(b); b[7] = 3
-        fun put64(off: Int, v: Long) { for (i in 0 until 8) b[off + i] = ((v shr (8 * i)) and 0xff).toByte() }
-        fun put32(off: Int, v: Int) { for (i in 0 until 4) b[off + i] = ((v shr (8 * i)) and 0xff).toByte() }
-        put64(8, 127L); put64(16, 50L)
-        put32(102, (-88.0 * 1e7).toInt()); put32(106, (37.0 * 1e7).toInt()); put32(110, (-84.0 * 1e7).toInt()); put32(114, (42.0 * 1e7).toInt())
-        File(tmp, "IN-20261228.pmtiles").writeBytes(b)
-        assertTrue(store.covers(39.84, -86.39))     // Brownsburg
-        assertFalse(store.covers(35.0, -86.0))      // south of the box: outside
-        assertFalse(store.covers(39.84, -82.0))     // east of the box: outside
-        assertFalse(StateMapStore(java.nio.file.Files.createTempDirectory("empty").toFile()).covers(39.84, -86.39))
+        // Coverage is the archive's directory, not its box: see FollowFixRoundTest.
+        assertTrue(src("StateMapStore.kt").contains("index.hasTileAt(lat, lon, StateMapCatalog.MAX_ZOOM)"))
     }
 
     // ---- 5. logo ----

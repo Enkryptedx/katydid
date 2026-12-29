@@ -60,7 +60,8 @@ class BackupLeakTest {
     fun `a zoom button tap zooms around the dot and does not stop following`() {
         // Superseded by the follow-me round: + and - keep following (DriveCamera.onZoomButton).
         val nm = src("NewMapScreen.kt")
-        assertTrue(nm.contains("zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }"))
+        val zi = nm.substring(nm.indexOf("zoomControls.zoomIn = {"), nm.indexOf("zoomControls.zoomOut = {"))
+        assertFalse(zi.contains("onFollowChange")); assertFalse(zi.contains("userMoved"))
         assertEquals(DriveCamera.Follow.START, DriveCamera.onZoomButton(DriveCamera.Follow.START))
         // A drag before the first fix still means the fix does not pull the map.
         assertFalse(DriveCamera.mayMove(DriveCamera.onUserMoved(DriveCamera.Follow.START), 0, 60_000))

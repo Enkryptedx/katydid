@@ -721,8 +721,13 @@ internal fun NewMapScreen(
     // The heading the map is turned to right now (0 = north up). Session
     // state: a fresh open starts north-up and turns on the first moving fix.
     var heading by remember { mutableStateOf(0.0) }
-    // The previous followed fix, for a course when the fix carries no bearing.
-    var lastFollowedFix by remember { mutableStateOf<Location?>(null) }
+    // The zoom the user means (MapLibre scale); null until the first move.
+    // See DriveCamera "zoom". Set by the first move, + / -, and a pinch.
+    var intendedZoom by remember { mutableStateOf<Double?>(null) }
+    // The fix the location button has just moved to, so the follow effect does not move twice.
+    var movedForFix by remember { mutableStateOf<Location?>(null) }
+    // The previous fix seen (following or not), for a course when the fix carries no bearing.
+    var lastSeenFix by remember { mutableStateOf<Location?>(null) }
     var lastCourse by remember { mutableStateOf<DriveCamera.Course?>(null) }
     val followNow by rememberUpdatedState(follow)
     val headingUpNow by rememberUpdatedState(headingUp)
@@ -833,11 +838,20 @@ internal fun NewMapScreen(
                 // The user's own gestures mark the map as "moved", after
                 // which no fix may move it. API-driven moves (our own
                 // animateCamera) do not count.
+                var gestureInFlight = false
                 map.addOnCameraMoveStartedListener { reason ->
                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                         startState = startState.copy(userMoved = true)
+                        gestureInFlight = true
                         // A drag is the user taking the map: stop following.
                         if (followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))
+                    }
+                }
+                // A pinch sets the intended zoom to wherever the fingers left it.
+                map.addOnCameraIdleListener {
+                    if (gestureInFlight) {
+                        gestureInFlight = false
+                        intendedZoom = map.cameraPosition.zoom
                     }
                 }
 
@@ -1123,10 +1137,16 @@ internal fun NewMapScreen(
      * padding), so the road ahead fills the screen; north-up keeps the dot
      * in the middle. The right padding keeps it clear of the buttons either way.
      */
-    fun moveTo(map: MapLibreMap, fix: Location, firstTime: Boolean) {
-        val density = context.resources.displayMetrics.density
-        val prev = lastFollowedFix
-        val course = DriveCamera.courseFrom(
+    // The course is worked out on EVERY fix, following or not, so the
+    // arrow keeps turning (and turns back into a dot when you stop) after a
+    // drag. A repeated fix - same position and time - is not a new sample:
+    // it keeps the course it had, rather than reading "no movement" from
+    // itself and dropping the arrow.
+    LaunchedEffect(userLocation) {
+        val fix = userLocation ?: return@LaunchedEffect
+        val prev = lastSeenFix
+        if (prev != null && prev.time == fix.time && prev.latitude == fix.latitude && prev.longitude == fix.longitude) return@LaunchedEffect
+        lastCourse = DriveCamera.courseFrom(
             prev?.latitude, prev?.longitude, prev?.time,
             fix.latitude, fix.longitude, fix.time,
             speedMps = if (fix.hasSpeed()) fix.speed else 0f,
@@ -1134,8 +1154,12 @@ internal fun NewMapScreen(
             hasBearing = fix.hasBearing(),
             bearingAccuracyDeg = if (fix.hasBearingAccuracy()) fix.bearingAccuracyDegrees else null,
         )
-        lastFollowedFix = fix
-        lastCourse = course
+        lastSeenFix = fix
+    }
+
+    fun moveTo(map: MapLibreMap, fix: Location, firstTime: Boolean) {
+        val density = context.resources.displayMetrics.density
+        val course = lastCourse ?: DriveCamera.Course(if (fix.hasSpeed()) fix.speed else 0f, null, false)
         val wanted = DriveCamera.headingFor(course, headingUpNow, heading)
         heading = wanted
         // Debug builds only, and only when the tester has created the flag
@@ -1156,7 +1180,10 @@ internal fun NewMapScreen(
         val right = (MapControlLayout.CONTROL_COLUMN_DP * density).toInt()
         val top = if (headingUpNow) (mapView.height * DriveCamera.HEADING_UP_TOP_PADDING).toInt() else 0
         map.setPadding(0, top, right, 0)
-        val zoom = if (firstTime) MapZoomScale.libreFromOsm(Tuning.RECENTER_ZOOM, density) else map.cameraPosition.zoom
+        // Never the camera's current zoom: that is whatever a half-finished
+        // animation reads. The first move sets the intended zoom; later
+        // moves ease to it, so two fixes 300 ms apart cannot freeze it.
+        val zoom = if (firstTime || intendedZoom == null) DriveCamera.firstZoom(density).also { intendedZoom = it } else intendedZoom!!
         map.easeCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder()
@@ -1176,14 +1203,19 @@ internal fun NewMapScreen(
     // when the fix arrives.
     LaunchedEffect(locateRequest) {
         if (locateRequest == 0) return@LaunchedEffect
-        onFollowChange(DriveCamera.onLocateTap(followNow))
         val fix = userLocation
         val map = libreMap
-        if (fix == null || map == null) {
+        if (fix == null || map == null || styleRef == null) {
+            // No fix / map yet: the follow effect goes there when they exist.
             startState = startState.copy(locatePending = true)
+            onFollowChange(DriveCamera.onLocateTap(followNow))
             return@LaunchedEffect
         }
+        // ONE move. The follow effect also re-runs when follow.following
+        // flips to true; movedForFix tells it this fix is already done.
         moveTo(map, fix, firstTime = true)
+        movedForFix = fix
+        onFollowChange(DriveCamera.onLocateTap(followNow))
     }
 
     // FOLLOWING. Every fresh fix moves the camera while following is on;
@@ -1197,6 +1229,8 @@ internal fun NewMapScreen(
         val fix = userLocation ?: return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
         if (styleRef == null) return@LaunchedEffect
+        // The location button already moved for this very fix.
+        if (movedForFix === fix && !startState.locatePending) return@LaunchedEffect
         val firstTime = startState.locatePending || !startState.centredOnce
         // The FIRST centre uses the last known fix even if it is old - that
         // is where the user was, and the old map opened there too. After
@@ -1226,8 +1260,16 @@ internal fun NewMapScreen(
             // following - and do NOT stop following (DriveCamera.onZoomButton).
             // They go through animateCamera (REASON_API_ANIMATION), so the
             // gesture listener never sees them either.
-            zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }
-            zoomControls.zoomOut = { map.animateCamera(CameraUpdateFactory.zoomOut()) }
+            zoomControls.zoomIn = {
+                val z = DriveCamera.zoomStep(intendedZoom ?: map.cameraPosition.zoom, inward = true, max = map.maxZoomLevel)
+                intendedZoom = z
+                map.animateCamera(CameraUpdateFactory.zoomTo(z))
+            }
+            zoomControls.zoomOut = {
+                val z = DriveCamera.zoomStep(intendedZoom ?: map.cameraPosition.zoom, inward = false, min = map.minZoomLevel)
+                intendedZoom = z
+                map.animateCamera(CameraUpdateFactory.zoomTo(z))
+            }
         }
         onDispose {
             // Cleared so a stale lambda cannot drive a destroyed map after a

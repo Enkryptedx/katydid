@@ -74,6 +74,22 @@ internal object DriveCamera {
         // clock ticks every 5 s): the freshest case there is, not a stale one.
         s.following && fixAgeMs <= staleAfterMs
 
+    // ---- zoom ---------------------------------------------------------------
+    //
+    // The zoom the user MEANS, kept apart from whatever the camera happens
+    // to read mid-animation. Reading map.cameraPosition.zoom for each move
+    // froze the zoom part-way when a fix landed during the first 1.5 s ease
+    // or during a +/- animation. The intended zoom is set by: the first
+    // move (street zoom), the + and - buttons (one step each) and a pinch
+    // (whatever the gesture ended at). Every follow move eases to it.
+
+    /** The street zoom the first move and the location button go to, on the MapLibre scale. */
+    fun firstZoom(density: Float): Double = MapZoomScale.libreFromOsm(Tuning.RECENTER_ZOOM, density)
+
+    /** + / - : one whole step from the intended zoom, never from a half-animated camera. */
+    fun zoomStep(intended: Double, inward: Boolean, min: Double = 0.0, max: Double = 22.0): Double =
+        (intended + if (inward) 1.0 else -1.0).coerceIn(min, max)
+
     // ---- heading ------------------------------------------------------------
 
     data class Course(
