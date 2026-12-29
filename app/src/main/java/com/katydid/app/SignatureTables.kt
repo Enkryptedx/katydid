@@ -52,6 +52,11 @@ internal object SignatureTables {
         0x03C2 to "Snapchat Inc",
     )
 
+    /** Bluetooth SIG company IDs: tait. */
+    val SIG_TAIT: Map<Int, String> = mapOf(
+        0x088F to "Tait International Limited",
+    )
+
     /** Bluetooth SIG company IDs: vuzix. */
     val SIG_VUZIX: Map<Int, String> = mapOf(
         0x060C to "Vuzix Corporation",
@@ -67,9 +72,19 @@ internal object SignatureTables {
         0x01F1 to "Zebra Technologies Corporation",
     )
 
+    /** IEEE OUI prefixes: applied_concepts (Applied Concepts, Inc.). */
+    val OUI_APPLIED_CONCEPTS: Set<String> = setOf(
+        "1C8259D",
+    )
+
     /** IEEE OUI prefixes: axon (Axon Enterprise, Inc.). */
     val OUI_AXON: Set<String> = setOf(
         "0025DF",
+    )
+
+    /** IEEE OUI prefixes: bk_technologies (BK Technologies.com). */
+    val OUI_BK_TECHNOLOGIES: Set<String> = setOf(
+        "00E1F8",
     )
 
     /** IEEE OUI prefixes: bodycam_other (Digital Ally, Inc., WatchGuard Video). */
@@ -81,6 +96,36 @@ internal object SignatureTables {
     val OUI_BROTHER: Set<String> = setOf(
         "001BA9", "008077", "30055C", "3C2AF4", "94DDF8", "B07C8E",
         "B42200",
+    )
+
+    /** IEEE OUI prefixes: cradlepoint (CradlePoint, Inc). */
+    val OUI_CRADLEPOINT: Set<String> = setOf(
+        "003044", "00E01C",
+    )
+
+    /** IEEE OUI prefixes: crossmatch (Cross Match Technologies Inc, Crossmatch Technologies/HID Global). */
+    val OUI_CROSSMATCH: Set<String> = setOf(
+        "000633", "0017C6", "00308E",
+    )
+
+    /** IEEE OUI prefixes: decatur (Decatur Electronics). */
+    val OUI_DECATUR: Set<String> = setOf(
+        "6C1811",
+    )
+
+    /** IEEE OUI prefixes: ef_johnson (E.F. Johnson). */
+    val OUI_EF_JOHNSON: Set<String> = setOf(
+        "0008B8",
+    )
+
+    /** IEEE OUI prefixes: flock_safety (Flock Safety). */
+    val OUI_FLOCK_SAFETY: Set<String> = setOf(
+        "B41E52",
+    )
+
+    /** IEEE OUI prefixes: genetec (Genetec Inc.). */
+    val OUI_GENETEC: Set<String> = setOf(
+        "00BF15", "0CBF15",
     )
 
     /** IEEE OUI prefixes: harris (Harris Corporation). */
@@ -109,9 +154,24 @@ internal object SignatureTables {
         "001BBE",
     )
 
+    /** IEEE OUI prefixes: ipro (i-PRO Co., Ltd.). */
+    val OUI_IPRO: Set<String> = setOf(
+        "D42DC5",
+    )
+
+    /** IEEE OUI prefixes: kustom_signals (KUSTOM SIGNALS INC). */
+    val OUI_KUSTOM_SIGNALS: Set<String> = setOf(
+        "58E876C",
+    )
+
     /** IEEE OUI prefixes: l3_mobilevision (L-3 Communications Mobile-Vision, Inc.). */
     val OUI_L3_MOBILEVISION: Set<String> = setOf(
         "3873EA0",
+    )
+
+    /** IEEE OUI prefixes: lvt (LVT). */
+    val OUI_LVT: Set<String> = setOf(
+        "5C6CBB5",
     )
 
     /** IEEE OUI prefixes: meta (Meta Platforms, Inc.). */
@@ -125,6 +185,56 @@ internal object SignatureTables {
     val OUI_MOTOROLA_SOLUTIONS: Set<String> = setOf(
         "00047D", "001885", "001F92", "10746F", "4CCC34", "9C862B",
         "B8E28C",
+    )
+
+    /** IEEE OUI prefixes: neology (Neology). */
+    val OUI_NEOLOGY: Set<String> = setOf(
+        "00173D",
+    )
+
+    /** IEEE OUI prefixes: peplink (Peplink International Ltd.). */
+    val OUI_PEPLINK: Set<String> = setOf(
+        "00116E", "1056CA", "6CA3D3", "D413F8",
+    )
+
+    /** IEEE OUI prefixes: pepwave (PePWave Ltd, Pepwave Limited). */
+    val OUI_PEPWAVE: Set<String> = setOf(
+        "001ADD", "A8C0EA",
+    )
+
+    /** IEEE OUI prefixes: pro_vision (PRO-VISION, Inc.). */
+    val OUI_PRO_VISION: Set<String> = setOf(
+        "9C83BF",
+    )
+
+    /** IEEE OUI prefixes: safety_vision (Safety Vision, LLC). */
+    val OUI_SAFETY_VISION: Set<String> = setOf(
+        "0022AF", "E41E0AB",
+    )
+
+    /** IEEE OUI prefixes: selex_es (Selex ES Inc.). */
+    val OUI_SELEX_ES: Set<String> = setOf(
+        "70B3D5521", "70B3D5F5E",
+    )
+
+    /** IEEE OUI prefixes: shotspotter (ShotSpotter, Inc.). */
+    val OUI_SHOTSPOTTER: Set<String> = setOf(
+        "D411D6",
+    )
+
+    /** IEEE OUI prefixes: sierra_wireless (Sierra Wireless, ULC). */
+    val OUI_SIERRA_WIRELESS: Set<String> = setOf(
+        "00A0D5", "28A331", "50139D", "64CE6E", "84DB2F", "CC934A",
+    )
+
+    /** IEEE OUI prefixes: skydio (Skydio Inc.). */
+    val OUI_SKYDIO: Set<String> = setOf(
+        "381D14",
+    )
+
+    /** IEEE OUI prefixes: tait (TAIT Global LLC, Tait Electronics). */
+    val OUI_TAIT: Set<String> = setOf(
+        "000DCA", "8C1F64A78",
     )
 
     /** IEEE OUI prefixes: utility_bodycam (Utility, Inc). */

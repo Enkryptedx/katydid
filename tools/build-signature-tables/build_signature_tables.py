@@ -90,6 +90,38 @@ OUI_GROUPS = {
     "utility_bodycam": [r"^Utility, Inc"],
     "icop": [r"^ICOP Digital"],
     "l3_mobilevision": [r"^L-3 Communications Mobile-Vision"],
+    # ---- gear that is listed but never alerts -------------------------------
+    # Speed radar. A match is as likely to be a roadside speed-display sign as
+    # a patrol car: the same makers sell both.
+    "applied_concepts": [r"^Applied Concepts"],
+    "kustom_signals": [r"^KUSTOM SIGNALS"],
+    "decatur": [r"^Decatur Electronics"],
+    # Plate readers.
+    "selex_es": [r"^Selex ES"],
+    "genetec": [r"^Genetec"],
+    "neology": [r"^Neology"],
+    "flock_safety": [r"^Flock Safety"],
+    # Gunshot sensors.
+    "shotspotter": [r"^ShotSpotter"],
+    # Surveillance trailers.
+    "lvt": [r"^LVT$"],
+    # Fingerprint scanners.
+    "crossmatch": [r"^Cross ?Match", r"^Crossmatch"],
+    # Police and fire radios, alongside Motorola and Harris already here.
+    "tait": [r"^Tait Electronics", r"^TAIT Global"],
+    "ef_johnson": [r"^E\.F\. Johnson"],
+    "bk_technologies": [r"^BK Technologies"],
+    # Video that is as often on a bus or a building as on a patrol car.
+    "safety_vision": [r"^Safety Vision"],
+    "pro_vision": [r"^PRO-VISION"],
+    "ipro": [r"^i-PRO"],
+    # Vehicle routers. Ambulances, buses and shops use these too.
+    "cradlepoint": [r"^CradlePoint"],
+    "sierra_wireless": [r"^Sierra Wireless"],
+    "peplink": [r"^Peplink"],
+    "pepwave": [r"^Pepwave", r"^PePWave"],
+    # Drones.
+    "skydio": [r"^Skydio"],
     # Public-safety radio and in-car systems.
     "motorola_solutions": [r"^Motorola Solutions", r"^MOTOROLA SOLUTIONS"],
     # Harris Corporation pre-dates the 2019 L3Harris merger. Deliberately NOT
@@ -123,6 +155,7 @@ SIG_GROUPS = {
     # A holster sensor reports a drawn weapon. Yardarm is the only registered
     # maker of one; the ID says who registered it, never that a gun was drawn.
     "yardarm": [r"^Yardarm"],
+    "tait": [r"^Tait International"],
     "motorola_solutions": [r"^Motorola Solutions$"],
     "zebra": [r"^Zebra Technologies"],
     "brother": [r"^Brother Industries"],

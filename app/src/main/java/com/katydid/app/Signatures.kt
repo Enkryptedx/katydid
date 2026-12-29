@@ -210,6 +210,26 @@ object Signatures {
             )
         }
 
+        // ---- Tait radios, by company ID -----------------------------------
+        // Weak for the same reason as the OUI: utilities, mines and taxi
+        // fleets carry Tait sets alongside police and fire crews.
+        for ((id, registrant) in SignatureTables.SIG_TAIT) {
+            put(
+                id,
+                SignatureMatch(
+                    label = "Public-safety vendor gear (Tait)",
+                    evidence = "Bluetooth company ID 0x${hex4(id)} \u2014 $registrant. " +
+                        "Tait makes two-way radios for police and fire crews, and also " +
+                        "for utilities, mines, taxi fleets and event staff, so this may " +
+                        "be any of those.",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.PUBLIC_SAFETY,
+                    tier = ConfidenceTier.WEAK,
+                ),
+            )
+        }
+
         // ---- Public-safety vendor gear ------------------------------------
         // Weak on purpose. The same ID covers the commercial two-way radios
         // carried by construction crews, event staff and hotel porters.
@@ -911,6 +931,111 @@ object Signatures {
                 "assignment: the three bytes above it belong to IEEE and are " +
                 "shared with other companies, so only the full " +
                 "block counts as a match.",
+        )
+        add(
+            SignatureTables.OUI_APPLIED_CONCEPTS, "Possible speed radar (Stalker)",
+            "Applied Concepts, Inc.", SignatureCategory.SPEED_RADAR, ConfidenceTier.MODERATE,
+            caveat = ". Applied Concepts, Kustom Signals and Decatur all sell both the radar in a patrol car and the roadside sign that shows drivers their own speed, and the sign is the more common of the two, so this may well be a speed sign",
+        )
+        add(
+            SignatureTables.OUI_KUSTOM_SIGNALS, "Possible speed radar (Kustom Signals)",
+            "KUSTOM SIGNALS INC", SignatureCategory.SPEED_RADAR, ConfidenceTier.MODERATE,
+            caveat = ". Applied Concepts, Kustom Signals and Decatur all sell both the radar in a patrol car and the roadside sign that shows drivers their own speed, and the sign is the more common of the two, so this may well be a speed sign",
+        )
+        add(
+            SignatureTables.OUI_DECATUR, "Possible speed radar (Decatur)",
+            "Decatur Electronics", SignatureCategory.SPEED_RADAR, ConfidenceTier.MODERATE,
+            caveat = ". Applied Concepts, Kustom Signals and Decatur all sell both the radar in a patrol car and the roadside sign that shows drivers their own speed, and the sign is the more common of the two, so this may well be a speed sign",
+        )
+        add(
+            SignatureTables.OUI_SELEX_ES, "Possible plate reader (ELSAG)",
+            "Selex ES Inc.", SignatureCategory.PLATE_READER, ConfidenceTier.MODERATE,
+            caveat = ". Selex ES makes the ELSAG plate readers. Most fixed plate readers send no signal a phone can hear, so the map of known cameras is the better guide; this could also be a mobile unit on a patrol car",
+        )
+        add(
+            SignatureTables.OUI_GENETEC, "Possible plate reader (Genetec)",
+            "Genetec Inc.", SignatureCategory.PLATE_READER, ConfidenceTier.MODERATE,
+            caveat = ". Genetec makes plate readers and also ordinary building security systems, so this may be a door controller or a car park camera",
+        )
+        add(
+            SignatureTables.OUI_NEOLOGY, "Possible plate reader (Neology)",
+            "Neology", SignatureCategory.PLATE_READER, ConfidenceTier.MODERATE,
+            caveat = ". Neology makes plate readers and electronic tolling gear, so this may be a toll reader rather than anything to do with police",
+        )
+        add(
+            SignatureTables.OUI_FLOCK_SAFETY, "Possible plate reader (Flock Safety)",
+            "Flock Safety", SignatureCategory.PLATE_READER, ConfidenceTier.MODERATE,
+            caveat = ". Most Flock cameras no longer send a signal a phone can hear, so the map of known cameras is the better guide; hearing nothing means nothing either way",
+        )
+        add(
+            SignatureTables.OUI_SHOTSPOTTER, "Possible gunshot sensor (ShotSpotter)",
+            "ShotSpotter, Inc.", SignatureCategory.GUNSHOT_SENSOR, ConfidenceTier.MODERATE,
+            caveat = ". ShotSpotter sensors sit high on poles and buildings and listen for gunfire. It could also be one of their service or test units",
+        )
+        add(
+            SignatureTables.OUI_LVT, "Possible surveillance trailer (LVT)",
+            "LVT", SignatureCategory.SURVEILLANCE_TRAILER, ConfidenceTier.MODERATE,
+            caveat = ". LVT makes towable camera masts, which are parked at building sites and car parks as well as by police",
+        )
+        add(
+            SignatureTables.OUI_CROSSMATCH, "Possible fingerprint scanner (Cross Match)",
+            "Cross Match Technologies / HID Global", SignatureCategory.FINGERPRINT_SCANNER, ConfidenceTier.MODERATE,
+            caveat = ". The same scanners are used by hospitals, banks and building security as well as police booking rooms",
+        )
+        add(
+            SignatureTables.OUI_TAIT, "Public-safety vendor gear (Tait)",
+            "Tait Electronics / TAIT Global", SignatureCategory.PUBLIC_SAFETY, ConfidenceTier.WEAK,
+            caveat = ". Tait radios are carried by police and fire crews, and also by utilities, mines, taxi fleets and event staff",
+        )
+        add(
+            SignatureTables.OUI_EF_JOHNSON, "Public-safety vendor gear (E.F. Johnson)",
+            "E.F. Johnson", SignatureCategory.PUBLIC_SAFETY, ConfidenceTier.WEAK,
+            caveat = ". E.F. Johnson radios are mostly public-safety, but the same prefix covers their commercial and industrial sets",
+        )
+        add(
+            SignatureTables.OUI_BK_TECHNOLOGIES, "Public-safety vendor gear (BK Technologies)",
+            "BK Technologies", SignatureCategory.PUBLIC_SAFETY, ConfidenceTier.WEAK,
+            caveat = ". BK radios are common with fire crews and forestry, and also with park services and private security",
+        )
+        add(
+            SignatureTables.OUI_SAFETY_VISION, "Possible vehicle or building video (Safety Vision)",
+            "Safety Vision, LLC", SignatureCategory.FLEET_VIDEO, ConfidenceTier.WEAK,
+            caveat = ". Safety Vision fits school buses, refuse trucks and ambulances at least as often as patrol cars",
+        )
+        add(
+            SignatureTables.OUI_PRO_VISION, "Possible vehicle or building video (Pro-Vision)",
+            "PRO-VISION, Inc.", SignatureCategory.FLEET_VIDEO, ConfidenceTier.WEAK,
+            caveat = ". Pro-Vision fits buses, work trucks and delivery fleets as well as police vehicles",
+        )
+        add(
+            SignatureTables.OUI_IPRO, "Possible vehicle or building video (i-PRO)",
+            "i-PRO Co., Ltd.", SignatureCategory.FLEET_VIDEO, ConfidenceTier.WEAK,
+            caveat = ". i-PRO, formerly Panasonic Security, makes body cameras and also a great many ordinary building cameras, so this is most likely a fixed camera",
+        )
+        add(
+            SignatureTables.OUI_CRADLEPOINT, "Possible vehicle router (Cradlepoint)",
+            "CradlePoint, Inc", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
+            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+        )
+        add(
+            SignatureTables.OUI_SIERRA_WIRELESS, "Possible vehicle router (Sierra Wireless)",
+            "Sierra Wireless, ULC", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
+            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+        )
+        add(
+            SignatureTables.OUI_PEPLINK, "Possible vehicle router (Peplink)",
+            "Peplink International Ltd.", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
+            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+        )
+        add(
+            SignatureTables.OUI_PEPWAVE, "Possible vehicle router (Pepwave)",
+            "Pepwave Limited / PePWave Ltd", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
+            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+        )
+        add(
+            SignatureTables.OUI_SKYDIO, "Possible drone (Skydio)",
+            "Skydio Inc.", SignatureCategory.DRONE_MAKER, ConfidenceTier.MODERATE,
+            caveat = ". Skydio drones are flown by police, by surveyors and by hobbyists. A drone broadcasting Remote ID is reported separately, from its own broadcast",
         )
         add(
             SignatureTables.OUI_MOTOROLA_SOLUTIONS, "Public-safety vendor gear",
