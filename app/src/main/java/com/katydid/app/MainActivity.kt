@@ -67,6 +67,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -242,6 +244,12 @@ internal data class MapBounds(
     val east: Double,
     /** Needed because whether pins are drawn at all is a function of zoom. */
     val zoom: Double,
+    /**
+     * The real screen when the map is turned, or null when north-up (the
+     * box IS the screen then). With it, "in view" means inside the rotated
+     * rectangle, not inside the box drawn around it. See [ViewQuad].
+     */
+    val quad: ViewQuad? = null,
 )
 
 /**
@@ -639,8 +647,17 @@ fun KatydidScreen() {
     // so the next launch tries the new map again.
     val settings = rememberSettings()
     var mapFellBack by remember { mutableStateOf<String?>(null) }
+
+    // FOLLOWING, owned here and saved across configuration changes, so a tab
+    // switch or the screen going off and on changes nothing: the map comes
+    // back doing what it was doing. Two booleans, see DriveCamera.Follow.
+    var followOn by rememberSaveable { mutableStateOf(true) }
+    var followDragged by rememberSaveable { mutableStateOf(false) }
+    val follow = DriveCamera.Follow(following = followOn, userDragged = followDragged)
+    val setFollow: (DriveCamera.Follow) -> Unit = { followOn = it.following; followDragged = it.userDragged }
+    // The heading the new map shows now; drives the compass button.
+    var mapHeading by remember { mutableStateOf(0.0) }
     val newMapEnabled = settings.mapStyleNew && mapFellBack == null
-    var newMapReadout by remember { mutableStateOf("") }
     LaunchedEffect(settings.metric) { Units.metric = settings.metric }
 
     // Shared between the two maps so flipping the switch keeps the place and
@@ -789,6 +806,7 @@ fun KatydidScreen() {
                 north = box.north,
                 west = box.west,
                 east = box.east,
+                quad = box.quad,
                 allowed = enabledKinds,
                 cellLatDeg = cellLatDeg,
                 cellLonDeg = cellLonDeg,
@@ -1090,10 +1108,13 @@ fun KatydidScreen() {
     // Zoomed in to street level somewhere with nothing saved. The map is
     // showing an upscale of the bundled base; offer the download rather than
     // quietly fetching, which is the entire point of this stage.
-    val needsSave = remember(bounds, offline.revision) {
+    val needsSave = remember(bounds, offline.revision, newMapEnabled, stateMaps.installedRevision) {
         val box = bounds
         when {
             box == null || box.zoom < MapTiles.STREET_ZOOM -> false
+            // On the new map an installed state already has every street
+            // here; the prompt would be asking to save what is saved.
+            newMapEnabled && stateMaps.store.covers((box.south + box.north) / 2.0, (box.west + box.east) / 2.0) -> false
             else -> !offline.hasStreetDetail(
                 (box.south + box.north) / 2.0,
                 (box.west + box.east) / 2.0,
@@ -1216,10 +1237,13 @@ fun KatydidScreen() {
                     fixAgeMs = fixAgeMs,
                     locateRequest = locateRequest,
                     zoomControls = zoomControls,
+                    follow = follow,
+                    onFollowChange = setFollow,
+                    headingUp = settings.headingUp,
+                    onHeadingChange = { mapHeading = it },
                     // The real card, not a string: tapping a camera on the
                     // new map opens exactly what the old map opens.
                     onSelect = { selectedCamera = it },
-                    onReadout = { newMapReadout = it },
                     onSourceError = { reason ->
                         if (reason != null && reason.contains("failed to load", ignoreCase = true)) {
                             // The whole style failed: show the old map for this
@@ -1315,6 +1339,23 @@ fun KatydidScreen() {
             // bottom-left corner, where it covered cameras: a photo in
             // Evansville read "4 cameras in view" with one dot visible. It
             // now lives OFF the map, in MapBottomChrome.
+
+            // The compass: only while the map is turned. One tap goes
+            // north-up (following unchanged), the next back to the way you
+            // are going; the choice is the Map direction setting. Flat while
+            // north-up was chosen, so the way back is one tap.
+            if (view == MainView.MAP && newMapEnabled && userLocation != null &&
+                (DriveCamera.compassVisible(mapHeading) || !settings.headingUp)
+            ) {
+                CompassButton(
+                    heading = mapHeading,
+                    onClick = { settings.updateHeadingUp(!settings.headingUp) },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 8.dp, top = 8.dp)
+                        .zIndex(2f),
+                )
+            }
 
             if (view == MainView.MAP) {
             // Stacked so a wide "Location unavailable" pill and the in-view
@@ -1506,7 +1547,13 @@ fun KatydidScreen() {
                 // that was the vc66 answer, and losing locate whenever a warning
                 // is up is not a fix.
                 controls.locate?.let { rect ->
-                    LocateMeButton(onClick = locateMe, modifier = place(rect))
+                    LocateMeButton(
+                        onClick = locateMe,
+                        // The old map follows through osmdroid's own overlay; the
+                        // button state is the new map's.
+                        following = newMapEnabled && follow.following && userLocation != null,
+                        modifier = place(rect),
+                    )
                 }
             }
 
@@ -1921,6 +1968,53 @@ private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
+/** The two TalkBack labels of the location button. */
+object LocateButtonWording {
+    const val FOLLOWING = "Following you. Tap to re-center."
+    const val NOT_FOLLOWING = "Locate me and follow"
+}
+
+/** The compass button's TalkBack labels. */
+object CompassWording {
+    const val TURNED = "Map is turned to the way you are going. Tap for north up."
+    const val NORTH_UP = "Map is north up. Tap to turn it the way you are going."
+}
+
+/**
+ * A small compass: a needle turned by the map's heading on a disc. Shown
+ * while the map is turned (and, flat, while north-up was chosen so the way
+ * back is one tap). Same two palettes as the other map controls.
+ */
+@Composable
+private fun CompassButton(heading: Double, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val night = LocalNightMode.current.enabled
+    val tint = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Tuning.GreenBanner
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = if (night) NightPalette.CONTROL_FILL_NIGHT else Color.White,
+        contentColor = tint,
+        modifier = modifier.semantics {
+            contentDescription = if (DriveCamera.compassVisible(heading)) CompassWording.TURNED else CompassWording.NORTH_UP
+        },
+    ) {
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val r = size.minDimension / 2f
+            drawCircle(color = tint, radius = r * 0.92f, center = c, style = Stroke(width = 1.5.dp.toPx()))
+            // The needle points to north on screen: rotate by minus the heading.
+            rotate(degrees = -heading.toFloat(), pivot = c) {
+                val tip = Offset(c.x, c.y - r * 0.72f)
+                val tail = Offset(c.x, c.y + r * 0.72f)
+                val wing = r * 0.26f
+                val north = Path().apply { moveTo(tip.x, tip.y); lineTo(c.x - wing, c.y); lineTo(c.x + wing, c.y); close() }
+                val south = Path().apply { moveTo(tail.x, tail.y); lineTo(c.x - wing, c.y); lineTo(c.x + wing, c.y); close() }
+                drawPath(north, color = Color(0xFFE5484D))
+                drawPath(south, color = tint.copy(alpha = 0.55f))
+            }
+        }
+    }
+}
+
 /**
  * Tells the user why the map is still showing the whole world.
  *
@@ -2037,19 +2131,22 @@ private fun StatusPill(
 
 /** Small floating "Locate me" control: re-centres and asks for a fresh fix. */
 @Composable
-private fun LocateMeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    // One local, so the fill, the content colour and all eight Canvas strokes
-    // of the crosshair follow the same decision.
-    val tint = if (LocalNightMode.current.enabled) {
-        NightPalette.CONTROL_GLYPH_NIGHT
-    } else {
-        Tuning.GreenBanner
-    }
+private fun LocateMeButton(onClick: () -> Unit, following: Boolean = false, modifier: Modifier = Modifier) {
+    // Two clearly different looks: FOLLOWING is a filled disc (green by day,
+    // the night glyph colour by night) with the crosshair cut out in the
+    // disc colour; NOT following is the outlined crosshair on a plain disc.
+    // One local for the glyph, so all eight Canvas strokes follow it.
+    val night = LocalNightMode.current.enabled
+    val accent = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Tuning.GreenBanner
+    val disc = if (night) NightPalette.CONTROL_FILL_NIGHT else Color.White
+    val tint = if (following) disc else accent
     SmallFloatingActionButton(
         onClick = onClick,
-        containerColor = if (LocalNightMode.current.enabled) NightPalette.CONTROL_FILL_NIGHT else Color.White,
+        containerColor = if (following) accent else disc,
         contentColor = tint,
-        modifier = modifier.semantics { contentDescription = "Locate me" },
+        modifier = modifier.semantics {
+            contentDescription = if (following) LocateButtonWording.FOLLOWING else LocateButtonWording.NOT_FOLLOWING
+        },
     ) {
         // Drawn rather than imported so we add no material-icons-extended dependency.
         Canvas(modifier = Modifier.size(22.dp)) {
@@ -2876,7 +2973,7 @@ private fun MapTopChrome(
             for (kind in MAP_COUNT_KINDS) {
                 val count = perKind[kind] ?: 0
                 CountChip(
-                    label = "${"%,d".format(count)} ${kind.shortLabel}",
+                    label = "${"%,d".format(count)} ${kind.countLabel(count)}",
                     dotColor = lensColorOf(kind),
                     zero = count == 0,
                 )

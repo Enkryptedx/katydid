@@ -65,6 +65,10 @@ object SettingsWording {
     const val MAP_STYLE_OLD = "Old"
     const val MAP_STYLE_LINE = "The new map draws your downloaded states. The old map is the plain one from before; Katydid falls back to it for a session if the new one cannot load."
     const val USING_OLD_FOR_NOW = "Using the old map for now. Tap New to try the new map again."
+    const val MAP_DIRECTION = "Map direction"
+    const val DIRECTION_HEADING = "Way I'm going"
+    const val DIRECTION_NORTH = "North up"
+    const val MAP_DIRECTION_LINE = "While the map follows you and you are moving, it turns so the road ahead points up. The compass button on the map switches this too."
 
     // ---- Units ----
     const val UNITS = "Distances"
@@ -210,6 +214,14 @@ fun SettingsScreen(
                             if (it == 0) onRetryNewMap()
                         },
                         lineColor = if (mapFellBack) Tuning.AmberBanner else null,
+                    )
+                    Divider()
+                    ChoiceRow(
+                        title = SettingsWording.MAP_DIRECTION,
+                        line = SettingsWording.MAP_DIRECTION_LINE,
+                        options = listOf(SettingsWording.DIRECTION_HEADING, SettingsWording.DIRECTION_NORTH),
+                        selected = if (settings.headingUp) 0 else 1,
+                        onSelect = { settings.updateHeadingUp(it == 0) },
                     )
                 }
                 Spacer(Modifier.height(18.dp))

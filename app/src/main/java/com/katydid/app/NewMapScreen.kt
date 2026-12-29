@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Layer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.PropertyValue
 import org.maplibre.android.style.layers.RasterLayer
@@ -167,6 +169,10 @@ object NewMap {
      */
     const val ME_CLAIM_LAYER = "me-claim"
 
+    /** The arrow shown instead of the dot while moving with a known course. */
+    const val ME_ARROW_LAYER = "me-arrow"
+    const val ME_ARROW_IMAGE = "me-arrow-image"
+
     /** Live blue, and the grey used when the fix has gone stale. */
     const val ME_LIVE = "#1F6FEB"
     const val ME_STALE = "#8A9199"
@@ -229,6 +235,7 @@ object NewMap {
         add(ME_ACCURACY_LAYER)
         add(ME_DOT_LAYER)
         add(ME_CLAIM_LAYER)
+        add(ME_ARROW_LAYER)
         add(SAVED_RASTER_LAYER)
         add(SAVED_TINT_LAYER)
     }
@@ -508,6 +515,43 @@ private sealed interface Tapped {
  * accuracy at every zoom, which is the one thing an accuracy indicator must
  * never do.
  */
+/** Writes where the map is to this phone's private prefs. Called on pause and dispose, never per move. */
+internal fun rememberPosition(context: android.content.Context, map: MapLibreMap) {
+    val density = context.resources.displayMetrics.density
+    map.cameraPosition.target?.let { t ->
+        MapStartRule.remember(
+            context,
+            MapCameraPosition(t.latitude, t.longitude, MapZoomScale.osmFromLibre(map.cameraPosition.zoom, density)),
+        )
+    }
+}
+
+/**
+ * The arrow that replaces the dot while moving: a filled chevron pointing
+ * up, white outline so it reads on any road colour. Drawn once, added to
+ * the style as an image, rotated by the fix's bearing with map alignment
+ * so it turns with the map (and so points straight up while heading-up).
+ */
+internal fun meArrowBitmap(density: Float, fill: Int): android.graphics.Bitmap {
+    val px = (Tuning.LOCATION_DOT_RADIUS_DP * 3.2f * density).toInt().coerceAtLeast(24)
+    val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val path = android.graphics.Path().apply {
+        moveTo(px / 2f, px * 0.08f)
+        lineTo(px * 0.88f, px * 0.92f)
+        lineTo(px / 2f, px * 0.70f)
+        lineTo(px * 0.12f, px * 0.92f)
+        close()
+    }
+    val outline = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE; strokeWidth = px * 0.10f; color = android.graphics.Color.WHITE
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    val body = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.FILL; color = fill }
+    c.drawPath(path, outline); c.drawPath(path, body)
+    return bmp
+}
+
 internal fun meGeoJson(fix: Location?): String {
     // Same rule as buildGeoJson: a real writer, never hand-placed quotes.
     val out = StringWriter(2048)
@@ -516,7 +560,10 @@ internal fun meGeoJson(fix: Location?): String {
         if (fix != null) {
             val lat = fix.latitude
             val lon = fix.longitude
-            w.pointFeature(lat, lon) { }
+            w.pointFeature(lat, lon) {
+                it.name("bearing").value(if (fix.hasBearing()) fix.bearing.toDouble() else 0.0)
+                it.name("moving").value(fix.hasBearing() && fix.hasSpeed() && fix.speed >= DriveCamera.MIN_SPEED_MPS)
+            }
             val accuracy = if (fix.hasAccuracy()) fix.accuracy.toDouble() else 0.0
             if (accuracy > 1.0) {
                 val latDeg = accuracy / 111_320.0
@@ -572,7 +619,6 @@ internal fun enabledSum(enabled: Set<CameraKind>): Expression {
  * @param index the parsed camera dataset, or null before it has loaded.
  * @param enabled the kinds currently switched on in the filter row.
  * @param onSelect reports a tapped camera or cluster upward.
- * @param onReadout one line of debug state for the test switch's caption.
  */
 // internal, not public: it takes MapBounds and MapCameraPosition, which are
 // internal to this module. Nothing outside the app composes this map.
@@ -601,8 +647,14 @@ internal fun NewMapScreen(
      * zoom instead of jumping back to the whole United States.
      */
     startCamera: MapCameraPosition?,
+    /** Follow state, owned by the activity so it survives tabs and the screen. */
+    follow: DriveCamera.Follow = DriveCamera.Follow.START,
+    onFollowChange: (DriveCamera.Follow) -> Unit = {},
+    /** The setting: turn the map so the way you are going is up. */
+    headingUp: Boolean = false,
+    /** The heading the map shows now, for the compass button. */
+    onHeadingChange: (Double) -> Unit = {},
     onSelect: (CameraSelection?) -> Unit,
-    onReadout: (String) -> Unit,
     /**
      * How many camera marks (lone pins + cluster bubbles) are drawn in the
      * viewport right now, counted from what MapLibre says it rendered. The
@@ -664,6 +716,12 @@ internal fun NewMapScreen(
     }
     var styleRef by remember { mutableStateOf<Style?>(null) }
 
+    // The heading the map is turned to right now (0 = north up). Session
+    // state: a fresh open starts north-up and turns on the first moving fix.
+    var heading by remember { mutableStateOf(0.0) }
+    val followNow by rememberUpdatedState(follow)
+    val headingUpNow by rememberUpdatedState(headingUp)
+
     /**
      * The dataset the sources on the map were actually built from.
      *
@@ -684,39 +742,9 @@ internal fun NewMapScreen(
      */
     val sourceIndex = remember { mutableStateOf<CameraIndex?>(null) }
 
-    // ---- frame counting -------------------------------------------------
-    //
-    // The v0.5 readout refreshed only when a frame ARRIVED, so a map that had
-    // stopped rendering kept showing its last value - "60 fps" while perfectly
-    // idle. That cannot distinguish a busy map from a frozen one, which is the
-    // exact question idle battery drain turns on. A once-per-second timer
-    // reads and clears the counter instead, so no frames in the last second
-    // reports 0 rather than the stale number.
-    val frameCount = remember { java.util.concurrent.atomic.AtomicInteger(0) }
-    val frameListener = remember {
-        MapView.OnDidFinishRenderingFrameListener { _, _, _ -> frameCount.incrementAndGet() }
-    }
-
-    LaunchedEffect(Unit) {
-        var lastTick = SystemClock.elapsedRealtime()
-        while (true) {
-            delay(1000)
-            val now = SystemClock.elapsedRealtime()
-            val frames = frameCount.getAndSet(0)
-            val elapsed = (now - lastTick).coerceAtLeast(1L)
-            lastTick = now
-            val fps = (frames * 1000.0 / elapsed).roundToInt()
-            val zoom = libreMap?.cameraPosition?.zoom
-            onReadout(
-                buildString {
-                    append("fps ").append(fps)
-                    if (frames == 0) append(" (idle)")
-                    if (zoom != null) append("  z").append(String.format("%.1f", zoom))
-                    append("  ").append(index?.size ?: 0).append(" cameras")
-                },
-            )
-        }
-    }
+    // (The per-second fps readout that lived here is gone with the test
+    // line it fed: a one-second timer formatting a string for nothing is
+    // exactly the kind of idle work item 3 is about.)
 
     // ---- full lifecycle --------------------------------------------------
     //
@@ -730,13 +758,17 @@ internal fun NewMapScreen(
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    // The app is going to the background: this is when the
+                    // position is remembered (on this phone only).
+                    libreMap?.let { rememberPosition(context, it) }
+                    mapView.onPause()
+                }
                 Lifecycle.Event.ON_STOP -> mapView.onStop()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        mapView.addOnDidFinishRenderingFrameListener(frameListener)
         // The dot count is read from what was RENDERED, and the camera-idle
         // listener fires before the tiles have landed - so a freshly opened
         // map said "6 cameras in view" with no dot count while four marks were
@@ -752,8 +784,9 @@ internal fun NewMapScreen(
         }
         mapView.addOnDidFailLoadingMapListener(failureListener)
         onDispose {
+            // The map is closing (tab switch, style swap, release): remember where it was.
+            libreMap?.let { rememberPosition(context, it) }
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.removeOnDidFinishRenderingFrameListener(frameListener)
             mapView.removeOnDidBecomeIdleListener(idleListener)
             mapView.removeOnDidFailLoadingMapListener(failureListener)
             mapView.onPause()
@@ -798,8 +831,17 @@ internal fun NewMapScreen(
                 map.addOnCameraMoveStartedListener { reason ->
                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                         startState = startState.copy(userMoved = true)
+                        // A drag is the user taking the map: stop following.
+                        if (followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))
                     }
                 }
+
+                // No logo and no attribution button on the map: they sat on
+                // camera bubbles. The credit line under the map carries the
+                // same names, always visible.
+                map.uiSettings.isLogoEnabled = false
+                map.uiSettings.isAttributionEnabled = false
+                map.uiSettings.isCompassEnabled = false
 
                 // ROTATION AND TILT OFF, so the published rectangle is the
                 // truth.
@@ -826,14 +868,27 @@ internal fun NewMapScreen(
                 // every frame: the count is quantised by zoom step anyway, and
                 // recomputing over 198k points mid-pinch would be wasted work.
                 fun publish() {
-                    val region = map.projection.visibleRegion.latLngBounds
+                    // ignorePadding = true: the padded strip (under the control
+                    // column, above the arrow) is still on screen, and what is
+                    // on screen is what "in view" means.
+                    val visible = map.projection.getVisibleRegion(true)
+                    val region = visible.latLngBounds
                     val position = map.cameraPosition
-                    // Published on the OSMDROID scale. Every threshold in the
-                    // app - STREET_ZOOM, needsSave, the cluster cell step -
-                    // is calibrated in it, so handing over a raw MapLibre
-                    // zoom shifts all of them by log2(2 * density): about 2.4
-                    // levels on a Pixel.
                     val osmZoom = MapZoomScale.osmFromLibre(position.zoom, density)
+                    // Turned map: the box is bigger than the screen, so hand
+                    // over the real corners as well.
+                    val fl = visible.farLeft; val fr = visible.farRight; val nr = visible.nearRight; val nl = visible.nearLeft
+                    val quad = if (DriveCamera.normalize(position.bearing) != 0.0 && fl != null && fr != null && nr != null && nl != null) {
+                        ViewQuad.of(
+                            fl.latitude to fl.longitude,
+                            fr.latitude to fr.longitude,
+                            nr.latitude to nr.longitude,
+                            nl.latitude to nl.longitude,
+                        )
+                    } else {
+                        null
+                    }
+                    onHeadingChange(DriveCamera.normalize(position.bearing))
                     onBounds(
                         MapBounds(
                             south = region.latitudeSouth,
@@ -841,6 +896,7 @@ internal fun NewMapScreen(
                             west = region.longitudeWest,
                             east = region.longitudeEast,
                             zoom = osmZoom,
+                            quad = quad,
                         ),
                     )
                     onCamera(
@@ -854,14 +910,10 @@ internal fun NewMapScreen(
                 map.addOnCameraIdleListener {
                     publish()
                     onDotsDrawn(countDrawnDots(map))
-                    // Remembered on this phone only, so the map can open here
-                    // next time when there is no fix to open on.
-                    map.cameraPosition.target?.let { t ->
-                        MapStartRule.remember(
-                            context,
-                            MapCameraPosition(t.latitude, t.longitude, MapZoomScale.osmFromLibre(map.cameraPosition.zoom, density)),
-                        )
-                    }
+                    // No disk write here: while following, idle fires every
+                    // couple of seconds for half an hour. The position is
+                    // saved when the map goes away or the app goes to the
+                    // background - see the lifecycle observer.
                 }
                 // Once at startup: an idle listener does not fire until the
                 // camera actually moves, so without this the first viewport is
@@ -876,6 +928,9 @@ internal fun NewMapScreen(
                     val screen = map.projection.toScreenLocation(point)
                     // Read at TAP time, not at registration time.
                     val hit = cameraAt(map, screen, slopPx, sourceIndex.value)
+                    // A tap on a camera or a bubble is the user looking at
+                    // something else: stop following.
+                    if (hit != null && followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))
                     when (hit) {
                         is Tapped.Single -> onSelect(hit.selection)
                         is Tapped.Cluster -> {
@@ -985,7 +1040,23 @@ internal fun NewMapScreen(
                         if (night) "#2A1013" else "#FFFFFF",
                     ),
                     PropertyFactory.circleStrokeWidth(Tuning.LOCATION_DOT_OUTLINE_DP),
-                ).withFilter(Expression.not(Expression.has("ring"))),
+                ).withFilter(Expression.all(Expression.not(Expression.has("ring")), Expression.neq(Expression.get("moving"), true))),
+                NewMap.PLACES_LAYER,
+            )
+            // The arrow: same point, shown only while moving with a course
+            // (the dot is hidden then). icon-rotate is the GPS bearing and
+            // the alignment is MAP, so it turns with the map - straight up
+            // while heading-up, pointing the way you are going when north-up.
+            style.addImage(NewMap.ME_ARROW_IMAGE, meArrowBitmap(context.resources.displayMetrics.density, android.graphics.Color.parseColor(if (night) NewMap.ME_LIVE_NIGHT else NewMap.ME_LIVE)))
+            style.addLayerBelow(
+                SymbolLayer(NewMap.ME_ARROW_LAYER, NewMap.ME_SOURCE).withProperties(
+                    PropertyFactory.iconImage(NewMap.ME_ARROW_IMAGE),
+                    PropertyFactory.iconRotate(Expression.toNumber(Expression.get("bearing"))),
+                    PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconOpacity(if (night) NewMap.NIGHT_PIN_OPACITY else 1f),
+                ).withFilter(Expression.all(Expression.not(Expression.has("ring")), Expression.eq(Expression.get("moving"), true))),
                 NewMap.PLACES_LAYER,
             )
             // Placement runs in layer order, so the claim must sit BELOW
@@ -1026,44 +1097,90 @@ internal fun NewMapScreen(
             PropertyFactory.circleColor(tint),
             PropertyFactory.circleOpacity(if (night) NewMap.NIGHT_PIN_OPACITY else 1f),
         )
+        // A stale fix is never followed and must not look like a live one:
+        // the arrow gives way to the (grey) dot.
+        (style.getLayer(NewMap.ME_ARROW_LAYER) as? SymbolLayer)?.setProperties(
+            PropertyFactory.visibility(if (stale) Property.NONE else Property.VISIBLE),
+        )
+        (style.getLayer(NewMap.ME_DOT_LAYER) as? CircleLayer)?.setFilter(
+            if (stale) Expression.not(Expression.has("ring"))
+            else Expression.all(Expression.not(Expression.has("ring")), Expression.neq(Expression.get("moving"), true)),
+        )
         (style.getLayer(NewMap.ME_ACCURACY_LAYER) as? FillLayer)
             ?.setProperties(PropertyFactory.fillColor(tint))
     }
 
-    fun centreOn(map: MapLibreMap, fix: Location) {
+    /**
+     * One eased move to the fix. Zoom: street zoom the first time (or when
+     * the location button was tapped), the current zoom after that. Bearing:
+     * whatever [DriveCamera.headingFor] says, turned the short way round.
+     * While heading-up the camera target sits in the lower third (top
+     * padding), so the road ahead fills the screen; north-up keeps the dot
+     * in the middle. The right padding keeps it clear of the buttons either way.
+     */
+    fun moveTo(map: MapLibreMap, fix: Location, firstTime: Boolean) {
         val density = context.resources.displayMetrics.density
-        map.animateCamera(
-            CameraUpdateFactory.newLatLngZoom(
-                LatLng(fix.latitude, fix.longitude),
-                MapZoomScale.libreFromOsm(Tuning.RECENTER_ZOOM, density),
+        val course = DriveCamera.Course(
+            speedMps = if (fix.hasSpeed()) fix.speed else 0f,
+            bearingDeg = if (fix.hasBearing()) fix.bearing else null,
+            hasBearing = fix.hasBearing(),
+        )
+        val wanted = DriveCamera.headingFor(course, headingUpNow, heading)
+        heading = wanted
+        val right = (MapControlLayout.CONTROL_COLUMN_DP * density).toInt()
+        val top = if (headingUpNow) (mapView.height * DriveCamera.HEADING_UP_TOP_PADDING).toInt() else 0
+        map.setPadding(0, top, right, 0)
+        val zoom = if (firstTime) MapZoomScale.libreFromOsm(Tuning.RECENTER_ZOOM, density) else map.cameraPosition.zoom
+        map.easeCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(LatLng(fix.latitude, fix.longitude))
+                    .zoom(zoom)
+                    .bearing(DriveCamera.easeTargetBearing(map.cameraPosition.bearing, wanted))
+                    .tilt(0.0)
+                    .build(),
             ),
+            DriveCamera.EASE_MS,
         )
         startState = startState.copy(centredOnce = true, locatePending = false)
     }
 
-    // Locate button: re-centre on the current fix, same as the old map. If
-    // there is no fix yet, remember that it was asked for and go there when
-    // the fix arrives (the effect below), instead of doing nothing.
+    // The location button: follow again and go there now. With no fix yet,
+    // remember that it was asked for; the follow effect below goes there
+    // when the fix arrives.
     LaunchedEffect(locateRequest) {
         if (locateRequest == 0) return@LaunchedEffect
+        onFollowChange(DriveCamera.onLocateTap(followNow))
         val fix = userLocation
         val map = libreMap
         if (fix == null || map == null) {
             startState = startState.copy(locatePending = true)
             return@LaunchedEffect
         }
-        centreOn(map, fix)
+        moveTo(map, fix, firstTime = true)
     }
 
-    // The first fix - last known or fresh - centres the map once at street
-    // zoom, like the old map's runOnFirstFix, unless the user has already
-    // moved it. Re-runs on every fix so a LATE fix is caught; MapStartRule
-    // decides, and after the first centre it always says STAY.
-    LaunchedEffect(userLocation, libreMap) {
+    // FOLLOWING. Every fresh fix moves the camera while following is on;
+    // never a stale one, and never after the user dragged (following is off
+    // then, until the button). The first move is at street zoom, like the
+    // old map's runOnFirstFix; later moves keep the zoom the user chose.
+    LaunchedEffect(userLocation, libreMap, follow.following, headingUp) {
         val fix = userLocation ?: return@LaunchedEffect
         val map = libreMap ?: return@LaunchedEffect
-        if (MapStartRule.onFix(startState.copy(hasFix = true)) == MapStartRule.Action.CENTRE_ON_FIX) {
-            centreOn(map, fix)
+        val age = fixAgeMs ?: 0L
+        if (!DriveCamera.mayMove(follow, age, Tuning.FIX_STALE_AFTER_MS)) return@LaunchedEffect
+        moveTo(map, fix, firstTime = startState.locatePending || !startState.centredOnce)
+    }
+
+    // North-up chosen while turned: ease back to 0 and drop the top padding
+    // (the dot returns to the middle) without waiting for the next fix.
+    LaunchedEffect(headingUp, libreMap) {
+        val map = libreMap ?: return@LaunchedEffect
+        if (!headingUp && heading != 0.0) {
+            heading = 0.0
+            val density = context.resources.displayMetrics.density
+            map.setPadding(0, 0, (MapControlLayout.CONTROL_COLUMN_DP * density).toInt(), 0)
+            map.easeCamera(CameraUpdateFactory.bearingTo(DriveCamera.easeTargetBearing(map.cameraPosition.bearing, 0.0)), DriveCamera.EASE_MS)
         }
     }
 
@@ -1071,18 +1188,12 @@ internal fun NewMapScreen(
     DisposableEffect(libreMap, zoomControls) {
         val map = libreMap
         if (map != null) {
-            // A tap on + or - is the user moving the map, as much as a drag
-            // is: after it, no fix may pull the map away. These go through
-            // animateCamera (REASON_API_ANIMATION), so the gesture listener
-            // would not see them; mark it here.
-            zoomControls.zoomIn = {
-                startState = startState.copy(userMoved = true)
-                map.animateCamera(CameraUpdateFactory.zoomIn())
-            }
-            zoomControls.zoomOut = {
-                startState = startState.copy(userMoved = true)
-                map.animateCamera(CameraUpdateFactory.zoomOut())
-            }
+            // + and - zoom around the camera target - the dot, while
+            // following - and do NOT stop following (DriveCamera.onZoomButton).
+            // They go through animateCamera (REASON_API_ANIMATION), so the
+            // gesture listener never sees them either.
+            zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }
+            zoomControls.zoomOut = { map.animateCamera(CameraUpdateFactory.zoomOut()) }
         }
         onDispose {
             // Cleared so a stale lambda cannot drive a destroyed map after a
