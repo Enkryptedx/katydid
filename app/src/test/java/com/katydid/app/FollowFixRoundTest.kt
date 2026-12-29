@@ -112,11 +112,14 @@ class FollowFixRoundTest {
             assertFalse("Champaign IL, inside the box's west edge", idx.hasTileAt(40.1164, -88.0, 14))
             val tmp = java.nio.file.Files.createTempDirectory("maps").toFile()
             java.nio.file.Files.createSymbolicLink(File(tmp, "IN-20261228.pmtiles").toPath(), real.toPath())
-            val store = StateMapStore(tmp)
+            val store = StateMapStore(tmp) {
+                StateOutlines.parse(java.io.File("src/main/assets/state-outlines.bin").readBytes())
+            }
             assertEquals("IN", store.coveringState(39.8434, -86.3950))
             assertNull(store.coveringState(38.2527, -85.7585))
             assertFalse(store.covers(38.2527, -85.7585))
             // Louisville: Kentucky is published and not installed -> offer it.
+            // Louisville: the real Kentucky shape, not Indiana's box reaching over the river.
             assertEquals("KY", store.offerFor(38.2527, -85.7585)!!.code)
             assertNull(store.offerFor(39.8434, -86.3950))   // Indiana installed: nothing to offer
         } else {
@@ -130,7 +133,7 @@ class FollowFixRoundTest {
             File(tmp, "IN-20261228.pmtiles").writeBytes(b)
             assertFalse(StateMapStore(tmp).covers(39.84, -86.39))
         }
-        assertNotNull(StateMapCatalog.boundsOf("KY")); assertNotNull(StateMapCatalog.boundsOf("IN"))
+        // The rough per-state boxes are gone: the offer uses the real shapes now (StateOutlinesTest).
         assertEquals("Get the Kentucky map", SavePromptWording.getState("Kentucky"))
         assertTrue(src("MainActivity.kt").contains("offerState = stateOffer?.name"))
         assertTrue(src("MainActivity.kt").contains("if (stateOffer != null) view = MainView.STATE_MAPS else offlineOpen = true"))

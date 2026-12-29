@@ -119,17 +119,6 @@ object StateMapCatalog {
     /** The current download for a state. */
     fun entry(code: String): StateMapEntry? = byCode[code]
 
-    /**
-     * Rough published extent per state [minLon, minLat, maxLon, maxLat], for
-     * offering the right state where no installed one has streets. Same
-     * boxes the build tool clips to; a point inside is a point that state's
-     * archive covers at street zoom.
-     */
-    fun boundsOf(code: String): DoubleArray? = when (code) {
-        "IN" -> doubleArrayOf(-88.10, 37.77, -84.78, 41.76)
-        "KY" -> doubleArrayOf(-89.57, 36.50, -81.96, 39.15)
-        else -> null
-    }
 
     fun isAvailable(code: String): Boolean = code in byCode
 

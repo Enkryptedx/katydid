@@ -28,9 +28,19 @@ import java.security.MessageDigest
  * exactly as it was. Nothing here deletes a verified map except [delete],
  * which only the user's own Delete reaches.
  */
-class StateMapStore(private val dir: File) {
+class StateMapStore(
+    private val dir: File,
+    /**
+     * The real state shapes, for [offerFor]. A supplier rather than a value
+     * so parsing the asset is lazy and a test can hand over the same file.
+     */
+    private val outlines: () -> StateOutlines? = { null },
+) {
 
-    constructor(context: Context) : this(File(context.noBackupFilesDir, DIR_NAME))
+    constructor(context: Context) : this(
+        File(context.noBackupFilesDir, DIR_NAME),
+        { StateOutlines.load(context) },
+    )
 
     init {
         dir.mkdirs()
@@ -184,10 +194,14 @@ class StateMapStore(private val dir: File) {
      * does: the "Get the Kentucky map" offer. Null when none is published
      * there or the covering state is already installed.
      */
-    fun offerFor(lat: Double, lon: Double): StateMapEntry? =
-        StateMapCatalog.available.firstOrNull { e ->
-            e.code !in installedCodes() && StateMapCatalog.boundsOf(e.code)?.let { b -> lat in b[1]..b[3] && lon in b[0]..b[2] } == true
-        }
+    fun offerFor(lat: Double, lon: Double): StateMapEntry? {
+        // The REAL shape, not a box: boxes overlap at every state line, so
+        // Cincinnati was offered Kentucky and Kansas City was offered
+        // whichever of the two came first in the catalog.
+        val code = outlines()?.stateAt(lat, lon) ?: return null
+        if (code in installedCodes()) return null
+        return StateMapCatalog.entry(code)
+    }
 
     private val boundsCache = java.util.concurrent.ConcurrentHashMap<String, DoubleArray>()
     private val indexCache = java.util.concurrent.ConcurrentHashMap<String, PmTilesIndex>()
