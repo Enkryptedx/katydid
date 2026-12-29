@@ -263,7 +263,7 @@ internal class MapZoomControls {
  * states that do not exist, and somebody eventually writes the code that gets
  * there.
  */
-internal enum class MainView { MAP, NEARBY, FOLLOWING }
+internal enum class MainView { MAP, NEARBY, FOLLOWING, STATE_MAPS }
 
 /**
  * Where system Back lands from Following: the tab the user came from, never
@@ -271,7 +271,7 @@ internal enum class MainView { MAP, NEARBY, FOLLOWING }
  * Pure, so the rule is tested.
  */
 internal fun backTargetFrom(lastTab: MainView): MainView =
-    if (lastTab == MainView.FOLLOWING) MainView.MAP else lastTab
+    if (lastTab == MainView.FOLLOWING || lastTab == MainView.STATE_MAPS) MainView.MAP else lastTab
 
 /**
  * The darkening filter applied to the old map's tiles at night.
@@ -591,7 +591,7 @@ fun KatydidScreen() {
     // the target: see backTargetFrom.
     var lastTab by remember { mutableStateOf(MainView.MAP) }
     LaunchedEffect(view) {
-        if (view != MainView.FOLLOWING) lastTab = view
+        if (view != MainView.FOLLOWING && view != MainView.STATE_MAPS) lastTab = view
     }
 
     // Night mode, read from the ambient state that KatydidNightModeHost owns.
@@ -1066,7 +1066,7 @@ fun KatydidScreen() {
 
     // Back from Following returns to the last tab. Never closes the app from
     // a Following screen; the Locate handler above takes precedence.
-    BackHandler(enabled = view == MainView.FOLLOWING && locateTarget == null) {
+    BackHandler(enabled = (view == MainView.FOLLOWING || view == MainView.STATE_MAPS) && locateTarget == null) {
         view = backTargetFrom(lastTab)
     }
 
@@ -1696,6 +1696,17 @@ fun KatydidScreen() {
                 )
             }
 
+            if (view == MainView.STATE_MAPS) {
+                StateMapsScreen(
+                    state = stateMaps,
+                    onBack = { view = MainView.MAP },
+                    onOpenScan = { view = MainView.NEARBY },
+                    onOpenMap = { view = MainView.MAP },
+                    onOpenFollowing = { view = MainView.FOLLOWING },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             if (view == MainView.FOLLOWING) {
                 FollowMePanel(
                     state = followMe.state,
@@ -1741,6 +1752,7 @@ fun KatydidScreen() {
         if (view == MainView.MAP) {
             MapBottomChrome(
                 onSaveArea = { offlineOpen = true },
+                onStateMaps = { view = MainView.STATE_MAPS },
                 modifier = Modifier
                     .zIndex(3f)
                     .nightVisionOverlay(stealth),
@@ -2900,6 +2912,7 @@ private fun MapTopChrome(
 @Composable
 private fun MapBottomChrome(
     onSaveArea: () -> Unit,
+    onStateMaps: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -2938,6 +2951,9 @@ private fun MapBottomChrome(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(10.dp))
+        // Two different things, two buttons with two names: "Save this area"
+        // keeps the few streets on screen; "State maps" opens its own screen
+        // for a whole state. They were one panel and got mixed up.
         Row(modifier = Modifier.fillMaxWidth()) {
             KatydidGhostButton(
                 label = "Save this area",
@@ -2945,6 +2961,14 @@ private fun MapBottomChrome(
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(9.dp))
+            KatydidGhostButton(
+                label = "State maps",
+                onClick = onStateMaps,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
             KatydidPrimaryButton(
                 label = "Add a camera",
                 icon = R.drawable.ic_pin_plus,

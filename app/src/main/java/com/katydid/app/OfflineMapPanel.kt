@@ -249,10 +249,16 @@ fun OfflineMapPanel(
 
         Spacer(Modifier.height(8.dp))
 
-        // Whole-state maps first: once a state is on the phone, saving an
-        // area inside it is redundant, so the bigger option leads.
-        stateMaps?.let { maps ->
-            StateMapsSection(state = maps)
+        // Whole-state maps have their own screen now (Map -> State maps). They
+        // used to be a section at the top of this panel and the two were
+        // mistaken for each other; one line points the way and nothing more.
+        stateMaps?.let { _ ->
+            Text(
+                text = "Looking for a whole state? Use \u201cState maps\u201d under the map.",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
             Spacer(Modifier.height(10.dp))
         }
 
