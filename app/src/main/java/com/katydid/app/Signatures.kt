@@ -884,7 +884,7 @@ object Signatures {
         add(
             SignatureTables.OUI_VIEVU, "Possible body camera (VIEVU)", "VIEVU",
             SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
-            caveat = ". VIEVU made police body cameras only, so little else " +
+            caveat = ". VIEVU made body cameras, mostly for police, so little else " +
                 "carries this prefix; it could still be a spare unit, a dock " +
                 "or a camera in storage rather than one recording you.",
         )
@@ -909,7 +909,7 @@ object Signatures {
                 "could also be a dock, a spare unit or a parked patrol car " +
                 "rather than a camera pointed at you. This is a 28-bit " +
                 "assignment: the three bytes above it belong to IEEE and are " +
-                "shared with hundreds of unrelated firms, so only the full " +
+                "shared with other companies, so only the full " +
                 "block counts as a match.",
         )
         add(
