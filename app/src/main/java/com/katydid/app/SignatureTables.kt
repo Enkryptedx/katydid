@@ -57,6 +57,11 @@ internal object SignatureTables {
         0x060C to "Vuzix Corporation",
     )
 
+    /** Bluetooth SIG company IDs: yardarm. */
+    val SIG_YARDARM: Map<Int, String> = mapOf(
+        0x025F to "Yardarm Technologies",
+    )
+
     /** Bluetooth SIG company IDs: zebra. */
     val SIG_ZEBRA: Map<Int, String> = mapOf(
         0x01F1 to "Zebra Technologies Corporation",
@@ -87,15 +92,26 @@ internal object SignatureTables {
     val OUI_HOME_CAMERA: Set<String> = setOf(
         "00337A", "00651E", "00B463", "105A17", "10D561", "1869D8",
         "187F88", "18DE50", "1C90FF", "20F1B2", "242BD6", "2C1DBB",
-        "2CAA8E", "2CB471", "30487D", "343EA4", "381F8D", "382CE5",
-        "38A5C9", "3C0B59", "4CA919", "508A06", "508BB9", "50E467",
-        "54E019", "5C475E", "649A63", "68572D", "708976", "7C78B2",
-        "7CF666", "80482C", "80647C", "84E342", "90486C", "9C7613",
-        "9C8ECD", "A06032", "A09208", "A88055", "A8AB18", "A8DDBC",
-        "AC9FC3", "ACF878", "B8060D", "BC351E", "C0F853", "C482E1",
-        "C4DBAD", "CC3BFB", "CC8CBF", "D032E7", "D03F27", "D082E8",
-        "D082EB", "D4A651", "D81F12", "D8C80C", "D8D668", "D8FC92",
-        "E4AEE4", "F0C88B", "F8172D", "FC3CD7", "FC671F",
+        "2CAA8E", "2CB471", "30487D", "343EA4", "3446632", "381F8D",
+        "382CE5", "38A5C9", "3C0B59", "4CA919", "508A06", "508BB9",
+        "50E467", "54E019", "5C475E", "649A63", "68572D", "708976",
+        "7C78B2", "7CF666", "80482C", "80647C", "84E342", "90486C",
+        "9C7613", "9C8ECD", "A06032", "A09208", "A4DA222", "A88055",
+        "A8AB18", "A8DDBC", "AC9FC3", "ACF878", "B8060D", "BC351E",
+        "C0F853", "C482E1", "C4DBAD", "CC3BFB", "CC8CBF", "D032E7",
+        "D03F27", "D082E8", "D082EB", "D4A651", "D81F12", "D8C80C",
+        "D8D668", "D8FC92", "E4AEE4", "F0C88B", "F8172D", "FC3CD7",
+        "FC671F",
+    )
+
+    /** IEEE OUI prefixes: icop (ICOP Digital). */
+    val OUI_ICOP: Set<String> = setOf(
+        "001BBE",
+    )
+
+    /** IEEE OUI prefixes: l3_mobilevision (L-3 Communications Mobile-Vision, Inc.). */
+    val OUI_L3_MOBILEVISION: Set<String> = setOf(
+        "3873EA0",
     )
 
     /** IEEE OUI prefixes: meta (Meta Platforms, Inc.). */
@@ -109,6 +125,16 @@ internal object SignatureTables {
     val OUI_MOTOROLA_SOLUTIONS: Set<String> = setOf(
         "00047D", "001885", "001F92", "10746F", "4CCC34", "9C862B",
         "B8E28C",
+    )
+
+    /** IEEE OUI prefixes: utility_bodycam (Utility, Inc). */
+    val OUI_UTILITY_BODYCAM: Set<String> = setOf(
+        "0009BC", "0016ED",
+    )
+
+    /** IEEE OUI prefixes: vievu (VIEVU). */
+    val OUI_VIEVU: Set<String> = setOf(
+        "FC019E",
     )
 
     /** IEEE OUI prefixes: vuzix (Vuzix / Lenovo, Vuzix Corporation). */

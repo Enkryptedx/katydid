@@ -84,6 +84,12 @@ OUI_GROUPS = {
     "axon": [r"^Axon Enterprise", r"^TASER"],
     # Other body-camera vendors whose registered name is unambiguous.
     "bodycam_other": [r"^Digital Ally", r"^WatchGuard Video"],
+    # Body and in-car camera makers, one group each so the card can name the
+    # maker it actually matched rather than a list of four.
+    "vievu": [r"^VIEVU"],
+    "utility_bodycam": [r"^Utility, Inc"],
+    "icop": [r"^ICOP Digital"],
+    "l3_mobilevision": [r"^L-3 Communications Mobile-Vision"],
     # Public-safety radio and in-car systems.
     "motorola_solutions": [r"^Motorola Solutions", r"^MOTOROLA SOLUTIONS"],
     # Harris Corporation pre-dates the 2019 L3Harris merger. Deliberately NOT
@@ -114,6 +120,9 @@ OUI_GROUPS = {
 # Bluetooth SIG company identifiers, matched on the SIG's own name field.
 SIG_GROUPS = {
     "axon": [r"^TASER International"],
+    # A holster sensor reports a drawn weapon. Yardarm is the only registered
+    # maker of one; the ID says who registered it, never that a gun was drawn.
+    "yardarm": [r"^Yardarm"],
     "motorola_solutions": [r"^Motorola Solutions$"],
     "zebra": [r"^Zebra Technologies"],
     "brother": [r"^Brother Industries"],
@@ -238,7 +247,11 @@ def main() -> int:
     log(f"SIG entries: {len(sig)}   OUI rows: {len(oui)}   mirror entries: {len(mirror)}")
 
     sig_hits = match_groups(sig, SIG_GROUPS, 0, 1)
-    oui_hits = match_groups(oui, OUI_GROUPS, 0, 1)
+    # Groups are matched against ALL THREE registries, so a maker that owns a
+    # 28- or 36-bit block is found under its own full-length assignment rather
+    # than being missed or, worse, matched on a shared container.
+    oui_all = oui + load_csv_registry("mam.csv", 2_000) + load_csv_registry("oui36.csv", 2_000)
+    oui_hits = match_groups(oui_all, OUI_GROUPS, 0, 1)
 
     log("")
     log("=== Bluetooth SIG company IDs ===")

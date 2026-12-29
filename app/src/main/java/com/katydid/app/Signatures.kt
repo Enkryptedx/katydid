@@ -188,6 +188,28 @@ object Signatures {
             )
         }
 
+        // ---- Gun holster sensor -------------------------------------------
+        // Yardarm is the only registered maker of a holster sensor, so the ID
+        // narrows the product unusually well. It still names the registrant
+        // rather than the product, and says nothing about a drawn weapon.
+        for ((id, registrant) in SignatureTables.SIG_YARDARM) {
+            put(
+                id,
+                SignatureMatch(
+                    label = SignatureCategory.HOLSTER_SENSOR.label,
+                    evidence = "Bluetooth company ID 0x${hex4(id)} \u2014 $registrant. " +
+                        "Yardarm makes holster sensors that report when a handgun is " +
+                        "drawn. The identifier names who registered it, not what the " +
+                        "device is doing: it does not mean a weapon has been drawn. " +
+                        "It could also be one of their fleet-telematics units.",
+                    surveillance = true,
+                    bestEffort = true,
+                    category = SignatureCategory.HOLSTER_SENSOR,
+                    tier = ConfidenceTier.STRONG,
+                ),
+            )
+        }
+
         // ---- Public-safety vendor gear ------------------------------------
         // Weak on purpose. The same ID covers the commercial two-way radios
         // carried by construction crews, event staff and hotel porters.
@@ -858,6 +880,37 @@ object Signatures {
             SignatureTables.OUI_BODYCAM_OTHER, "Body / in-car camera",
             "a body and in-car video vendor (Digital Ally / WatchGuard Video)",
             SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
+        )
+        add(
+            SignatureTables.OUI_VIEVU, "Possible body camera (VIEVU)", "VIEVU",
+            SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
+            caveat = ". VIEVU made police body cameras only, so little else " +
+                "carries this prefix; it could still be a spare unit, a dock " +
+                "or a camera in storage rather than one recording you.",
+        )
+        add(
+            SignatureTables.OUI_UTILITY_BODYCAM, "Possible body or in-car camera (Utility)",
+            "Utility, Inc", SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
+            caveat = ". Utility makes the BodyWorn camera and Rocket in-car " +
+                "system; the same prefix covers their in-vehicle routers and " +
+                "docks, so it may be a parked patrol car rather than a camera.",
+        )
+        add(
+            SignatureTables.OUI_ICOP, "Possible in-car camera (ICOP Digital)", "ICOP Digital",
+            SignatureCategory.BODY_CAMERA, ConfidenceTier.STRONG,
+            caveat = ". ICOP made in-car video for police; the company is long " +
+                "gone, so a match is likely older equipment still in service.",
+        )
+        add(
+            SignatureTables.OUI_L3_MOBILEVISION, "Possible in-car camera (L-3 Mobile-Vision)",
+            "L-3 Communications Mobile-Vision, Inc.", SignatureCategory.BODY_CAMERA,
+            ConfidenceTier.STRONG,
+            caveat = ". Mobile-Vision makes in-car video systems for police. It " +
+                "could also be a dock, a spare unit or a parked patrol car " +
+                "rather than a camera pointed at you. This is a 28-bit " +
+                "assignment: the three bytes above it belong to IEEE and are " +
+                "shared with hundreds of unrelated firms, so only the full " +
+                "block counts as a match.",
         )
         add(
             SignatureTables.OUI_MOTOROLA_SOLUTIONS, "Public-safety vendor gear",

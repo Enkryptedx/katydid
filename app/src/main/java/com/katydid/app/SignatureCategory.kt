@@ -108,6 +108,24 @@ enum class SignatureCategory(
     ),
 
     /**
+     * A sensor that reports when a handgun leaves its holster.
+     *
+     * Alerts, for the same reason a body camera does: if one is within
+     * Bluetooth range, the wearer is almost certainly on duty beside you.
+     *
+     * What the match can and cannot say: Yardarm is the only registered maker
+     * of a holster sensor, so the company ID narrows the product unusually
+     * well - but it names whoever REGISTERED the identifier, and it says
+     * nothing whatever about whether a weapon has been drawn. The card says
+     * so in those words.
+     */
+    HOLSTER_SENSOR(
+        label = "Possible gun holster sensor",
+        shortLabel = "holster sensors",
+        alerts = true,
+    ),
+
+    /**
      * Public-safety radio and vehicle gear.
      *
      * Informational, not an alert, and weak on purpose. Motorola Solutions is
