@@ -67,16 +67,27 @@ class StateMapDownloader(
             metered = net.metered,
             allowMetered = allowMetered,
         )
+        // None of these three has touched the file, so none of them may
+        // delete it: tapping Resume with no signal used to throw away a
+        // half-finished map. keepPartial is explicit on each so a later edit
+        // cannot drop it by taking the default.
         when (check) {
-            is StateMapPolicy.StartCheck.Offline -> return@withContext fail(entry, "No internet connection.", onStatus)
+            is StateMapPolicy.StartCheck.Offline ->
+                return@withContext fail(entry, "No internet connection.", onStatus, keepPartial = true)
             is StateMapPolicy.StartCheck.MeteredNetwork ->
-                return@withContext fail(entry, "Waiting for WiFi. This download is ${StateMapCatalog.sizeLabel(entry.sizeBytes)}.", onStatus)
+                return@withContext fail(
+                    entry,
+                    "Waiting for WiFi. This download is ${StateMapCatalog.sizeLabel(entry.sizeBytes)}.",
+                    onStatus,
+                    keepPartial = true,
+                )
             is StateMapPolicy.StartCheck.NotEnoughSpace ->
                 return@withContext fail(
                     entry,
                     "Not enough free space: needs ${StateMapCatalog.sizeLabel(check.neededBytes)}, " +
                         "${StateMapCatalog.sizeLabel(check.freeBytes)} free.",
                     onStatus,
+                    keepPartial = true,
                 )
             StateMapPolicy.StartCheck.Ok -> Unit
         }
@@ -233,10 +244,14 @@ class StateMapsState internal constructor(
             val current = status[entry.code]
             // Do not stamp over a live transfer.
             if (current is StateMapStatus.Downloading || current is StateMapStatus.Verifying) continue
+            val partial = store.partialBytes(entry)
             status[entry.code] = when {
                 store.isInstalled(entry) -> StateMapStatus.Installed
-                store.partialBytes(entry) > 0L ->
-                    StateMapStatus.Paused(store.partialBytes(entry), entry.sizeBytes, "Resume")
+                // A refused start (offline, metered, no space) keeps its part;
+                // the row says why AND how much is kept, and offers Resume.
+                partial > 0L && current is StateMapStatus.Failed ->
+                    StateMapStatus.Paused(partial, entry.sizeBytes, current.reason)
+                partial > 0L -> StateMapStatus.Paused(partial, entry.sizeBytes, "Resume")
                 current is StateMapStatus.Failed -> current
                 else -> StateMapStatus.NotInstalled
             }

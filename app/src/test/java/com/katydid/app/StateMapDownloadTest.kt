@@ -207,6 +207,44 @@ class StateMapDownloadTest {
         assertTrue(rangesSeen.isEmpty())
     }
 
+    // ---- a refused start never costs the partial -----------------------------
+
+    private fun storeWithPartial(): Pair<StateMapStore, Long> {
+        val store = StateMapStore(tmp.newFolder("maps"))
+        val kept = 123_456L
+        store.partFile(entry()).writeBytes(ByteArray(kept.toInt()) { 1 })
+        return store to kept
+    }
+
+    @Test
+    fun `offline keeps the partial`() = runBlocking {
+        val (store, kept) = storeWithPartial()
+        val result = downloader(store, online = false).download(entry(), allowMetered = false) {}
+        assertTrue(result is StateMapStatus.Failed)
+        assertEquals(kept, store.partialBytes(entry()))
+        assertTrue(rangesSeen.isEmpty())
+    }
+
+    @Test
+    fun `metered keeps the partial`() = runBlocking {
+        val (store, kept) = storeWithPartial()
+        val result = downloader(store, metered = true).download(entry(), allowMetered = false) {}
+        assertTrue(result is StateMapStatus.Failed)
+        assertEquals(kept, store.partialBytes(entry()))
+    }
+
+    @Test
+    fun `not enough space keeps the partial`() = runBlocking {
+        val (store, kept) = storeWithPartial()
+        // A catalog size no disk has room for, so the space check refuses.
+        val huge = entry().copy(sizeBytes = Long.MAX_VALUE / 4)
+        val result = downloader(store).download(huge, allowMetered = false) {}
+        assertTrue(result is StateMapStatus.Failed)
+        assertTrue((result as StateMapStatus.Failed).reason.contains("free space"))
+        assertEquals(kept, store.partialBytes(entry()))
+        assertTrue(rangesSeen.isEmpty())
+    }
+
     @Test
     fun `an unpublished asset is a failure, not a map`() = runBlocking {
         val store = StateMapStore(tmp.newFolder("maps"))
