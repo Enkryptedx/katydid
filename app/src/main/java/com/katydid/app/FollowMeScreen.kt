@@ -34,6 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import com.katydid.app.design.LocalNightMode
+import com.katydid.app.design.NightPalette
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.concurrent.TimeUnit
@@ -106,6 +110,19 @@ fun FollowMePanel(
     onUnmarkMine: (String) -> Unit = {},
     onOpenScan: () -> Unit = {},
     onOpenMap: () -> Unit = {},
+    /**
+     * Tells the host whether the recovery code is on screen. While it is,
+     * leaving (tab or Back) must ask first: the code is shown once and is
+     * gone for good if the app is closed before it is saved.
+     */
+    onRecoveryShowing: (Boolean) -> Unit = {},
+    /**
+     * Bumped by the host when system Back is pressed on Following while the
+     * recovery code is showing; the panel asks the question and calls
+     * [onLeaveConfirmed] if the user chooses to leave.
+     */
+    backRequest: Int = 0,
+    onLeaveConfirmed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Which sub-screen is showing. Session state: a user who backs out of the
@@ -113,6 +130,19 @@ fun FollowMePanel(
     // mid-flow at a confirm button.
     var showingEnable by remember { mutableStateOf(false) }
     var showingLockSetup by remember { mutableStateOf(false) }
+
+    val recoveryShowing = state.recoveryCode != null
+    LaunchedEffect(recoveryShowing) { onRecoveryShowing(recoveryShowing) }
+    DisposableEffect(Unit) { onDispose { onRecoveryShowing(false) } }
+
+    // The leave question, asked only on the recovery-code screen.
+    var leaveTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun guarded(action: () -> Unit) {
+        if (recoveryShowing) leaveTarget = action else action()
+    }
+    LaunchedEffect(backRequest) {
+        if (backRequest > 0 && recoveryShowing) leaveTarget = onLeaveConfirmed
+    }
 
     // The tabs are drawn HERE, under every Following screen - off, consent,
     // lock setup, recovery code, locked and unlocked alike - so there is
@@ -202,13 +232,60 @@ fun FollowMePanel(
             selectedIndex = FOLLOWING_TAB_INDEX,
             onSelect = { index ->
                 when (index) {
-                    0 -> onOpenScan()
-                    1 -> onOpenMap()
+                    0 -> guarded(onOpenScan)
+                    1 -> guarded(onOpenMap)
                     else -> Unit
                 }
             },
         )
     }
+
+    leaveTarget?.let { go ->
+        RecoveryLeaveDialog(
+            onGoBack = { leaveTarget = null },
+            onLeave = {
+                leaveTarget = null
+                go()
+            },
+        )
+    }
+}
+
+/** The words on the recovery-code leave question. Constants so the test holds them exactly. */
+object RecoveryLeaveWording {
+    const val QUESTION = "Have you saved your recovery code? It won't be shown again."
+    const val GO_BACK = "Go back"
+    const val LEAVE = "Leave"
+}
+
+@Composable
+private fun RecoveryLeaveDialog(onGoBack: () -> Unit, onLeave: () -> Unit) {
+    val night = LocalNightMode.current.enabled
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onGoBack,
+        containerColor = if (night) NightPalette.CONTROL_FILL_NIGHT else Color(0xFF1A2027),
+        title = {
+            Box(Modifier.nightVisionDialog(night)) {
+                Text(
+                    text = RecoveryLeaveWording.QUESTION,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 21.sp,
+                )
+            }
+        },
+        confirmButton = {
+            Box(Modifier.nightVisionDialog(night)) {
+                PrimaryButton(label = RecoveryLeaveWording.GO_BACK, onClick = onGoBack, tone = Color(0xFF2EA66B))
+            }
+        },
+        dismissButton = {
+            Box(Modifier.nightVisionDialog(night)) {
+                SmallAction(label = RecoveryLeaveWording.LEAVE, tone = Color(0xFFE08A00), enabled = true, onClick = onLeave)
+            }
+        },
+    )
 }
 
 /** Following's position in the bottom tabs; the same index MainActivity uses. */
