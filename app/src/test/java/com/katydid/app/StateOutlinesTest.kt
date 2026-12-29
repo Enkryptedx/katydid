@@ -72,15 +72,17 @@ class StateOutlinesTest {
 
     @Test
     fun `the offer names the state you are looking at, and never one already installed`() {
-        // Only KY and IN are published while Part A is in flight; an offer can
-        // only name a published state, so these are the pairs worth asserting.
         val none = store()
         assertEquals("KY", none.offerFor(38.2527, -85.7585)?.code)     // Louisville
         assertEquals("IN", none.offerFor(39.8434, -86.3950)?.code)     // Brownsburg
         assertEquals("IN", none.offerFor(38.2776, -85.7372)?.code)     // Jeffersonville, across the river
-        // Cincinnati is Ohio: inside Kentucky's old box, but Ohio is not
-        // published, so nothing is offered rather than the wrong state.
-        assertNull(none.offerFor(39.1031, -84.5120))
+        // Cincinnati is Ohio, though it sits inside Kentucky's old box. All
+        // 51 are published now, so the offer names Ohio.
+        assertEquals("OH", none.offerFor(39.1031, -84.5120)?.code)
+        assertEquals("KY", none.offerFor(39.0837, -84.5086)?.code)     // Covington, across the river
+        assertEquals("KS", none.offerFor(39.1142, -94.6275)?.code)     // Kansas City, both sides
+        assertEquals("MO", none.offerFor(39.0997, -94.5786)?.code)
+        assertEquals("DC", none.offerFor(38.9072, -77.0369)?.code)
         assertNull(none.offerFor(36.0, -70.0))                          // the sea
         // Installed states are never offered.
         assertNull(store("KY").offerFor(38.2527, -85.7585))

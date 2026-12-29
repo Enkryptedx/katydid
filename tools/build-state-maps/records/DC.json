@@ -1,0 +1,17 @@
+{
+  "state": "DC",
+  "name": "District of Columbia",
+  "file": "katydid-DC-z14-20261228.pmtiles",
+  "bytes": 7289179,
+  "sha256": "c4920d3fb824d395c18adb8d50eb9a870891a9408e710c92c4602117dac81e65",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=DC)",
+  "built_at_utc": "2026-12-29T17:33:19Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "120"
+}

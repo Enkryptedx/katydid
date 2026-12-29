@@ -1,0 +1,17 @@
+{
+  "state": "GA",
+  "name": "Georgia",
+  "file": "katydid-GA-z14-20261228.pmtiles",
+  "bytes": 199284983,
+  "sha256": "c09c985071c0897aff950f3c6d34c476a69c68fff7275cb4021aaff6b308e44c",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=GA)",
+  "built_at_utc": "2026-12-29T17:36:33Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "49094"
+}

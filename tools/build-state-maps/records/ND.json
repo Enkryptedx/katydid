@@ -1,0 +1,17 @@
+{
+  "state": "ND",
+  "name": "North Dakota",
+  "file": "katydid-ND-z14-20261228.pmtiles",
+  "bytes": 94694082,
+  "sha256": "9b1b4f97772b473673cd2aaec9d8a29230493ca427c2685f14c8f01418ffa305",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=ND)",
+  "built_at_utc": "2026-12-29T18:18:04Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "90394"
+}

@@ -119,14 +119,16 @@ class StateMapVersionsTest {
         assertTrue(StateMapCatalog.published.containsAll(StateMapCatalog.available))
         assertNull(StateMapCatalog.byFingerprint("0".repeat(64)))
         assertEquals(listOf("20261228"), StateMapCatalog.versionsOf("KY").map { it.versionDate })
-        assertEquals(StateMapCatalog.entry("KY")!!.sizeBytes + StateMapCatalog.entry("IN")!!.sizeBytes, StateMapCatalog.totalAvailableBytes)
+        assertEquals(StateMapCatalog.available.sumOf { it.sizeBytes }, StateMapCatalog.totalAvailableBytes)
     }
 
     @Test
     fun `download all shows the total first and lists only published states`() {
-        assertEquals("Download 2 states (243.4 MB)?", StateMapsScreenWording.downloadAllTitle(2, StateMapCatalog.totalAvailableBytes))
+        val two = StateMapCatalog.entry("KY")!!.sizeBytes + StateMapCatalog.entry("IN")!!.sizeBytes
+        assertEquals("Download 2 states (243.4 MB)?", StateMapsScreenWording.downloadAllTitle(2, two))
+        assertEquals("Download 51 states (8.37 GB)?", StateMapsScreenWording.downloadAllTitle(51, StateMapCatalog.totalAvailableBytes))
         assertEquals("Download 1 state (105.7 MB)?", StateMapsScreenWording.downloadAllTitle(1, 105_729_755L))
-        assertEquals(2, StateMapCatalog.available.size)
+        assertEquals(51, StateMapCatalog.available.size)
     }
 
     @Test

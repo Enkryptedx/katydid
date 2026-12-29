@@ -1,0 +1,17 @@
+{
+  "state": "FL",
+  "name": "Florida",
+  "file": "katydid-FL-z14-20261228.pmtiles",
+  "bytes": 599294330,
+  "sha256": "11d79fba516648c9eb7ec603d748840fc7fe345168b235364a426b049eb09a5c",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=FL)",
+  "built_at_utc": "2026-12-29T17:34:38Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "45880"
+}

@@ -1,0 +1,17 @@
+{
+  "state": "SC",
+  "name": "South Carolina",
+  "file": "katydid-SC-z14-20261228.pmtiles",
+  "bytes": 121948368,
+  "sha256": "0416467e447abc10d932ffb50bc4d089afb4381bbfce6444f236a54b7ed40bcb",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=SC)",
+  "built_at_utc": "2026-12-29T18:26:39Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "27006"
+}

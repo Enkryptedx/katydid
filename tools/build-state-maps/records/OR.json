@@ -1,0 +1,17 @@
+{
+  "state": "OR",
+  "name": "Oregon",
+  "file": "katydid-OR-z14-20261228.pmtiles",
+  "bytes": 195255484,
+  "sha256": "071130ec39055f8c30f31756c5271421c1a55ce78ac5eb030197c7d6c50f77f5",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=OR)",
+  "built_at_utc": "2026-12-29T18:22:11Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "107965"
+}

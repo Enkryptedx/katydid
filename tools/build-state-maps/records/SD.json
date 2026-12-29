@@ -1,0 +1,17 @@
+{
+  "state": "SD",
+  "name": "South Dakota",
+  "file": "katydid-SD-z14-20261228.pmtiles",
+  "bytes": 66684063,
+  "sha256": "3b8cb336516c8da6e56cc9e0a8d545601b47386e909bdfd841aab67f5ff700d0",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=SD)",
+  "built_at_utc": "2026-12-29T18:27:59Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "83591"
+}

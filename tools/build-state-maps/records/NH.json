@@ -1,0 +1,17 @@
+{
+  "state": "NH",
+  "name": "New Hampshire",
+  "file": "katydid-NH-z14-20261228.pmtiles",
+  "bytes": 54866028,
+  "sha256": "a8874be484dadfe2203b80a1a946781c0a8c8cba94a4cf7aa52cd9b9ec71dd0e",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=NH)",
+  "built_at_utc": "2026-12-29T18:08:19Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "10836"
+}

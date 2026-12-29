@@ -1,0 +1,17 @@
+{
+  "state": "VT",
+  "name": "Vermont",
+  "file": "katydid-VT-z14-20261228.pmtiles",
+  "bytes": 40180454,
+  "sha256": "049cbbc342780c26a0cf50b5fa84e94aa1a0146822f6cc37e6d175a3eeb35902",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=VT)",
+  "built_at_utc": "2026-12-29T18:34:24Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "11323"
+}

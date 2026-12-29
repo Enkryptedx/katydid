@@ -1,0 +1,17 @@
+{
+  "state": "OK",
+  "name": "Oklahoma",
+  "file": "katydid-OK-z14-20261228.pmtiles",
+  "bytes": 110110571,
+  "sha256": "986361e98dd68745c97f0c4d396d9d0d35bf37c362e50169bdb59bb05cc8c322",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=OK)",
+  "built_at_utc": "2026-12-29T18:20:51Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "62097"
+}

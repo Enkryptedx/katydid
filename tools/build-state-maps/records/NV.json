@@ -1,0 +1,17 @@
+{
+  "state": "NV",
+  "name": "Nevada",
+  "file": "katydid-NV-z14-20261228.pmtiles",
+  "bytes": 104058525,
+  "sha256": "268f8ad28fa0d0efaf7d820c92317809be3c68c60731d854bb143cb5a231bd25",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=NV)",
+  "built_at_utc": "2026-12-29T18:06:35Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "101010"
+}

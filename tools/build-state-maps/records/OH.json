@@ -1,0 +1,17 @@
+{
+  "state": "OH",
+  "name": "Ohio",
+  "file": "katydid-OH-z14-20261228.pmtiles",
+  "bytes": 245845882,
+  "sha256": "c7f710ca65d15ac6e1e991a263ab9e537349a2461f6ee87409f693142704f6b6",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=OH)",
+  "built_at_utc": "2026-12-29T18:19:23Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "42029"
+}

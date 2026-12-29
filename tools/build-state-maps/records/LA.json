@@ -1,0 +1,17 @@
+{
+  "state": "LA",
+  "name": "Louisiana",
+  "file": "katydid-LA-z14-20261228.pmtiles",
+  "bytes": 110028515,
+  "sha256": "bddc69b4c7ad612c5a8078bae3570d72b3fa5eeb74e01baf105a2e2558b38ad2",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=LA)",
+  "built_at_utc": "2026-12-29T17:45:19Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "38782"
+}

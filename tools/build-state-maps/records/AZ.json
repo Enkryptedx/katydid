@@ -1,0 +1,17 @@
+{
+  "state": "AZ",
+  "name": "Arizona",
+  "file": "katydid-AZ-z14-20261228.pmtiles",
+  "bytes": 215236587,
+  "sha256": "fefb10f5909b954aa4f5a84e0fbeaa2573b46afa834aa5a299c89f1276e1fb76",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=AZ)",
+  "built_at_utc": "2026-12-29T17:22:46Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "95935"
+}

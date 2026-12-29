@@ -1,0 +1,17 @@
+{
+  "state": "IL",
+  "name": "Illinois",
+  "file": "katydid-IL-z14-20261228.pmtiles",
+  "bytes": 222093317,
+  "sha256": "c9a6890138a34ed73d8390649804b52e7d9cba5d6bfb8da632eddbbc93e2ce3c",
+  "maxzoom": 14,
+  "protomaps_build": "20261228",
+  "source": "https://build.protomaps.com/20261228.pmtiles",
+  "boundary": "Census cb_2023_us_state_500k (STUSPS=IL)",
+  "built_at_utc": "2026-12-29T17:41:04Z",
+  "max_zoom": "14",
+  "osm_replication_time": "2026-12-28T04:00:00Z",
+  "planetiler_version": "0.10.2",
+  "schema_version": "4.15.2",
+  "tile_count": "57025"
+}
