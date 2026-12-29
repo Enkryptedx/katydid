@@ -28,6 +28,9 @@ class DriveCameraTest {
     @Test
     fun `a stale fix is never followed and a late first fix never pulls a dragged map`() {
         assertTrue(DriveCamera.mayMove(Follow.START, fixAgeMs = 1_000, staleAfterMs = 60_000))
+        // Newer than the 5-second age clock's last tick: negative age, still fresh.
+        assertTrue(DriveCamera.mayMove(Follow.START, fixAgeMs = -3_000, staleAfterMs = 60_000))
+        assertTrue(DriveCamera.mayMove(Follow.START, fixAgeMs = 60_000, staleAfterMs = 60_000))
         assertFalse(DriveCamera.mayMove(Follow.START, fixAgeMs = 61_000, staleAfterMs = 60_000))
         assertFalse(DriveCamera.mayMove(DriveCamera.onUserMoved(Follow.START), fixAgeMs = 0, staleAfterMs = 60_000))
     }

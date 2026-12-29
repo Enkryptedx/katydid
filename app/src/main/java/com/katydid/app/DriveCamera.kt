@@ -70,7 +70,9 @@ internal object DriveCamera {
      * fix is fresh. A late first fix after a drag never pulls the map away.
      */
     fun mayMove(s: Follow, fixAgeMs: Long, staleAfterMs: Long): Boolean =
-        s.following && fixAgeMs in 0..staleAfterMs
+        // A negative age is a fix newer than the age clock's last tick (the
+        // clock ticks every 5 s): the freshest case there is, not a stale one.
+        s.following && fixAgeMs <= staleAfterMs
 
     // ---- heading ------------------------------------------------------------
 

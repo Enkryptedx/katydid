@@ -188,18 +188,11 @@
     ],
     "text-allow-overlap": false,
     "text-ignore-placement": false,
-    "text-variable-anchor": [
-     "top",
-     "bottom",
-     "left",
-     "right",
-     "top-left",
-     "top-right",
-     "bottom-left",
-     "bottom-right"
-    ],
-    "text-radial-offset": 0.9,
-    "text-justify": "auto"
+    "text-anchor": "bottom",
+    "text-offset": [
+     0,
+     -0.45
+    ]
    },
    "paint": {
     "text-color": "#2b2f33",

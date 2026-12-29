@@ -43,11 +43,14 @@ class BackupLeakTest {
         assertEquals(4, Regex("textAllowOverlap\\(true\\)").findAll(nm).count())
         assertTrue(nm.contains("SymbolLayer(NewMap.ME_CLAIM_LAYER, NewMap.ME_SOURCE)"))
         assertTrue(nm.contains("PropertyFactory.textOpacity(0f)"))
-        // Names MOVE around a claimed box instead of vanishing: variable anchors, state and national.
+        // State town names MOVE around a claimed box instead of vanishing (variable
+        // anchors). The national layer keeps one anchor: with eight, Natural
+        // Earth's duplicate city nodes (two Vancouvers, two Torontos) all found
+        // room and the US view doubled every big name.
         assertTrue(src("StateMapLayers.kt").contains("PropertyFactory.textVariableAnchor(PLACE_ANCHORS)"))
         for (style in listOf("style-app.json", "style-app-night.json")) {
             val j = File("src/main/assets/$style").readText()
-            assertTrue(style, j.contains("\"text-variable-anchor\""))
+            assertFalse(style, j.contains("\"text-variable-anchor\""))
         }
         // State labels are inserted above the camera layers (below us-places), so they are placed after the counts.
         assertTrue(src("StateMapLayers.kt").contains("""layer.id.endsWith("-road-label") || layer.id.endsWith("-place")"""))
