@@ -49,15 +49,19 @@ import kotlinx.coroutines.withContext
 fun rememberUnexpectedClose(): Pair<UnexpectedClose?, () -> Unit> {
     val context = LocalContext.current.applicationContext
     val records = remember { CrashRecords(context) }
+    val memory = remember { MemoryLog(context) }
     var close by remember { mutableStateOf<UnexpectedClose?>(null) }
     LaunchedEffect(Unit) {
         val resolved = withContext(Dispatchers.IO) {
+            val all = records.list()
             UnexpectedClose.resolve(
-                crash = records.latest(),
+                crash = all.firstOrNull(),
                 exits = ExitReasons.read(context),
                 seenUpTo = records.seenUpTo(),
                 lastAlive = records.lastAlive(),
                 nowMs = System.currentTimeMillis(),
+                allCrashes = all,
+                memoryText = memory.recentText(),
             )
         }
         close = resolved

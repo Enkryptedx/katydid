@@ -689,6 +689,20 @@ fun rememberRadioScan(
         }
     }
 
+    // The memory log: one reading every 30 s while the app is in the
+    // foreground, with the store's collection sizes alongside, so a climb in
+    // native or graphics memory can be read against what the scan was
+    // holding at the time. See MemoryLog.
+    val memoryLog = remember { MemoryLog(context.applicationContext) }
+    LaunchedEffect(foreground) {
+        if (!foreground) return@LaunchedEffect
+        while (true) {
+            val lists = store.sizes() + " flagged=" + state.flagged.size + " budget=" + startBudget.recentStarts(SystemClock.elapsedRealtime())
+            memoryLog.append(memoryLog.sample(lists))
+            delay(MemoryLog.INTERVAL_MS)
+        }
+    }
+
     // Leaving the screen entirely drops every address we were holding.
     DisposableEffect(Unit) {
         onDispose {

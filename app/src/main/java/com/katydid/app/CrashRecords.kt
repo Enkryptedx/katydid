@@ -204,8 +204,13 @@ object ExitReasons {
         val status: Int,
         val traceExcerpt: String?,
     ) {
-        /** True for reasons that mean the user did not close the app themselves. */
-        val unexpected: Boolean get() = isUnexpected(reason)
+        /**
+         * True for an exit worth a card: a reason that means the user did
+         * not close the app themselves, AND the app was in the foreground.
+         * Android trimming Katydid from the background is routine and is
+         * never reported as a crash - importance says which it was.
+         */
+        val unexpected: Boolean get() = isUnexpected(reason, importance)
 
         fun asText(): String = buildString {
             append("Android closed Katydid\n")
@@ -247,6 +252,19 @@ object ExitReasons {
      * listening without being asked to.
      */
     fun isUnexpected(reason: Int): Boolean = reason !in setOf(1, 8, 10, 11, 15, 16)
+
+    /**
+     * `RunningAppProcessInfo.IMPORTANCE_FOREGROUND` is 100 and
+     * `IMPORTANCE_FOREGROUND_SERVICE` 125; anything numerically above those
+     * was behind another app or cached. A kill at importance > 125 is Android
+     * reclaiming a background process, which is normal and must not read as
+     * "closed unexpectedly".
+     */
+    const val IMPORTANCE_FOREGROUND_MAX = 125
+
+    fun wasForeground(importance: Int): Boolean = importance in 1..IMPORTANCE_FOREGROUND_MAX
+
+    fun isUnexpected(reason: Int, importance: Int): Boolean = isUnexpected(reason) && wasForeground(importance)
 
     fun read(context: Context, max: Int = 10): List<ExitRecord> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
@@ -307,25 +325,56 @@ data class UnexpectedClose(
             seenUpTo: Long,
             lastAlive: Long?,
             nowMs: Long,
+            /** Every record we hold, for the Details list. Newest first. */
+            allCrashes: List<CrashRecords.Record> = listOfNotNull(crash),
+            /** The memory log's recent readings, appended to Details. */
+            memoryText: String? = null,
         ): UnexpectedClose? {
             val exit = exits.filter { it.unexpected && it.timestampMs > seenUpTo }.maxByOrNull { it.timestampMs }
             val ourCrash = crash?.takeIf { it.timestampMs > seenUpTo }
+            val headline = "Katydid closed unexpectedly"
+            val history = historyText(allCrashes, exits)
+            val tail = buildString {
+                if (history.isNotEmpty()) append("\n\n").append(history)
+                if (!memoryText.isNullOrEmpty()) append("\n\n").append(memoryText)
+            }
             return when {
                 ourCrash != null && (exit == null || ourCrash.timestampMs >= exit.timestampMs - 5_000L) ->
                     UnexpectedClose(
                         closedAtMs = ourCrash.timestampMs,
                         reopenedAtMs = nowMs,
-                        headline = "Katydid closed unexpectedly",
-                        details = ourCrash.text + (exit?.let { "\n\n" + it.asText() } ?: ""),
+                        headline = headline,
+                        details = ourCrash.text + (exit?.let { "\n\n" + it.asText() } ?: "") + tail,
                     )
                 exit != null -> UnexpectedClose(
                     closedAtMs = if (exit.timestampMs > 0L) exit.timestampMs else (lastAlive ?: nowMs),
                     reopenedAtMs = nowMs,
-                    headline = "Katydid closed unexpectedly",
-                    details = exit.asText(),
+                    headline = headline,
+                    details = exit.asText() + tail,
                 )
                 else -> null
             }
+        }
+
+        /**
+         * Every recent close, one line each, newest first: the platform's
+         * exit records (all of them, foreground or not, labelled) and our own
+         * crash records. The card's Details carries this so a pattern - the
+         * same reason three evenings running - is visible without pasting.
+         */
+        fun historyText(crashes: List<CrashRecords.Record>, exits: List<ExitReasons.ExitRecord>): String {
+            if (crashes.isEmpty() && exits.isEmpty()) return ""
+            val lines = ArrayList<Pair<Long, String>>()
+            for (e in exits) {
+                val where = if (ExitReasons.wasForeground(e.importance)) "foreground" else "background"
+                val mem = if (e.rssKb > 0) " rss ${e.rssKb / 1024} MB" else ""
+                lines += e.timestampMs to "${CrashRecords.iso(e.timestampMs)}  android: ${e.reasonLabel} ($where, importance ${e.importance})$mem"
+            }
+            for (c in crashes) {
+                val first = c.text.lineSequence().firstOrNull { it.isNotBlank() && !it.startsWith("Katydid") && !it.startsWith("time:") && !it.startsWith("thread:") && !it.startsWith("version:") && !it.startsWith("android:") } ?: "exception"
+                lines += c.timestampMs to "${CrashRecords.iso(c.timestampMs)}  katydid: ${first.take(100)}"
+            }
+            return "recent closes:\n" + lines.sortedByDescending { it.first }.joinToString("\n") { it.second }
         }
 
         private fun clock(ms: Long, zone: TimeZone, withAmPm: Boolean): String {
