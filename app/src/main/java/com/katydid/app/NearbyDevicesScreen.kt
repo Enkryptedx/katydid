@@ -302,6 +302,12 @@ fun NearbyDevicesPanel(
     /** The user's own position, for the drone card's distance lines. */
     userLatitude: Double? = null,
     userLongitude: Double? = null,
+    /**
+     * An unexpected close since the last open, shown as the first card so
+     * the gap in listening is the first thing read. Null hides it.
+     */
+    unexpectedClose: UnexpectedClose? = null,
+    onDismissUnexpectedClose: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(ScanTab.ALL) }
@@ -440,6 +446,16 @@ fun NearbyDevicesPanel(
                     onBadgeLongPress = onToggleStealth,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // Above the verdict on purpose: a verdict about right now is
+            // worth less if the app was not listening for the last eight
+            // minutes, and the user should learn that before anything else.
+            unexpectedClose?.let { close ->
+                item {
+                    CrashNoticeCard(close = close, onDismiss = onDismissUnexpectedClose)
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
 
             item {

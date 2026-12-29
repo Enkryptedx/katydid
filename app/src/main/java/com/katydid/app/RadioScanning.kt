@@ -675,6 +675,20 @@ fun rememberRadioScan(
         }
     }
 
+    // The listening pulse. A small file stamped every 30 s while the scan
+    // runs, so if the process is killed with no exception and no platform
+    // exit record (Android 10 and under), the next open can still say when
+    // listening stopped. Nothing about what was heard is written - only a
+    // clock reading.
+    val crashRecords = remember { CrashRecords(context.applicationContext) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        while (true) {
+            crashRecords.heartbeat()
+            delay(CrashRecords.HEARTBEAT_MS)
+        }
+    }
+
     // Leaving the screen entirely drops every address we were holding.
     DisposableEffect(Unit) {
         onDispose {

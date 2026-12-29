@@ -505,6 +505,13 @@ fun KatydidScreen() {
     val offline = rememberOfflineMapState(tileStore, scope)
 
     /**
+     * Whether Katydid closed by itself since the last open, from our own crash
+     * record or the platform's exit reasons. Shown once on Scan, then marked
+     * seen. Nothing about it leaves the phone.
+     */
+    val (unexpectedClose, dismissUnexpectedClose) = rememberUnexpectedClose()
+
+    /**
      * Downloaded whole-state maps (PMTiles). Separate from the saved areas:
      * those are raster tiles the old map fetched; these are vector archives
      * verified against fingerprints in the APK, drawn only by the new map.
@@ -1615,6 +1622,8 @@ fun KatydidScreen() {
                     },
                     userLatitude = userLocation?.latitude,
                     userLongitude = userLocation?.longitude,
+                    unexpectedClose = unexpectedClose,
+                    onDismissUnexpectedClose = dismissUnexpectedClose,
                     onIdentify = { identifyOpen = true },
                     enabledCategories = enabledCategories,
                     onToggleCategory = { category ->
