@@ -657,6 +657,12 @@ fun KatydidScreen() {
     val setFollow: (DriveCamera.Follow) -> Unit = { followOn = it.following; followDragged = it.userDragged }
     // The heading the new map shows now; drives the compass button.
     var mapHeading by remember { mutableStateOf(0.0) }
+
+    // Which state the user is in, for the State maps list. Read from the
+    // outlines in the APK - never asked of anything.
+    val suggestedState = remember(userLocation) {
+        userLocation?.let { StateOutlines.load(context)?.stateAt(it.latitude, it.longitude) }
+    }
     val newMapEnabled = settings.mapStyleNew && mapFellBack == null
     LaunchedEffect(settings.metric) { Units.metric = settings.metric }
 
@@ -1804,6 +1810,8 @@ fun KatydidScreen() {
             if (view == MainView.STATE_MAPS) {
                 StateMapsScreen(
                     state = stateMaps,
+                    // Worked out on this phone, from the shipped outlines.
+                    suggestedCode = suggestedState,
                     onBack = { view = MainView.MAP },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },

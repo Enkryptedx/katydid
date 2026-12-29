@@ -314,19 +314,32 @@ class StateMapStore(
      * and refused with a plain reason. [input] is the picked document's
      * stream; the caller owns opening and closing it.
      */
-    fun importCopy(input: java.io.InputStream): ImportResult {
+    fun importCopy(input: java.io.InputStream, declaredBytes: Long? = null): ImportResult {
         // Before a byte is copied: is there room for the largest thing this
         // could legitimately be, plus the usual margin?
         val limit = StateMapCatalog.largestPublishedBytes
-        if (usableBytes() < limit + StateMapPolicy.FREE_SPACE_MARGIN_BYTES) {
+        // Android usually tells us the size of the file the user picked. Use
+        // it: a 30 MB map should not be refused for want of room for the
+        // biggest state there is. Without it, assume the worst case.
+        if (declaredBytes != null && declaredBytes > limit) {
             return ImportResult.Refused(
-                "Not enough free space to check a map file: needs ${StateMapCatalog.sizeLabel(limit + StateMapPolicy.FREE_SPACE_MARGIN_BYTES)} free.",
+                "This file is ${StateMapCatalog.sizeLabel(declaredBytes)}, larger than any map Katydid has published " +
+                    "(the biggest is ${StateMapCatalog.sizeLabel(limit)}), so it was not loaded.",
+            )
+        }
+        val room = (declaredBytes ?: limit) + StateMapPolicy.FREE_SPACE_MARGIN_BYTES
+        if (usableBytes() < room) {
+            return ImportResult.Refused(
+                "Not enough free space to check a map file: needs ${StateMapCatalog.sizeLabel(room)} free.",
             )
         }
         val temp = File(dir, "import-${System.currentTimeMillis()}.tmp")
         return try {
             // Stream with a hard cap: the moment the file passes the largest
             // published size it cannot be a published map, so stop reading.
+            // Stop at whichever is smaller: the size Android reported for the
+            // picked file, or the biggest map there is to publish.
+            val cap = minOf(declaredBytes ?: Long.MAX_VALUE, limit)
             var copied = 0L
             var tooBig = false
             temp.outputStream().use { out ->
@@ -335,14 +348,18 @@ class StateMapStore(
                     val n = input.read(buffer)
                     if (n < 0) break
                     copied += n
-                    if (copied > limit) { tooBig = true; break }
+                    if (copied > cap) { tooBig = true; break }
                     out.write(buffer, 0, n)
                 }
             }
             if (tooBig) {
                 temp.delete()
                 return ImportResult.Refused(
-                    "This file is larger than any map Katydid has published (over ${StateMapCatalog.sizeLabel(limit)}), so it was not loaded.",
+                    if (declaredBytes != null && cap == declaredBytes) {
+                        "This file is bigger than the ${StateMapCatalog.sizeLabel(declaredBytes)} Android reported for it, so it was not loaded."
+                    } else {
+                        "This file is larger than any map Katydid has published (over ${StateMapCatalog.sizeLabel(limit)}), so it was not loaded."
+                    },
                 )
             }
             val digest = sha256(temp)
