@@ -99,3 +99,37 @@ class RadarTapTest {
         assertEquals(devices.take(14), radarDevices(devices))
     }
 }
+
+class RadarScrollTargetTest {
+    private fun rows(vararg keys: String, headers: Int = 2) =
+        keys.mapIndexed { i, k -> (headers + i) to ("ALL:$k" as Any?) }
+
+    @org.junit.Test
+    fun `a card already visible lower down is scrolled to exactly, after the re-sort`() {
+        // After the re-sort the focused card is the first row (index 2).
+        val laidOut = listOf(0 to null, 1 to null) + rows("bt:focus", "bt:b", "bt:c")
+        org.junit.Assert.assertEquals(2, scrollTargetFor(laidOut, 20, "bt:focus"))
+        // A third card that is still visible resolves to its own index.
+        org.junit.Assert.assertEquals(4, scrollTargetFor(laidOut, 20, "bt:c"))
+    }
+
+    @org.junit.Test
+    fun `an off-screen card lands on the radar so the rows under it show`() {
+        val laidOut = listOf(0 to null, 1 to null) + rows("bt:a", "bt:b")
+        org.junit.Assert.assertEquals(FIRST_DEVICE_ROW_FALLBACK, scrollTargetFor(laidOut, 40, "bt:offscreen"))
+    }
+
+    @org.junit.Test
+    fun `an extra header such as the crash card shifts the rows and the target with them`() {
+        // status bar, crash card, verdict, radar... then rows start at 5.
+        val laidOut = listOf(0 to null, 1 to null, 2 to null, 3 to null, 4 to null) + rows("bt:focus", "bt:b", headers = 5)
+        org.junit.Assert.assertEquals(5, scrollTargetFor(laidOut, 30, "bt:focus"))
+        org.junit.Assert.assertEquals(6, scrollTargetFor(laidOut, 30, "bt:b"))
+    }
+
+    @org.junit.Test
+    fun `the target is always inside the list`() {
+        org.junit.Assert.assertEquals(0, scrollTargetFor(emptyList(), 1, "bt:x"))
+        org.junit.Assert.assertEquals(0, scrollTargetFor(emptyList(), 0, "bt:x"))
+    }
+}

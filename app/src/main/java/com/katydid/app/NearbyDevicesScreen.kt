@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -348,17 +349,16 @@ fun NearbyDevicesPanel(
         tab = ScanTab.ALL
         expandedCards[key] = true
         scope.launch {
-            // The focused card is sorted to the front of the device rows, so
-            // the first device row is the one to show. Its index is however
-            // many header items precede the rows, which this layout knows
-            // only at runtime: read it off the list's own keys.
-            val index = listState.layoutInfo.totalItemsCount.let { total ->
-                (0 until total).firstOrNull { i ->
-                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }?.key
-                        ?.toString()?.endsWith(":$key") == true
-                }
-            }
-            listState.animateScrollToItem(index ?: FIRST_DEVICE_ROW_FALLBACK)
+            // Wait for the recomposition that re-sorts the focused card to
+            // the front of the device rows BEFORE looking for it. Reading the
+            // layout first found the card's OLD index - fine when it was off
+            // screen, but a card already visible lower down then scrolled
+            // past itself. withFrameNanos yields until the next frame has
+            // been produced, by which point the list has the new order.
+            withFrameNanos { }
+            withFrameNanos { }
+            val index = scrollTargetFor(listState.layoutInfo.visibleItemsInfo.map { it.index to it.key }, listState.layoutInfo.totalItemsCount, key)
+            listState.animateScrollToItem(index)
         }
     }
 
@@ -852,7 +852,23 @@ const val RADAR_GONE_NOTE = "No longer heard"
  * Where the list scrolls when the focused row cannot be located by key -
  * the radar item itself, so the rows directly below it are in view.
  */
-private const val FIRST_DEVICE_ROW_FALLBACK = 2
+internal const val FIRST_DEVICE_ROW_FALLBACK = 2
+
+/**
+ * Which item index to scroll to for the focused device.
+ *
+ * Pure, over the list's own (index, key) pairs as of the CURRENT layout -
+ * i.e. after the re-sort has put the focused card first among the rows. If
+ * the card is laid out (visible or in the prefetch window) its index is
+ * used; otherwise the radar item, which the rows sit directly under. Both
+ * put the card on screen without ever scrolling past it, whether it started
+ * visible lower down, off screen, or behind an extra header card such as the
+ * crash notice.
+ */
+internal fun scrollTargetFor(laidOut: List<Pair<Int, Any?>>, totalItems: Int, key: String): Int {
+    val match = laidOut.firstOrNull { (_, k) -> k?.toString()?.endsWith(":$key") == true }?.first
+    return (match ?: FIRST_DEVICE_ROW_FALLBACK).coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+}
 
 /** Overlapping dots: a short list to pick from, each row a 48 dp target. */
 @Composable
