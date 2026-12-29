@@ -73,13 +73,16 @@ class StateMapVersionsTest {
         java.io.File(store.directory, "KY-20261101.pmtiles").writeBytes(ByteArray(10) { 1 })
         java.io.File(store.directory, ky.fileName).writeBytes(ByteArray(64) { 2 })
         store.choose("KY", ky.versionDate)
-        val f = store.openable("KY", verify = true)!!
+        // Until verified, the chosen one is used as-is (cheap path)...
+        assertEquals(ky.versionDate, store.openable("KY")!!.using.versionDate)
+        // ...verification fails and goes on the bad list, and from then on
+        // the same cheap call falls back and says from what.
+        assertFalse(store.verify(store.versions("KY").first { it.versionDate == ky.versionDate }))
+        val f = store.openable("KY")!!
         assertEquals("20261101", f.using.versionDate)
         assertEquals(ky.versionDate, f.fellBackFrom!!.versionDate)
         // The bad file is NOT deleted by the fallback - only the user deletes.
         assertTrue(java.io.File(store.directory, ky.fileName).exists())
-        // Without verify the chosen one is used as-is (hot path).
-        assertEquals(ky.versionDate, store.openable("KY")!!.using.versionDate)
     }
 
     @Test

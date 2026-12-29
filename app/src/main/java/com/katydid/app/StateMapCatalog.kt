@@ -128,6 +128,9 @@ object StateMapCatalog {
     fun versionsOf(code: String): List<StateMapEntry> =
         published.filter { it.code == code }.sortedByDescending { it.versionDate }
 
+    /** The biggest file that could be a published map; Load a copy stops reading past it. */
+    val largestPublishedBytes: Long get() = published.maxOf { it.sizeBytes }
+
     /** Total bytes of every current download, for "Download all". */
     val totalAvailableBytes: Long get() = available.sumOf { it.sizeBytes }
 
