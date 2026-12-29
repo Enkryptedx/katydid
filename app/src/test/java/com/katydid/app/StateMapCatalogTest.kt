@@ -35,8 +35,9 @@ class StateMapCatalogTest {
             assertTrue(entry.url, entry.url.startsWith("https://github.com/Enkryptedx/katydid/releases/download/"))
             assertTrue(entry.url, entry.url.endsWith("katydid-${entry.code}-z14-${entry.versionDate}.pmtiles"))
             assertEquals(8, entry.versionDate.length)
-            assertEquals("${entry.code}.pmtiles", entry.fileName)
-            assertEquals("${entry.code}.pmtiles.part", entry.partFileName)
+            // Versioned names: a newer download lands beside the old one.
+            assertEquals("${entry.code}-${entry.versionDate}.pmtiles", entry.fileName)
+            assertEquals("${entry.code}-${entry.versionDate}.pmtiles.part", entry.partFileName)
         }
         assertEquals(StateMapCatalog.available.size, StateMapCatalog.available.map { it.code }.toSet().size)
     }

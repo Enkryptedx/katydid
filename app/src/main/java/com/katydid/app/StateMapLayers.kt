@@ -282,17 +282,20 @@ object StateMapLayers {
     fun sync(style: Style, store: StateMapStore, night: Boolean) {
         val palette = palette(night)
         val installed = store.installedCodes().toSet()
-        // Remove states that were deleted.
+        // Remove states that were deleted, and states whose chosen version
+        // changed (the source url names the file, so it has to be re-added).
         for (code in StateMapCatalog.allStates.map { it.first }) {
-            if (code in installed) continue
-            if (style.getSource(sourceId(code)) == null) continue
+            val source = style.getSource(sourceId(code)) as? VectorSource ?: continue
+            val wanted = if (code in installed) store.openable(code)?.using?.file?.absolutePath else null
+            val current = source.uri?.removePrefix("pmtiles://file://")
+            if (wanted != null && current == wanted) continue
             for (id in layerIds(code).reversed()) style.removeLayer(id)
             style.removeSource(sourceId(code))
         }
         for (code in installed) {
-            val entry = StateMapCatalog.entry(code) ?: continue
             if (style.getSource(sourceId(code)) != null) continue
-            val file: File = store.installedFile(entry)
+            // The chosen version, or the next good one - see StateMapStore.openable.
+            val file: File = store.openable(code)?.using?.file ?: continue
             style.addSource(VectorSource(sourceId(code), "pmtiles://file://${file.absolutePath}"))
             // Directly above the saved-area tint: above the saved raster and the
             // overview, below places, cameras and the dot. Each addLayerAbove

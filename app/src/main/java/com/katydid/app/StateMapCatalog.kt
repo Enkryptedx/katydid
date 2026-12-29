@@ -23,11 +23,17 @@ data class StateMapEntry(
     /** Max zoom in the archive; MapLibre overzooms past it. */
     val maxZoom: Int = StateMapCatalog.MAX_ZOOM,
 ) {
-    /** The file name as installed on the phone. */
-    val fileName: String get() = "$code.pmtiles"
+    /**
+     * The file name as installed on the phone. Carries the version date, so
+     * a newer version of a state lands BESIDE the old one and never over it.
+     */
+    val fileName: String get() = "$code-$versionDate.pmtiles"
 
     /** The partial-download companion, kept beside the final file. */
-    val partFileName: String get() = "$code.pmtiles.part"
+    val partFileName: String get() = "$code-$versionDate.pmtiles.part"
+
+    /** The name offered when the user saves a copy. */
+    val exportFileName: String get() = "katydid-$code-$versionDate.pmtiles"
 }
 
 /**
@@ -97,11 +103,33 @@ object StateMapCatalog {
         ),
     )
 
-    private val byCode: Map<String, StateMapEntry> = available.associateBy { it.code }
+    /**
+     * EVERY fingerprint Katydid has ever published, including versions that
+     * [available] no longer offers for download. A copy saved from an older
+     * build still loads, because its SHA-256 is still here. Append-only: a
+     * fingerprint is never removed from this list once shipped.
+     */
+    val published: List<StateMapEntry> = available + listOf<StateMapEntry>(
+        // (none superseded yet)
+    )
 
+    private val byCode: Map<String, StateMapEntry> = available.associateBy { it.code }
+    private val bySha: Map<String, StateMapEntry> = published.associateBy { it.sha256 }
+
+    /** The current download for a state. */
     fun entry(code: String): StateMapEntry? = byCode[code]
 
     fun isAvailable(code: String): Boolean = code in byCode
+
+    /** The published entry with this exact fingerprint, from any version. */
+    fun byFingerprint(sha256: String): StateMapEntry? = bySha[sha256.lowercase()]
+
+    /** Every version ever published for a state, newest first. */
+    fun versionsOf(code: String): List<StateMapEntry> =
+        published.filter { it.code == code }.sortedByDescending { it.versionDate }
+
+    /** Total bytes of every current download, for "Download all". */
+    val totalAvailableBytes: Long get() = available.sumOf { it.sizeBytes }
 
     /** "105.7 MB" - the figure shown before a download. */
     fun sizeLabel(bytes: Long): String = when {

@@ -44,12 +44,85 @@ class StateMapStore(private val dir: File) {
 
     fun isInstalled(entry: StateMapEntry): Boolean = installedFile(entry).let { it.isFile && it.length() > 0L }
 
-    /** Codes with a verified archive on disk, for the map to open. */
-    fun installedCodes(): List<String> =
+    /** One archive on disk: a state, a version, its file. */
+    data class Installed(val code: String, val versionDate: String, val file: File) {
+        val sizeBytes: Long get() = file.length()
+
+        /** The published entry this file claims to be, when the catalog knows the version. */
+        val entry: StateMapEntry? get() = StateMapCatalog.versionsOf(code).firstOrNull { it.versionDate == versionDate }
+    }
+
+    /**
+     * Every verified archive on disk, every version, newest first per state.
+     * File names are `<CODE>-<YYYYMMDD>.pmtiles`; anything else in the
+     * directory is ignored.
+     */
+    fun installed(): List<Installed> =
         dir.listFiles { f -> f.isFile && f.name.endsWith(".pmtiles") && f.length() > 0L }
-            ?.map { it.name.removeSuffix(".pmtiles") }
-            ?.sorted()
+            ?.mapNotNull { f ->
+                val m = FILE_PATTERN.matchEntire(f.name) ?: return@mapNotNull null
+                Installed(m.groupValues[1], m.groupValues[2], f)
+            }
+            ?.sortedWith(compareBy<Installed> { it.code }.thenByDescending { it.versionDate })
             ?: emptyList()
+
+    /** Versions on disk for one state, newest first. */
+    fun versions(code: String): List<Installed> = installed().filter { it.code == code }
+
+    /** Codes with at least one verified archive on disk, for the map to open. */
+    fun installedCodes(): List<String> = installed().map { it.code }.distinct().sorted()
+
+    /**
+     * The version the map should open for a state: the one the user chose,
+     * if it is still on disk, else the newest. Null when none is installed.
+     * Choice is a tiny marker file per state, so it survives restarts.
+     */
+    fun chosen(code: String): Installed? {
+        val all = versions(code)
+        if (all.isEmpty()) return null
+        val want = File(dir, "$code.chosen").takeIf { it.isFile }?.readText()?.trim()
+        return all.firstOrNull { it.versionDate == want } ?: all.first()
+    }
+
+    fun choose(code: String, versionDate: String) {
+        runCatching { File(dir, "$code.chosen").writeText(versionDate) }
+    }
+
+    /**
+     * The file the map opens for a state, after a health check: the chosen
+     * version must still exist, be non-empty, and - when its fingerprint is
+     * known - hash to it. A version that fails is NOT deleted (the user owns
+     * deletion); it is skipped, the next good one is used, and the caller is
+     * told so it can say so on screen.
+     *
+     * Hashing a 100 MB file costs a second or two, so [verify] is false on
+     * the hot path and true when the user picks a version or the map fails
+     * to open it.
+     */
+    fun openable(code: String, verify: Boolean = false): Fallback? {
+        val all = versions(code)
+        if (all.isEmpty()) return null
+        val preferred = chosen(code) ?: all.first()
+        val ordered = listOf(preferred) + all.filter { it !== preferred && it.versionDate != preferred.versionDate }
+        var skipped: Installed? = null
+        for (candidate in ordered) {
+            val ok = candidate.file.isFile && candidate.file.length() > 0L &&
+                (!verify || candidate.entry?.let { sha256(candidate.file) == it.sha256 } ?: true)
+            if (ok) return Fallback(candidate, fellBackFrom = skipped)
+            if (skipped == null) skipped = candidate
+        }
+        return null
+    }
+
+    /** What the map will open, and the version it passed over, if any. */
+    data class Fallback(val using: Installed, val fellBackFrom: Installed?)
+
+    /** Deletes ONE version. The user's own Delete; nothing else removes a good map. */
+    fun deleteVersion(code: String, versionDate: String): Boolean {
+        val file = File(dir, "$code-$versionDate.pmtiles")
+        File(dir, "$code-$versionDate.pmtiles.part").delete()
+        return !file.exists() || file.delete()
+    }
 
     /** Bytes already on disk for a resumable download; 0 when none. */
     fun partialBytes(entry: StateMapEntry): Long = partFile(entry).takeIf { it.isFile }?.length() ?: 0L
@@ -78,8 +151,9 @@ class StateMapStore(private val dir: File) {
             return Verdict.WrongHash(digest, entry.sha256)
         }
         val target = installedFile(entry)
-        // Same directory, so this is a rename, not a copy: the old map is
-        // replaced in one step and there is no moment with neither.
+        // Same directory, so this is a rename, not a copy. The target is
+        // THIS version's file name; an older version of the state has a
+        // different name and is never touched by a newer download.
         if (!part.renameTo(target)) {
             // renameTo refuses on some filesystems when the target exists.
             // Fall back to delete-then-rename; the verified part still exists
@@ -95,11 +169,53 @@ class StateMapStore(private val dir: File) {
         partFile(entry).delete()
     }
 
-    /** The user's Delete. Removes the installed map and any partial. */
-    fun delete(entry: StateMapEntry): Boolean {
-        discardPartial(entry)
-        val file = installedFile(entry)
-        return !file.exists() || file.delete()
+    /** The user's Delete for one published version. Removes that file and its partial. */
+    fun delete(entry: StateMapEntry): Boolean = deleteVersion(entry.code, entry.versionDate)
+
+    /**
+     * Imports a copy the user picked. The bytes are streamed to a temp file,
+     * hashed, matched against EVERY published fingerprint, and only then
+     * installed under that entry's versioned name. Anything else is deleted
+     * and refused with a plain reason. [input] is the picked document's
+     * stream; the caller owns opening and closing it.
+     */
+    fun importCopy(input: java.io.InputStream): ImportResult {
+        val temp = File(dir, "import-${System.currentTimeMillis()}.tmp")
+        return try {
+            temp.outputStream().use { out -> input.copyTo(out, 1 shl 16) }
+            val digest = sha256(temp)
+            val entry = StateMapCatalog.byFingerprint(digest)
+                ?: return ImportResult.Refused(
+                    "This file is not a map Katydid has published (its fingerprint matches none of them), so it was not loaded.",
+                ).also { temp.delete() }
+            if (temp.length() != entry.sizeBytes) {
+                temp.delete()
+                return ImportResult.Refused("The file's size does not match the published ${entry.name} map, so it was not loaded.")
+            }
+            val target = installedFile(entry)
+            if (target.exists() && !target.delete()) {
+                temp.delete()
+                return ImportResult.Refused("Could not replace the copy already on this phone.")
+            }
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                return ImportResult.Refused("Could not move the file into Katydid's storage.")
+            }
+            ImportResult.Loaded(entry)
+        } catch (e: java.io.IOException) {
+            temp.delete()
+            ImportResult.Refused("Could not read the file.")
+        }
+    }
+
+    sealed interface ImportResult {
+        data class Loaded(val entry: StateMapEntry) : ImportResult
+        data class Refused(val reason: String) : ImportResult
+    }
+
+    /** Streams an installed version out, for "Save a copy". */
+    fun exportCopy(installed: Installed, output: java.io.OutputStream) {
+        installed.file.inputStream().use { it.copyTo(output, 1 shl 16) }
     }
 
     sealed interface Verdict {
@@ -112,6 +228,9 @@ class StateMapStore(private val dir: File) {
 
     companion object {
         const val DIR_NAME = "state-maps"
+
+        /** `<CODE>-<YYYYMMDD>.pmtiles` */
+        val FILE_PATTERN = Regex("""^([A-Z]{2})-(\d{8})\.pmtiles$""")
 
         fun sha256(file: File): String {
             val md = MessageDigest.getInstance("SHA-256")
