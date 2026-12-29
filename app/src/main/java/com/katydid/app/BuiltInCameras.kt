@@ -20,7 +20,13 @@ import java.util.zip.GZIPInputStream
  */
 object BuiltInCameras {
 
-    const val ASSET = "cameras-us.json.gz"
+    /**
+     * Gzip bytes under a neutral extension, on purpose: the Android
+     * packager GUNZIPS any asset whose name ends in ".gz" and stores it
+     * under the stripped name, so the app opened a file that was not
+     * there and retried for ever. `noCompress` keeps these exact bytes.
+     */
+    const val ASSET = "cameras-us.json.bin"
     const val META_ASSET = "cameras-us.meta.json"
 
     /** What the bundler recorded about the built-in list. */
