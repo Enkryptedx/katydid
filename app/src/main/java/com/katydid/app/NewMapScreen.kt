@@ -1042,8 +1042,18 @@ internal fun NewMapScreen(
     DisposableEffect(libreMap, zoomControls) {
         val map = libreMap
         if (map != null) {
-            zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }
-            zoomControls.zoomOut = { map.animateCamera(CameraUpdateFactory.zoomOut()) }
+            // A tap on + or - is the user moving the map, as much as a drag
+            // is: after it, no fix may pull the map away. These go through
+            // animateCamera (REASON_API_ANIMATION), so the gesture listener
+            // would not see them; mark it here.
+            zoomControls.zoomIn = {
+                startState = startState.copy(userMoved = true)
+                map.animateCamera(CameraUpdateFactory.zoomIn())
+            }
+            zoomControls.zoomOut = {
+                startState = startState.copy(userMoved = true)
+                map.animateCamera(CameraUpdateFactory.zoomOut())
+            }
         }
         onDispose {
             // Cleared so a stale lambda cannot drive a destroyed map after a
@@ -1338,8 +1348,13 @@ private fun addCameraLayers(
             // the bubble never blends with the number.
             PropertyFactory.textHaloColor("#1F6FEB"),
             PropertyFactory.textHaloWidth(1.4f),
+            // allow-overlap: a count is never hidden by a bubble or a name.
+            // ignore-placement FALSE: the count CLAIMS its box, so place
+            // labels placed after it (they sit above in the layer order)
+            // see it and step aside. With ignore-placement true the names
+            // could not know the numbers were there and drew over them.
             PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
+            PropertyFactory.textIgnorePlacement(false),
         ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
         NewMap.PLACES_LAYER,
     )
@@ -1365,8 +1380,13 @@ private fun addCameraLayers(
             // the bubble never blends with the number.
             PropertyFactory.textHaloColor("#1F6FEB"),
             PropertyFactory.textHaloWidth(1.4f),
+            // allow-overlap: a count is never hidden by a bubble or a name.
+            // ignore-placement FALSE: the count CLAIMS its box, so place
+            // labels placed after it (they sit above in the layer order)
+            // see it and step aside. With ignore-placement true the names
+            // could not know the numbers were there and drew over them.
             PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
+            PropertyFactory.textIgnorePlacement(false),
         ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
         NewMap.PLACES_LAYER,
     )
@@ -1432,8 +1452,9 @@ private fun addCameraLayers(
                 PropertyFactory.textHaloColor(colour),
                 PropertyFactory.textHaloWidth(1.2f),
                 PropertyFactory.textAllowOverlap(true),
-                // Counts must not evict city names from label placement.
-                PropertyFactory.textIgnorePlacement(true),
+                // The count claims its box so a town name moves aside;
+                // see the national count layer for the full note.
+                PropertyFactory.textIgnorePlacement(false),
             ).withFilter(Expression.has("point_count"))
                 .apply { minZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
             NewMap.PLACES_LAYER,
