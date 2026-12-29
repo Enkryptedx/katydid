@@ -114,11 +114,17 @@ fun FollowMePanel(
     var showingEnable by remember { mutableStateOf(false) }
     var showingLockSetup by remember { mutableStateOf(false) }
 
-    Box(
+    // The tabs are drawn HERE, under every Following screen - off, consent,
+    // lock setup, recovery code, locked and unlocked alike - so there is
+    // always a visible way out. They used to live inside the unlocked list
+    // only, which left the locked screen and the password setup as dead
+    // ends: no tab bar, and system Back closed the whole app.
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF0E1216)),
     ) {
+    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when {
             // Outranks everything: the recovery code exists in memory for this
             // one screen and must not be skipped past by the feature having
@@ -191,7 +197,22 @@ fun FollowMePanel(
             else -> FollowMeOffScreen(onStart = { showingEnable = true })
         }
     }
+        KatydidBottomNav(
+            items = katydidNavItems(),
+            selectedIndex = FOLLOWING_TAB_INDEX,
+            onSelect = { index ->
+                when (index) {
+                    0 -> onOpenScan()
+                    1 -> onOpenMap()
+                    else -> Unit
+                }
+            },
+        )
+    }
 }
+
+/** Following's position in the bottom tabs; the same index MainActivity uses. */
+const val FOLLOWING_TAB_INDEX = 2
 
 /**
  * The default state: off, and explaining itself before asking for anything.
@@ -733,18 +754,6 @@ private fun FollowMeWatchList(
                 )
             }
         }
-
-        KatydidBottomNav(
-            items = katydidNavItems(),
-            selectedIndex = 2,
-            onSelect = { index ->
-                when (index) {
-                    0 -> onOpenScan()
-                    1 -> onOpenMap()
-                    else -> Unit
-                }
-            },
-        )
     }
 }
 

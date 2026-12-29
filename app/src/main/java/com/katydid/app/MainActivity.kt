@@ -263,7 +263,15 @@ internal class MapZoomControls {
  * states that do not exist, and somebody eventually writes the code that gets
  * there.
  */
-private enum class MainView { MAP, NEARBY, FOLLOWING }
+internal enum class MainView { MAP, NEARBY, FOLLOWING }
+
+/**
+ * Where system Back lands from Following: the tab the user came from, never
+ * Following itself (a stale value would trap them), falling back to the Map.
+ * Pure, so the rule is tested.
+ */
+internal fun backTargetFrom(lastTab: MainView): MainView =
+    if (lastTab == MainView.FOLLOWING) MainView.MAP else lastTab
 
 /**
  * The darkening filter applied to the old map's tiles at night.
@@ -576,6 +584,15 @@ fun KatydidScreen() {
     // radio-permission result so availability is re-read after a grant.
     var view by remember { mutableStateOf(MainView.MAP) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
+
+    // The tab the user was on before Following, so system Back from any
+    // Following screen - including the locked one and the password setup -
+    // goes back there instead of closing the app. Following itself is never
+    // the target: see backTargetFrom.
+    var lastTab by remember { mutableStateOf(MainView.MAP) }
+    LaunchedEffect(view) {
+        if (view != MainView.FOLLOWING) lastTab = view
+    }
 
     // Night mode, read from the ambient state that KatydidNightModeHost owns.
     //
@@ -1046,6 +1063,12 @@ fun KatydidScreen() {
     // System back closes the Locate view before it closes the app, so the
     // full-screen takeover is never a one-way door.
     BackHandler(enabled = locateTarget != null) { locateTarget = null }
+
+    // Back from Following returns to the last tab. Never closes the app from
+    // a Following screen; the Locate handler above takes precedence.
+    BackHandler(enabled = view == MainView.FOLLOWING && locateTarget == null) {
+        view = backTargetFrom(lastTab)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
