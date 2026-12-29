@@ -929,7 +929,7 @@ internal fun NewMapScreen(
             // Downloaded state maps go in here, before publication, for the
             // same reason the raster does: they are positioned relative to the
             // tint layer, which only exists once the style has loaded.
-            stateMaps?.let { StateMapLayers.sync(style, it.store, night) }
+            stateMaps?.let { maps -> StateMapLayers.sync(style, maps.store, night) { maps.mapFailedToOpen(it) } }
             styleRef = style
         }
     }
@@ -940,7 +940,7 @@ internal fun NewMapScreen(
     LaunchedEffect(styleRef, stateMaps?.installedRevision, night) {
         val style = styleRef ?: return@LaunchedEffect
         val maps = stateMaps ?: return@LaunchedEffect
-        StateMapLayers.sync(style, maps.store, night)
+        StateMapLayers.sync(style, maps.store, night) { maps.mapFailedToOpen(it) }
     }
 
     // ---- the user's own position ---------------------------------------

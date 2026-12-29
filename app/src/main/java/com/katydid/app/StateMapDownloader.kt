@@ -262,6 +262,9 @@ class StateMapsState internal constructor(
     fun download(entry: StateMapEntry, allowMetered: Boolean = false) = launch(entry, allowMetered)
 
     fun cancel() {
+        // Cancel is the whole run: a "Download all" in progress must not
+        // carry on with the next state after the user stopped this one.
+        queue = emptyList()
         job?.cancel()
     }
 
@@ -280,17 +283,68 @@ class StateMapsState internal constructor(
         installedRevision++
     }
 
-    /** Make this version the one the map opens for its state. */
+    /**
+     * Make this version the one the map opens for its state.
+     *
+     * The fingerprint check hashes a file of 100 MB or more, so it runs on
+     * IO with "Checking the map" shown meanwhile; the choice is recorded
+     * first, the verdict goes to the store's bad list, and openable() -
+     * the SAME call the map uses - then names the version in use. What the
+     * notice says and what the map draws cannot disagree.
+     */
     fun choose(code: String, versionDate: String) {
+        val v = store.versions(code).firstOrNull { it.versionDate == versionDate } ?: return
         store.choose(code, versionDate)
-        fallbackNotice = store.openable(code, verify = true)?.let { f ->
-            f.fellBackFrom?.let { bad ->
-                "The ${StateMapCatalog.versionLabel(bad.versionDate)} version of $code did not pass its check, " +
-                    "so the ${StateMapCatalog.versionLabel(f.using.versionDate)} version is in use instead."
-            }
+        checking = code
+        fallbackNotice = null
+        scope?.launch {
+            withContext(Dispatchers.IO) { store.verify(v) }
+            checking = null
+            noteFallback(code)
+            installedRevision++
         }
+    }
+
+    /** The state whose file is being hashed right now, for the row to say "Checking the map". */
+    var checking by mutableStateOf<String?>(null)
+
+    /** Reads openable() and sets the notice if a fallback is in effect. */
+    internal fun noteFallback(code: String) {
+        fallbackNotice = store.openable(code)?.fellBackFrom?.let { bad ->
+            val using = store.openable(code)!!.using
+            "The ${StateMapsScreenWording.versionName(bad.versionDate)} version of $code did not pass its check, " +
+                "so the ${StateMapsScreenWording.versionName(using.versionDate)} version is in use instead."
+        }
+    }
+
+    /**
+     * The map could not open this state's file. Mark the version it was
+     * trying bad, so the next sync falls back to another and the screen
+     * says so. Called from the map's own failure path, not only from Use.
+     */
+    fun mapFailedToOpen(code: String) {
+        val using = store.openable(code)?.using ?: return
+        store.markBad(code, using.versionDate)
+        noteFallback(code)
         installedRevision++
     }
+
+    /** Runs the legacy-file migration once per process, off the main thread. */
+    fun migrateOnStart() {
+        scope?.launch {
+            val moved = withContext(Dispatchers.IO) { store.migrateLegacy() }
+            if (moved.isNotEmpty()) {
+                refresh()
+                installedRevision++
+            }
+            migrated = true
+        }
+    }
+
+    /** True once migrateOnStart has finished; the screen waits for it before listing. */
+    var migrated by mutableStateOf(false)
+
+    internal var scope: kotlinx.coroutines.CoroutineScope? = null
 
     /** Set when the chosen version failed and another was used. Cleared by the UI. */
     var fallbackNotice by mutableStateOf<String?>(null)
@@ -322,12 +376,18 @@ fun rememberStateMaps(): StateMapsState {
     val state = remember {
         val store = StateMapStore(context)
         StateMapsState(store, StateMapDownloader(store) { StateMapDownloader.networkState(context) })
-            .also { it.refresh() }
+            .also { it.scope = scope; it.refresh(); it.migrateOnStart() }
     }
+    state.scope = scope
     state.launch = { entry, allowMetered ->
         if (!state.isBusy) {
             state.activeCode = entry.code
-            state.job = scope.launch {
+            // The download job ends BEFORE the queue is continued: the old
+            // code called launch(next) from inside this job, while it was
+            // still active, so isBusy was true and the second state of
+            // "Download all" never started. The continuation now runs in a
+            // sibling coroutine that waits for this job to finish.
+            val job = scope.launch {
                 try {
                     val result = state.downloader.download(entry, allowMetered) { s ->
                         scope.launch { state.status[entry.code] = s }
@@ -337,9 +397,13 @@ fun rememberStateMaps(): StateMapsState {
                     state.activeCode = null
                     state.refresh()
                 }
-                // "Download all": continue with the next state only after a
-                // success; a failure (no WiFi, no space, cancel) stops the
-                // run so the same reason does not repeat for every state.
+            }
+            state.job = job
+            scope.launch {
+                job.join()
+                // Continue only after a success; a failure (no WiFi, no space)
+                // or Cancel (which empties the queue) stops the run so the
+                // same reason is not repeated for every state.
                 val next = state.queue.firstOrNull()
                 if (next != null && state.status[entry.code] == StateMapStatus.Installed) {
                     state.queue = state.queue.drop(1)

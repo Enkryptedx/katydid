@@ -279,7 +279,7 @@ object StateMapLayers {
      * whose file is gone is removed. Called from the style-load callback and
      * again whenever the installed set changes.
      */
-    fun sync(style: Style, store: StateMapStore, night: Boolean) {
+    fun sync(style: Style, store: StateMapStore, night: Boolean, onOpenFailed: (code: String) -> Unit = {}) {
         val palette = palette(night)
         val installed = store.installedCodes().toSet()
         // Remove states that were deleted, and states whose chosen version
@@ -296,6 +296,14 @@ object StateMapLayers {
             if (style.getSource(sourceId(code)) != null) continue
             // The chosen version, or the next good one - see StateMapStore.openable.
             val file: File = store.openable(code)?.using?.file ?: continue
+            // The open check. A file that is not a readable PMTiles archive
+            // is reported (the store marks that version bad and the next
+            // sync falls back) instead of being handed to the renderer,
+            // which would draw nothing and say nothing.
+            if (!StateMapStore.looksLikePmtiles(file)) {
+                onOpenFailed(code)
+                continue
+            }
             style.addSource(VectorSource(sourceId(code), "pmtiles://file://${file.absolutePath}"))
             // Directly above the saved-area tint: above the saved raster and the
             // overview, below places, cameras and the dot. Each addLayerAbove

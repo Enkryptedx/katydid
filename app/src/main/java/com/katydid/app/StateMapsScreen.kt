@@ -112,8 +112,19 @@ object StateMapsScreenWording {
     fun downloadAllTitle(count: Int, totalBytes: Long): String =
         "Download $count state${if (count == 1) "" else "s"} (${StateMapCatalog.sizeLabel(totalBytes)})?"
 
+    const val UNKNOWN_VERSION_LABEL = "Unknown version"
+    const val CHECKING = "Checking the map\u2026"
+
+    /** "2026-12-28", or "Unknown version" for a file that matched no published fingerprint. */
+    fun versionName(versionDate: String): String =
+        if (versionDate == StateMapStore.UNKNOWN_VERSION) UNKNOWN_VERSION_LABEL else StateMapCatalog.versionLabel(versionDate)
+
     fun versionLine(versionDate: String, sizeBytes: Long): String =
-        "Map data ${StateMapCatalog.versionLabel(versionDate)} \u00b7 ${StateMapCatalog.sizeLabel(sizeBytes)}"
+        if (versionDate == StateMapStore.UNKNOWN_VERSION) {
+            "$UNKNOWN_VERSION_LABEL \u00b7 ${StateMapCatalog.sizeLabel(sizeBytes)} \u00b7 not a published map; kept so you can delete it"
+        } else {
+            "Map data ${StateMapCatalog.versionLabel(versionDate)} \u00b7 ${StateMapCatalog.sizeLabel(sizeBytes)}"
+        }
 
     /** The row's one-line account of what happens off-screen, by status. */
     fun offScreenLine(status: StateMapStatus?): String? = when (status) {
@@ -141,8 +152,16 @@ fun StateMapsScreen(
 
     // Re-read the versions list whenever something installs, deletes or loads.
     val installed = remember(state.installedRevision) { state.store.installed() }
+    // Say so on the screen if any state is running on a fallback right now.
+    LaunchedEffect(state.installedRevision) {
+        if (state.fallbackNotice == null) {
+            installed.map { it.code }.distinct().forEach { code -> state.noteFallback(code) }
+        }
+    }
+    // "In use" is what the map actually opens (openable), not merely what
+    // was chosen - a chosen version on the bad list is not in use.
     val chosen = remember(state.installedRevision) {
-        installed.map { it.code }.distinct().associateWith { state.store.chosen(it)?.versionDate }
+        installed.map { it.code }.distinct().associateWith { state.store.openable(it)?.using?.versionDate }
     }
 
     // Save a copy: the platform's own "create document" dialog. No permission.
@@ -300,6 +319,7 @@ fun StateMapsScreen(
                     status = status,
                     versions = versions,
                     chosenVersion = chosen[entry.code],
+                    checking = state.checking == entry.code,
                     actions = StateMapWording.actions(status, busyElsewhere),
                     onDownload = {
                         askingMetered = StateMapDownloader.networkState(context).metered
@@ -381,7 +401,7 @@ fun StateMapsScreen(
             onDismissRequest = { deleting = null },
             title = {
                 Text(
-                    text = "Delete the ${v.code} map from ${StateMapCatalog.versionLabel(v.versionDate)}?",
+                    text = "Delete the ${v.code} map (${StateMapsScreenWording.versionName(v.versionDate)})?",
                     color = KatydidColors.TextPrimary,
                     fontFamily = SpaceGrotesk,
                     fontWeight = FontWeight.SemiBold,
@@ -514,6 +534,7 @@ private fun StateMapScreenRow(
     status: StateMapStatus?,
     versions: List<StateMapStore.Installed>,
     chosenVersion: String?,
+    checking: Boolean,
     actions: StateMapWording.Actions,
     onDownload: () -> Unit,
     onResume: () -> Unit,
@@ -539,10 +560,10 @@ private fun StateMapScreenRow(
         Spacer(Modifier.height(2.dp))
         // The current download's line: size + date, or the transfer state.
         Text(
-            text = if (status == StateMapStatus.Installed && versions.isNotEmpty()) {
-                "Latest version is on this phone"
-            } else {
-                StateMapWording.statusLine(entry, status)
+            text = when {
+                status == StateMapStatus.Installed -> "On this phone \u00b7 latest version"
+                versions.isNotEmpty() && (status == null || status == StateMapStatus.NotInstalled) -> "On this phone \u00b7 an older or unknown version"
+                else -> StateMapWording.statusLine(entry, status)
             },
             color = if (status is StateMapStatus.Failed) Tuning.AmberBanner else KatydidColors.TextFaint,
             fontFamily = Inter,
@@ -569,6 +590,10 @@ private fun StateMapScreenRow(
         StateMapsScreenWording.offScreenLine(status)?.let {
             Spacer(Modifier.height(6.dp))
             Text(text = it, color = KatydidColors.TextFaint, fontFamily = Inter, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+        if (checking) {
+            Spacer(Modifier.height(6.dp))
+            Text(text = StateMapsScreenWording.CHECKING, color = Tuning.GreenBanner, fontFamily = Inter, fontSize = 11.5.sp)
         }
 
         // Every version on the phone, newest first, each with its own buttons.
@@ -599,7 +624,7 @@ private fun StateMapScreenRow(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable(enabled = !inUse) { onUse(v) }
-                            .semantics { contentDescription = if (inUse) "This version is in use" else "Use the ${StateMapCatalog.versionLabel(v.versionDate)} version" }
+                            .semantics { contentDescription = if (inUse) "This version is in use" else "Use the ${StateMapsScreenWording.versionName(v.versionDate)} version" }
                             .heightIn(min = 40.dp)
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                     )
