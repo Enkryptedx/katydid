@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -30,17 +32,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.sp
 import com.katydid.app.design.ChipTone
 import com.katydid.app.design.DeviceRow
@@ -315,6 +322,7 @@ fun NearbyDevicesPanel(
     // Which cards have their technical details open. Keyed by device, so a
     // throttled list refresh cannot collapse what the user just opened.
     val expandedCards = remember { mutableStateMapOf<String, Boolean>() }
+    var radarFocus by remember { mutableStateOf<String?>(null) }
 
     // Opening a device from the Map's banner: switch to the tab that is
     // guaranteed to contain it, and expand its card.
@@ -325,6 +333,33 @@ fun NearbyDevicesPanel(
         val key = focusDeviceKey ?: return@LaunchedEffect
         tab = ScanTab.ALL
         expandedCards[key] = true
+        radarFocus = key
+    }
+
+    // The dot the user is looking at: set by tapping a dot OR by opening a
+    // card, so the radar and the list always point at the same signal. The
+    // card goes to the front of the list and is opened; the list scrolls so
+    // it is on screen under the radar.
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var radarChoices by remember { mutableStateOf<List<DetectedDevice>>(emptyList()) }
+    fun focusFromRadar(key: String) {
+        radarChoices = emptyList()
+        radarFocus = key
+        tab = ScanTab.ALL
+        expandedCards[key] = true
+        scope.launch {
+            // Wait for the recomposition that re-sorts the focused card to
+            // the front of the device rows BEFORE looking for it. Reading the
+            // layout first found the card's OLD index - fine when it was off
+            // screen, but a card already visible lower down then scrolled
+            // past itself. withFrameNanos yields until the next frame has
+            // been produced, by which point the list has the new order.
+            withFrameNanos { }
+            withFrameNanos { }
+            val index = scrollTargetFor(listState.layoutInfo.visibleItemsInfo.map { it.index to it.key }, listState.layoutInfo.totalItemsCount, key)
+            listState.animateScrollToItem(index)
+        }
     }
 
     // Flagged, minus the user's own gear and anything snoozed.
@@ -365,7 +400,7 @@ fun NearbyDevicesPanel(
         // needs the device's index in the LazyColumn, which depends on how
         // many header items happen to precede the rows - a number that drifts
         // every time this screen gains a panel.
-        val key = focusDeviceKey
+        val key = radarFocus ?: focusDeviceKey
         if (key == null) list else list.sortedByDescending { it.key == key }
     }
 
@@ -429,6 +464,7 @@ fun NearbyDevicesPanel(
         // every other screen. See NightVision.kt and NightMode.kt.
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -479,14 +515,51 @@ fun NearbyDevicesPanel(
             }
 
             item {
+                val radarDevices = radarDevices(all)
                 HonestRadar(
-                    blips = radarBlips(all),
+                    blips = radarBlips(radarDevices),
+                    highlightedId = radarFocus,
+                    onTapBlips = { hits ->
+                        val keys = hits.map { it.id }
+                        when (keys.size) {
+                            0 -> Unit
+                            1 -> focusFromRadar(keys.single())
+                            // Overlapping dots: let the person choose rather
+                            // than guess which one they meant.
+                            else -> radarChoices = radarDevices.filter { it.key in keys }
+                                .sortedBy { keys.indexOf(it.key) }
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 RadarCaption()
+                // A highlighted signal that has since left the list. Said
+                // plainly; never "clear" - absence of a broadcast is not an
+                // all-clear.
+                radarFocus?.let { key ->
+                    if (all.none { it.key == key }) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = RADAR_GONE_NOTE,
+                            color = KatydidColors.TextFaint,
+                            fontFamily = Inter,
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (radarChoices.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    RadarChooser(
+                        choices = radarChoices,
+                        onPick = { focusFromRadar(it.key) },
+                        onDismiss = { radarChoices = emptyList() },
+                    )
+                }
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
@@ -520,7 +593,11 @@ fun NearbyDevicesPanel(
                         myDeviceEntries.firstOrNull { entry -> entry.id == device.key }?.name
                     },
                     onToggle = {
-                        expandedCards[device.key] = expandedCards[device.key] != true
+                        val opening = expandedCards[device.key] != true
+                        expandedCards[device.key] = opening
+                        // Opening a card highlights its dot; closing it clears
+                        // the highlight only if it was this card's.
+                        if (opening) radarFocus = device.key else if (radarFocus == device.key) radarFocus = null
                     },
                     onLocate = { onLocate(device) },
                     onMarkMine = { onMarkMine(device) },
@@ -763,8 +840,86 @@ private fun verdictSubline(
  * tell the same story. The angle is chosen inside [HonestRadar] from the
  * device key and means nothing.
  */
+/** The devices the radar draws: the same fourteen the dots come from, in order. */
+internal fun radarDevices(devices: List<DetectedDevice>): List<DetectedDevice> = devices.take(RADAR_MAX_DOTS)
+
+internal const val RADAR_MAX_DOTS = 14
+
+/** Said under the radar when the highlighted signal has stopped broadcasting. */
+const val RADAR_GONE_NOTE = "No longer heard"
+
+/**
+ * Where the list scrolls when the focused row cannot be located by key -
+ * the radar item itself, so the rows directly below it are in view.
+ */
+internal const val FIRST_DEVICE_ROW_FALLBACK = 2
+
+/**
+ * Which item index to scroll to for the focused device.
+ *
+ * Pure, over the list's own (index, key) pairs as of the CURRENT layout -
+ * i.e. after the re-sort has put the focused card first among the rows. If
+ * the card is laid out (visible or in the prefetch window) its index is
+ * used; otherwise the radar item, which the rows sit directly under. Both
+ * put the card on screen without ever scrolling past it, whether it started
+ * visible lower down, off screen, or behind an extra header card such as the
+ * crash notice.
+ */
+internal fun scrollTargetFor(laidOut: List<Pair<Int, Any?>>, totalItems: Int, key: String): Int {
+    val match = laidOut.firstOrNull { (_, k) -> k?.toString()?.endsWith(":$key") == true }?.first
+    return (match ?: FIRST_DEVICE_ROW_FALLBACK).coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+}
+
+/** Overlapping dots: a short list to pick from, each row a 48 dp target. */
+@Composable
+private fun RadarChooser(
+    choices: List<DetectedDevice>,
+    onPick: (DetectedDevice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(KatydidColors.CardSurface)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "${choices.size} signals under your finger \u2014 which one?",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 11.sp,
+        )
+        for (device in choices) {
+            val label = device.match?.label ?: unknownLabelFor(device.kind)
+            Text(
+                text = "$label \u00b7 ${device.shortId}",
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { onPick(device) }
+                    .semantics { contentDescription = "Open the card for $label" }
+                    .padding(vertical = 12.dp),
+            )
+        }
+        Text(
+            text = "Not now",
+            color = KatydidColors.TextFaint,
+            fontFamily = Inter,
+            fontSize = 12.sp,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clickable { onDismiss() }
+                .padding(vertical = 12.dp),
+        )
+    }
+}
+
 private fun radarBlips(devices: List<DetectedDevice>): List<RadarBlip> =
-    devices.take(14).map { device ->
+    devices.map { device ->
         val visual = visualFor(device)
         RadarBlip(
             id = device.key,

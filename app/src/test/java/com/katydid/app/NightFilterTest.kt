@@ -174,6 +174,9 @@ class NightFilterTest {
             1,
             bare,
         )
+        // Dialog windows sit outside the overlay's subtree, so they get the
+        // filter through ONE named modifier that says why.
+        assertTrue(main.contains("fun Modifier.nightVisionDialog(night: Boolean)"))
     }
 
     @Test
@@ -181,8 +184,12 @@ class NightFilterTest {
         // They are children of the overlay wrapper now. Filtering again would
         // put them through two layers and leave them a different red from the
         // rest of the app.
-        assertFalse(source("NearbyDevicesScreen.kt").contains(".nightVision"))
-        assertFalse(source("FollowMeScreen.kt").contains(".nightVision"))
+        assertFalse(source("NearbyDevicesScreen.kt").contains(".nightVision("))
+        assertFalse(source("FollowMeScreen.kt").contains(".nightVision("))
+        // ".nightVisionDialog(" is the one allowed form: it filters a dialog
+        // WINDOW, which the root overlay cannot reach. Screen content itself
+        // is never filtered twice.
+        assertFalse(source("FollowMeScreen.kt").contains(".nightVisionOverlay("))
     }
 
     // ---- helpers ----------------------------------------------------------

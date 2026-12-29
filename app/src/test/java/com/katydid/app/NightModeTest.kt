@@ -202,6 +202,9 @@ class NightModeTest {
             "Following must not filter itself a second time",
             source("FollowMeScreen.kt").contains(".nightVision("),
         )
+        // The dialog modifier is allowed: a dialog window is outside the
+        // root overlay and would otherwise be bright at night.
+        assertTrue(source("FollowMeScreen.kt").contains(".nightVisionDialog("))
     }
 
     @Test

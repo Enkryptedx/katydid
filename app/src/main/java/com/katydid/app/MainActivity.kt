@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -263,7 +264,15 @@ internal class MapZoomControls {
  * states that do not exist, and somebody eventually writes the code that gets
  * there.
  */
-private enum class MainView { MAP, NEARBY, FOLLOWING }
+internal enum class MainView { MAP, NEARBY, FOLLOWING, STATE_MAPS }
+
+/**
+ * Where system Back lands from Following: the tab the user came from, never
+ * Following itself (a stale value would trap them), falling back to the Map.
+ * Pure, so the rule is tested.
+ */
+internal fun backTargetFrom(lastTab: MainView): MainView =
+    if (lastTab == MainView.FOLLOWING || lastTab == MainView.STATE_MAPS) MainView.MAP else lastTab
 
 /**
  * The darkening filter applied to the old map's tiles at night.
@@ -410,6 +419,17 @@ fun KatydidNightModeHost(content: @Composable () -> Unit) {
  */
 fun Modifier.nightVisionOverlay(night: Boolean): Modifier = this.nightVision(night)
 
+/**
+ * The night filter for content drawn in a DIALOG WINDOW.
+ *
+ * A dialog is its own window, outside the subtree [nightVisionOverlay]
+ * wraps, so the root filter never reaches it and a pop-up at night came up
+ * bright. This is the one other place the filter is applied, and only for
+ * content that is not inside the main window; a screen must still never
+ * filter itself (see NightFilterTest).
+ */
+fun Modifier.nightVisionDialog(night: Boolean): Modifier = this.nightVisionOverlay(night)
+
 @Composable
 fun KatydidScreen() {
     val context = LocalContext.current
@@ -550,6 +570,19 @@ fun KatydidScreen() {
     var saveHintDismissed by remember { mutableStateOf(false) }
 
     var inViewCount by remember { mutableStateOf<Int?>(null) }
+
+    /**
+     * Bumped by the memory guard to throw the old map away and rebuild it.
+     * Keyed into OsmMap so a new MapView (and a new, empty tile cache)
+     * replaces the one holding the memory.
+     */
+    var mapRelease by remember { mutableIntStateOf(0) }
+
+    /**
+     * How many marks the showing map actually drew for those cameras - the
+     * clusters and lone pins a person can see. Null until a map reports it.
+     */
+    var dotsInView by remember { mutableStateOf<Int?>(null) }
     // Per-kind in-view counts, so the filter panel can say "0 in view" for a
     // kind the user's area simply does not have.
     var inViewPerKind by remember { mutableStateOf<Map<CameraKind, Int>>(emptyMap()) }
@@ -576,6 +609,15 @@ fun KatydidScreen() {
     // radio-permission result so availability is re-read after a grant.
     var view by remember { mutableStateOf(MainView.MAP) }
     var radioPermissionTick by remember { mutableIntStateOf(0) }
+
+    // The tab the user was on before Following, so system Back from any
+    // Following screen - including the locked one and the password setup -
+    // goes back there instead of closing the app. Following itself is never
+    // the target: see backTargetFrom.
+    var lastTab by remember { mutableStateOf(MainView.MAP) }
+    LaunchedEffect(view) {
+        if (view != MainView.FOLLOWING && view != MainView.STATE_MAPS) lastTab = view
+    }
 
     // Night mode, read from the ambient state that KatydidNightModeHost owns.
     //
@@ -750,6 +792,8 @@ fun KatydidScreen() {
         clusters = viewport.clusters
         inViewCount = viewport.total
         inViewPerKind = viewport.perKind
+        // The old map draws exactly these clusters; the new map reports its own.
+        if (!newMapEnabled) dotsInView = viewport.clusters.size
     }
 
     /** Locate-me: fresh fix, clean re-centre, and a dataset refresh if due. */
@@ -931,8 +975,16 @@ fun KatydidScreen() {
     // says so out loud.
     LaunchedEffect(radio.memoryPressureNotice) {
         val notice = radio.memoryPressureNotice ?: return@LaunchedEffect
+        // Both maps, not just the new one. Switching the MapLibre map off
+        // disposes its MapView and native sources; bumping mapRelease
+        // re-keys the osmdroid MapView so the old one is detached and its
+        // tile cache, overlays and bitmap pool go with it. The camera
+        // position is kept through sharedCamera, so the rebuilt map opens
+        // where the released one was.
         newMapEnabled = false
         selectedCamera = null
+        mapRelease++
+        BitmapPool.getInstance().clearBitmapPool()
         mapNotice = notice
         radio.memoryPressureNotice = null
     }
@@ -1047,6 +1099,16 @@ fun KatydidScreen() {
     // full-screen takeover is never a one-way door.
     BackHandler(enabled = locateTarget != null) { locateTarget = null }
 
+    // Back from Following returns to the last tab. Never closes the app from
+    // a Following screen; the Locate handler above takes precedence.
+    // While the recovery code is on screen, Back asks before leaving (the
+    // panel shows the question); otherwise Back goes straight to the last tab.
+    var recoveryShowing by remember { mutableStateOf(false) }
+    var recoveryBackRequest by remember { mutableIntStateOf(0) }
+    BackHandler(enabled = (view == MainView.FOLLOWING || view == MainView.STATE_MAPS) && locateTarget == null) {
+        if (view == MainView.FOLLOWING && recoveryShowing) recoveryBackRequest++ else view = backTargetFrom(lastTab)
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -1158,9 +1220,19 @@ fun KatydidScreen() {
                         boundsSource = MapSource.LIBRE
                     },
                     onCamera = { sharedCamera = it },
+                    onDotsDrawn = { dotsInView = it },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
+                // key(mapRelease): when the memory guard bumps the counter the
+                // WHOLE OsmMap composable leaves the composition and comes
+                // back - its remember{}, its AndroidView and its
+                // DisposableEffects. That is what detaches the old MapView
+                // (the effect's onDispose runs mapView.onDetach()) and puts a
+                // new one on screen. A keyed remember alone was not
+                // enough: AndroidView's factory runs once, so the old view
+                // stayed in the tree and a second one was created unseen.
+                androidx.compose.runtime.key(mapRelease) {
                 OsmMap(
                     locationGranted = locationGranted,
                     locateRequest = locateRequest,
@@ -1200,6 +1272,7 @@ fun KatydidScreen() {
                         .fillMaxSize()
                         .nightVisionOverlay(stealth),
                 )
+                }
             }
 
             // EVERYTHING DRAWN OVER THE MAP, filtered as one subtree.
@@ -1223,40 +1296,10 @@ fun KatydidScreen() {
                     .fillMaxSize()
                     .nightVisionOverlay(stealth),
             ) {
-            if (view == MainView.MAP) {
-                NewMapSwitch(
-                    enabled = newMapEnabled,
-                    readout = newMapReadout,
-                    onToggle = {
-                        newMapEnabled = !newMapEnabled
-                        // A camera card belongs to the map that was showing.
-                        selectedCamera = null
-                        newMapReadout = ""
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        // ABOVE the credits, and above the save prompt too.
-                        //
-                        // At 10dp this box sat straight on top of the
-                        // OpenStreetMap credit strip, which is a licence
-                        // requirement and has to stay readable - a debug widget
-                        // is the last thing that may cover it. Raising it only
-                        // past the attribution would then have put it on the
-                        // save prompt, which shares this corner, so the offset
-                        // is derived from where MapControlLayout actually ends
-                        // that prompt rather than from a number that happens to
-                        // look right today.
-                        .padding(
-                            start = MapControlLayout.EDGE_DP.dp,
-                            bottom = (
-                                MapControlLayout.ATTRIBUTION_CLEARANCE_DP +
-                                    MapControlLayout.SAVE_PROMPT_HEIGHT_DP +
-                                    MapControlLayout.GAP_DP
-                                ).dp,
-                        )
-                        .zIndex(4f),
-                )
-            }
+            // The "New map (test)" switch used to float here, over the map's
+            // bottom-left corner, where it covered cameras: a photo in
+            // Evansville read "4 cameras in view" with one dot visible. It
+            // now lives OFF the map, in MapBottomChrome.
 
             if (view == MainView.MAP) {
             // Stacked so a wide "Location unavailable" pill and the in-view
@@ -1278,6 +1321,7 @@ fun KatydidScreen() {
                 }
                 CamerasInViewPill(
                     count = inViewCount,
+                    dots = dotsInView,
                     filtered = enabledKinds.size < CameraKind.entries.size,
                     modifier = Modifier.padding(top = 6.dp),
                 )
@@ -1673,6 +1717,17 @@ fun KatydidScreen() {
                 )
             }
 
+            if (view == MainView.STATE_MAPS) {
+                StateMapsScreen(
+                    state = stateMaps,
+                    onBack = { view = MainView.MAP },
+                    onOpenScan = { view = MainView.NEARBY },
+                    onOpenMap = { view = MainView.MAP },
+                    onOpenFollowing = { view = MainView.FOLLOWING },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             if (view == MainView.FOLLOWING) {
                 FollowMePanel(
                     state = followMe.state,
@@ -1709,6 +1764,9 @@ fun KatydidScreen() {
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
+                    onRecoveryShowing = { recoveryShowing = it },
+                    backRequest = recoveryBackRequest,
+                    onLeaveConfirmed = { view = backTargetFrom(lastTab) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1718,6 +1776,15 @@ fun KatydidScreen() {
         if (view == MainView.MAP) {
             MapBottomChrome(
                 onSaveArea = { offlineOpen = true },
+                onStateMaps = { view = MainView.STATE_MAPS },
+                newMapEnabled = newMapEnabled,
+                newMapReadout = newMapReadout,
+                onToggleNewMap = {
+                    newMapEnabled = !newMapEnabled
+                    // A camera card belongs to the map that was showing.
+                    selectedCamera = null
+                    newMapReadout = ""
+                },
                 modifier = Modifier
                     .zIndex(3f)
                     .nightVisionOverlay(stealth),
@@ -1869,11 +1936,12 @@ private fun GpsStatusPill(
 @Composable
 private fun CamerasInViewPill(
     count: Int?,
+    dots: Int?,
     filtered: Boolean,
     modifier: Modifier = Modifier,
 ) {
     // Unknown count renders nothing at all - never a confident "0".
-    val text = MapViewportRules.inViewText(count, filtered) ?: return
+    val text = MapViewportRules.inViewText(count, filtered, dots) ?: return
     // No "zoom in to see pins" any more: clusters render at every zoom, so the
     // map is never blank and the hint would be telling the user to fix a
     // problem that no longer exists.
@@ -2364,6 +2432,8 @@ private fun OsmMap(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnBounds by rememberUpdatedState(onBounds)
 
+    // Plain remember: the host wraps this composable in key(mapRelease), so a
+    // release recreates everything here, this included. See the call site.
     val mapView = remember {
         // The provider is the whole privacy story: it is assembled from the
         // bundled base, the user's saved areas and an upscaler, with NO
@@ -2877,6 +2947,10 @@ private fun MapTopChrome(
 @Composable
 private fun MapBottomChrome(
     onSaveArea: () -> Unit,
+    onStateMaps: () -> Unit,
+    newMapEnabled: Boolean,
+    newMapReadout: String,
+    onToggleNewMap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -2915,6 +2989,38 @@ private fun MapBottomChrome(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(10.dp))
+        // One short row for the two links, so the chrome stays the height it
+        // was and the map keeps its room (at large text the map had shrunk
+        // to a sliver when these were two full button rows):
+        //  - "State maps" opens its own screen for a whole state. Distinct
+        //    from "Save this area" below, which keeps the few streets on
+        //    screen; the two were one panel and got mixed up.
+        //  - the "New map (test)" switch, off the map so it cannot cover a
+        //    camera.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "State maps \u203a",
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onStateMaps() }
+                    .semantics { contentDescription = "State maps: download a whole state for offline use" }
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            NewMapSwitch(
+                enabled = newMapEnabled,
+                readout = newMapReadout,
+                onToggle = onToggleNewMap,
+            )
+        }
         Row(modifier = Modifier.fillMaxWidth()) {
             KatydidGhostButton(
                 label = "Save this area",

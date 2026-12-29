@@ -730,14 +730,29 @@ fun rememberRadioScan(
     val memoryGuard = remember { MemoryGuard() }
     LaunchedEffect(foreground) {
         if (!foreground) return@LaunchedEffect
+        var sinceSample = MemoryLog.INTERVAL_MS
         while (true) {
-            val lists = store.sizes() + " flagged=" + state.flagged.size + " budget=" + startBudget.recentStarts(SystemClock.elapsedRealtime())
-            val sample = memoryLog.sample(lists)
-            memoryLog.append(sample)
-            if (memoryGuard.evaluate(sample) == MemoryGuard.Action.RELEASE_MAP) {
-                state.memoryPressureNotice = MemoryGuard.notice(memoryGuard.lastReason ?: "memory high")
+            if (sinceSample >= MemoryLog.INTERVAL_MS) {
+                sinceSample = 0L
+                val lists = store.sizes() + " flagged=" + state.flagged.size + " budget=" + startBudget.recentStarts(SystemClock.elapsedRealtime())
+                val sample = memoryLog.sample(lists)
+                memoryLog.append(sample)
+                if (memoryGuard.evaluate(sample) == MemoryGuard.Action.RELEASE_MAP) {
+                    state.memoryPressureNotice = MemoryGuard.notice(memoryGuard.lastReason ?: "memory high")
+                }
             }
-            delay(MemoryLog.INTERVAL_MS)
+            sinceSample += DEBUG_POLL_MS
+            // Test seam: a debug build with filesDir/debug-release-maps present
+            // (run-as only; a phone never has it) fires one release and
+            // deletes the file, so the release path can be proven on an
+            // emulator without filling memory. Inert otherwise.
+            if (BuildConfig.DEBUG) {
+                val trigger = java.io.File(context.applicationContext.filesDir, DEBUG_RELEASE_TRIGGER)
+                if (trigger.isFile && trigger.delete()) {
+                    state.memoryPressureNotice = MemoryGuard.notice("test trigger")
+                }
+            }
+            delay(DEBUG_POLL_MS)
         }
     }
 
@@ -785,6 +800,12 @@ fun rememberRadioScan(
 internal fun isRadioStateAction(action: String?): Boolean =
     action == BluetoothAdapter.ACTION_STATE_CHANGED ||
         action == WifiManager.WIFI_STATE_CHANGED_ACTION
+
+/** Debug-only file that fires one map release when present. See the memory loop. */
+internal const val DEBUG_RELEASE_TRIGGER = "debug-release-maps"
+
+/** Loop tick for the memory/trigger loop; samples still land every MemoryLog.INTERVAL_MS. */
+internal const val DEBUG_POLL_MS = 5_000L
 
 /** The only two broadcast actions the power receiver acts on. */
 internal fun isPowerAction(action: String?): Boolean =
