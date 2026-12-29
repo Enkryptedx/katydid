@@ -131,6 +131,29 @@ private fun agoWord(ageMs: Long): String {
  * first, so a tracker arriving after a body camera replaced it and the more
  * serious warning vanished without trace.
  */
+/**
+ * Turns what the radios heard into the clues [PoliceVehicleClues] reasons
+ * about. Only matched devices with a family can be a clue; the rules decide
+ * which families count.
+ */
+internal fun policeVehicleClues(
+    devices: List<DetectedDevice>,
+    nowElapsed: Long,
+): List<PoliceVehicleClues.Clue> = devices.mapNotNull { device ->
+    val match = device.match ?: return@mapNotNull null
+    val category = match.category ?: return@mapNotNull null
+    if (device.isTest) return@mapNotNull null
+    PoliceVehicleClues.Clue(
+        deviceKey = device.key,
+        maker = PoliceVehicleClues.makerOf(match.label),
+        category = category,
+        label = match.label,
+        seenAtMs = device.lastSeenElapsed,
+        // Weak means "would be listed, not alerted, on its own".
+        weak = !category.alerts || match.tier == ConfidenceTier.WEAK,
+    )
+}
+
 fun selectRadioAlert(
     devices: List<DetectedDevice>,
     nowElapsed: Long,
