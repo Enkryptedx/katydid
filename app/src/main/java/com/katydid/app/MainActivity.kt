@@ -1112,14 +1112,23 @@ fun KatydidScreen() {
         val box = bounds
         when {
             box == null || box.zoom < MapTiles.STREET_ZOOM -> false
-            // On the new map an installed state already has every street
-            // here; the prompt would be asking to save what is saved.
+            // On the new map an installed state that REALLY has streets here
+            // (its archive holds the street-zoom tile at this spot, not just
+            // a bounding box that reaches over the state line) means there
+            // is nothing to save.
             newMapEnabled && stateMaps.store.covers((box.south + box.north) / 2.0, (box.west + box.east) / 2.0) -> false
             else -> !offline.hasStreetDetail(
                 (box.south + box.north) / 2.0,
                 (box.west + box.east) / 2.0,
             )
         }
+    }
+    // When no installed state has streets here but a published one would,
+    // the prompt offers that state instead of a saved area.
+    val stateOffer = remember(bounds, needsSave, newMapEnabled, stateMaps.installedRevision) {
+        val box = bounds
+        if (!needsSave || !newMapEnabled || box == null) null
+        else stateMaps.store.offerFor((box.south + box.north) / 2.0, (box.west + box.east) / 2.0)
     }
 
     // System back closes the Locate view before it closes the app, so the
@@ -1585,8 +1594,9 @@ fun KatydidScreen() {
                 !offline.saving && !saveHintDismissed && promptRect != null
             ) {
                 SaveThisAreaPrompt(
-                    onClick = { offlineOpen = true },
+                    onClick = { if (stateOffer != null) view = MainView.STATE_MAPS else offlineOpen = true },
                     onDismiss = { saveHintDismissed = true },
+                    offerState = stateOffer?.name,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(
