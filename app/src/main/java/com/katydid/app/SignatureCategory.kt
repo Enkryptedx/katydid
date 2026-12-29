@@ -157,7 +157,7 @@ enum class SignatureCategory(
     ),
 
     /**
-     * Automatic number-plate reader.
+     * Automatic license plate reader.
      *
      * Listed, never alerted - and the map is the better guide. Most fixed
      * plate readers have no radio a phone can hear at all, so silence here
@@ -198,7 +198,7 @@ enum class SignatureCategory(
     /**
      * Video recording built for vehicles or buildings.
      *
-     * Listed, never alerted. These makers fit school buses, refuse trucks,
+     * Listed, never alerted. These makers fit school buses, garbage trucks,
      * ambulances and shop ceilings at least as often as patrol cars.
      */
     FLEET_VIDEO(
@@ -211,7 +211,7 @@ enum class SignatureCategory(
      * A router built into a vehicle.
      *
      * Listed, never alerted, and deliberately weak: ambulances, buses,
-     * delivery vans and shop back rooms run exactly the same hardware.
+     * delivery vans and stores run exactly the same hardware.
      */
     VEHICLE_ROUTER(
         label = "Possible vehicle router",

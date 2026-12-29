@@ -220,7 +220,7 @@ object Signatures {
                     label = "Public-safety vendor gear (Tait)",
                     evidence = "Bluetooth company ID 0x${hex4(id)} \u2014 $registrant. " +
                         "Tait makes two-way radios for police and fire crews, and also " +
-                        "for utilities, mines, taxi fleets and event staff, so this may " +
+                        "for utilities, mines, cab fleets and event staff, so this may " +
                         "be any of those.",
                     surveillance = true,
                     bestEffort = true,
@@ -487,6 +487,21 @@ object Signatures {
          */
         addressKind: BluetoothAddressKind = BluetoothAddressKind.UNKNOWN,
     ): SignatureMatch? {
+        // Flock's battery pack announces itself by name. Weak: a Bluetooth
+        // name is typed by whoever configured the device.
+        if (advertisedName?.trim() == FLOCK_BT_NAME) {
+            return SignatureMatch(
+                label = "Possible plate reader (Flock Safety)",
+                evidence = "Bluetooth name is exactly \"$FLOCK_BT_NAME\", which is what " +
+                    "Flock Safety calls their external battery pack. A Bluetooth name " +
+                    "can be typed by anyone, so this is a guess from a label rather " +
+                    "than from the radio itself.",
+                surveillance = true,
+                bestEffort = true,
+                category = SignatureCategory.PLATE_READER,
+                tier = ConfidenceTier.WEAK,
+            )
+        }
         if (record != null) {
             matchManufacturerData(record)?.let { return it }
 
@@ -707,7 +722,7 @@ object Signatures {
      * [deviceClass] is read for *context only* and never creates a match on its
      * own: the Class of Device on these modules is routinely "Uncategorized",
      * which is also what a large share of ordinary Bluetooth hardware reports.
-     * Matching on it would flag half a car park.
+     * Matching on it would flag half a parking lot.
      */
     fun matchClassic(name: String?, deviceClass: BluetoothClass?): SignatureMatch? {
         val trimmed = name?.trim()
@@ -865,6 +880,19 @@ object Signatures {
     /** Longest first; see [longestPrefixMatch]. */
     private val PREFIX_LENGTHS = intArrayOf(9, 7, 6)
 
+    /**
+     * Flock Safety's own network name: exactly "Flock", or "Flock-" and
+     * anything after it, in any case.
+     *
+     * Deliberately anchored at both ends. "Flocknet", "The Flock" and
+     * "Flock of Seagulls" are somebody else's network and must not be called
+     * a plate reader.
+     */
+    private val FLOCK_SSID = Regex("^flock(-.*)?$", RegexOption.IGNORE_CASE)
+
+    /** The advertised name of Flock's external battery pack, exactly. */
+    private const val FLOCK_BT_NAME = "FS Ext Battery"
+
     private fun buildOuiSignatures(transport: String): Map<String, SignatureMatch> = buildMap {
         fun add(
             prefixes: Set<String>,
@@ -955,7 +983,7 @@ object Signatures {
         add(
             SignatureTables.OUI_GENETEC, "Possible plate reader (Genetec)",
             "Genetec Inc.", SignatureCategory.PLATE_READER, ConfidenceTier.MODERATE,
-            caveat = ". Genetec makes plate readers and also ordinary building security systems, so this may be a door controller or a car park camera",
+            caveat = ". Genetec makes plate readers and also ordinary building security systems, so this may be a door controller or a parking lot camera",
         )
         add(
             SignatureTables.OUI_NEOLOGY, "Possible plate reader (Neology)",
@@ -975,7 +1003,7 @@ object Signatures {
         add(
             SignatureTables.OUI_LVT, "Possible surveillance trailer (LVT)",
             "LVT", SignatureCategory.SURVEILLANCE_TRAILER, ConfidenceTier.MODERATE,
-            caveat = ". LVT makes towable camera masts, which are parked at building sites and car parks as well as by police",
+            caveat = ". LVT makes towable camera masts, which are parked at construction sites and parking lots as well as by police",
         )
         add(
             SignatureTables.OUI_CROSSMATCH, "Possible fingerprint scanner (Cross Match)",
@@ -985,7 +1013,7 @@ object Signatures {
         add(
             SignatureTables.OUI_TAIT, "Public-safety vendor gear (Tait)",
             "Tait Electronics / TAIT Global", SignatureCategory.PUBLIC_SAFETY, ConfidenceTier.WEAK,
-            caveat = ". Tait radios are carried by police and fire crews, and also by utilities, mines, taxi fleets and event staff",
+            caveat = ". Tait radios are carried by police and fire crews, and also by utilities, mines, cab fleets and event staff",
         )
         add(
             SignatureTables.OUI_EF_JOHNSON, "Public-safety vendor gear (E.F. Johnson)",
@@ -1000,7 +1028,7 @@ object Signatures {
         add(
             SignatureTables.OUI_SAFETY_VISION, "Possible vehicle or building video (Safety Vision)",
             "Safety Vision, LLC", SignatureCategory.FLEET_VIDEO, ConfidenceTier.WEAK,
-            caveat = ". Safety Vision fits school buses, refuse trucks and ambulances at least as often as patrol cars",
+            caveat = ". Safety Vision fits school buses, garbage trucks and ambulances at least as often as patrol cars",
         )
         add(
             SignatureTables.OUI_PRO_VISION, "Possible vehicle or building video (Pro-Vision)",
@@ -1015,22 +1043,22 @@ object Signatures {
         add(
             SignatureTables.OUI_CRADLEPOINT, "Possible vehicle router (Cradlepoint)",
             "CradlePoint, Inc", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
-            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+            caveat = ". Ambulances, buses, delivery vans and stores run the same routers, so this is as likely to be any of those as a patrol car",
         )
         add(
             SignatureTables.OUI_SIERRA_WIRELESS, "Possible vehicle router (Sierra Wireless)",
             "Sierra Wireless, ULC", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
-            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+            caveat = ". Ambulances, buses, delivery vans and stores run the same routers, so this is as likely to be any of those as a patrol car",
         )
         add(
             SignatureTables.OUI_PEPLINK, "Possible vehicle router (Peplink)",
             "Peplink International Ltd.", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
-            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+            caveat = ". Ambulances, buses, delivery vans and stores run the same routers, so this is as likely to be any of those as a patrol car",
         )
         add(
             SignatureTables.OUI_PEPWAVE, "Possible vehicle router (Pepwave)",
             "Pepwave Limited / PePWave Ltd", SignatureCategory.VEHICLE_ROUTER, ConfidenceTier.WEAK,
-            caveat = ". Ambulances, buses, delivery vans and shop back rooms run the same routers, so this is as likely to be any of those as a patrol car",
+            caveat = ". Ambulances, buses, delivery vans and stores run the same routers, so this is as likely to be any of those as a patrol car",
         )
         add(
             SignatureTables.OUI_SKYDIO, "Possible drone (Skydio)",
@@ -1191,12 +1219,33 @@ object Signatures {
     fun matchWifi(ssid: String?, bssid: String?): SignatureMatch? {
         val hex = hexOf(bssid)
         val prefix = hex?.substring(0, 6)
+        val name = ssid?.trim()?.takeIf { it.isNotEmpty() }
 
         if (hex != null) {
             // More specific families first; see OUI_SIGNATURES. Longest
             // registered prefix wins, so a 36-bit maker is not mistaken for
             // whoever else shares its first six digits.
             longestPrefixMatch(OUI_SIGNATURES, hex)?.let { return it }
+        }
+
+        // Flock's own network name, BEFORE the generic maker table. Flock
+        // cameras use ordinary WiFi chips, so the vendor table would call one
+        // a smart-home device and bury the thing the user actually wants to
+        // know. A name is typed by whoever set the device up, so this is weak
+        // however exact the spelling.
+        if (name != null && FLOCK_SSID.matches(name)) {
+            return SignatureMatch(
+                label = "Possible plate reader (Flock Safety)",
+                evidence = "WiFi network name is \"$name\". Flock Safety names their " +
+                    "cameras this way, but a network name can be typed by anyone, so " +
+                    "this is a guess from a label rather than from the radio itself. " +
+                    "Most Flock cameras no longer send a signal a phone can hear, so " +
+                    "the map of known cameras is the better guide.",
+                surveillance = true,
+                bestEffort = true,
+                category = SignatureCategory.PLATE_READER,
+                tier = ConfidenceTier.WEAK,
+            )
         }
 
         // The generic vendor table is 24-bit only, so it must refuse the
@@ -1221,8 +1270,7 @@ object Signatures {
             }
         }
 
-        val name = ssid?.trim()
-        if (!name.isNullOrEmpty()) {
+        if (name != null) {
             for ((pattern, evidence) in SSID_PATTERNS) {
                 if (pattern.containsMatchIn(name)) {
                     return SignatureMatch(
