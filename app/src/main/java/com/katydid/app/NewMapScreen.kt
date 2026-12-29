@@ -313,8 +313,8 @@ fun NewMapSwitch(
                 .clip(RoundedCornerShape(6.dp))
                 .clickable { onToggle() }
                 .semantics { contentDescription = if (enabled) "New map is on. Tap for the old map." else "New map is off. Tap to try it." }
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 4.dp, vertical = 14.dp),
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 4.dp, vertical = 10.dp),
         )
         if (enabled && readout.isNotEmpty()) {
             Text(

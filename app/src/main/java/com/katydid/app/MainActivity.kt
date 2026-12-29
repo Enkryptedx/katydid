@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -2961,9 +2962,38 @@ private fun MapBottomChrome(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(10.dp))
-        // Two different things, two buttons with two names: "Save this area"
-        // keeps the few streets on screen; "State maps" opens its own screen
-        // for a whole state. They were one panel and got mixed up.
+        // One short row for the two links, so the chrome stays the height it
+        // was and the map keeps its room (at large text the map had shrunk
+        // to a sliver when these were two full button rows):
+        //  - "State maps" opens its own screen for a whole state. Distinct
+        //    from "Save this area" below, which keeps the few streets on
+        //    screen; the two were one panel and got mixed up.
+        //  - the "New map (test)" switch, off the map so it cannot cover a
+        //    camera.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "State maps \u203a",
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onStateMaps() }
+                    .semantics { contentDescription = "State maps: download a whole state for offline use" }
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            NewMapSwitch(
+                enabled = newMapEnabled,
+                readout = newMapReadout,
+                onToggle = onToggleNewMap,
+            )
+        }
         Row(modifier = Modifier.fillMaxWidth()) {
             KatydidGhostButton(
                 label = "Save this area",
@@ -2971,22 +3001,6 @@ private fun MapBottomChrome(
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(9.dp))
-            KatydidGhostButton(
-                label = "State maps",
-                onClick = onStateMaps,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        // Off the map, as one line of text: nothing here can cover a camera.
-        NewMapSwitch(
-            enabled = newMapEnabled,
-            readout = newMapReadout,
-            onToggle = onToggleNewMap,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
             KatydidPrimaryButton(
                 label = "Add a camera",
                 icon = R.drawable.ic_pin_plus,
