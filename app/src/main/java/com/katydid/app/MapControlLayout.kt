@@ -102,6 +102,19 @@ internal object MapControlLayout {
      */
     const val ATTRIBUTION_CLEARANCE_DP = 24f
 
+    /**
+     * Width of the right-edge column the locate and zoom buttons occupy,
+     * including the edge margin. Both maps shift their LOGICAL centre left
+     * by half of this (osmdroid setMapCenterOffset, MapLibre setPadding), so
+     * "Locate me" lands the blue dot in the free area and the + button can
+     * never sit on top of it. Cameras under the column are still drawn; the
+     * column is translucent and the map scrolls freely beneath it.
+     */
+    const val CONTROL_COLUMN_DP = EDGE_DP + BUTTON_DP + GAP_DP
+
+    /** How far left of the view centre the logical centre sits, in dp. */
+    const val CENTRE_SHIFT_DP = CONTROL_COLUMN_DP / 2f
+
     /** Space left above the topmost bottom-anchored control. */
     const val TOP_MARGIN_DP = 8f
 
