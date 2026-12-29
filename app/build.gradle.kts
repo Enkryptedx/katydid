@@ -12,7 +12,7 @@ android {
         applicationId = "com.katydid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 65
+        versionCode = 85
 
         // MapLibre ships native .so files for four ABIs. x86 and x86_64 are
         // emulator-only for a phone app, and they were adding ~28 MB of
@@ -26,7 +26,7 @@ android {
         // Raised with EVERY APK from now on. vc60 and vc61 both shipped as
         // 0.9.27, which made it impossible to tell from the phone which build
         // was installed - and the app showed no version at all.
-        versionName = "0.9.31"
+        versionName = "0.9.51"
     }
 
     buildTypes {
