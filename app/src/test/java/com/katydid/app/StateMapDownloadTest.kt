@@ -106,8 +106,20 @@ class StateMapDownloadTest {
         sizeBytes = body.size.toLong(), url = "http://127.0.0.1:$port$path", sha256 = digest,
     )
 
-    private fun downloader(store: StateMapStore, online: Boolean = true, metered: Boolean = false) =
-        StateMapDownloader(store) { StateMapDownloader.NetworkState(online, metered) }
+    private fun downloader(store: StateMapStore, online: Boolean = true, metered: Boolean = false, offlineOnly: Boolean = false) =
+        StateMapDownloader(store, { StateMapDownloader.NetworkState(online, metered) }, { offlineOnly })
+
+    @Test
+    fun `Never use the internet refuses before the network is asked and keeps the part`() = kotlinx.coroutines.runBlocking {
+        val store = StateMapStore(tmp.newFolder("m"))
+        val entry = StateMapCatalog.entry("KY")!!
+        store.partFile(entry).writeBytes(ByteArray(1234))
+        val seen = ArrayList<StateMapStatus>()
+        val r = downloader(store, online = true, offlineOnly = true).download(entry, allowMetered = true) { seen += it }
+        assertTrue(r is StateMapStatus.Failed)
+        assertEquals(Settings.BLOCKED_BY_OFFLINE, (r as StateMapStatus.Failed).reason)
+        assertEquals(1234L, store.partialBytes(entry))
+    }
 
     // ---- policy ---------------------------------------------------------------
 

@@ -323,7 +323,7 @@ object FollowMeReport {
         bullet(
             "Location is where THIS PHONE was when the tag was heard \u2014 not where " +
                 "the tag was. The two are within Bluetooth range of each other, " +
-                "normally a few metres up to roughly 100 metres outdoors.",
+                (if (Units.metric) "normally a few meters up to roughly 100 meters outdoors." else "normally a few feet up to roughly 300 feet outdoors."),
         )
         bullet(
             "A blank location means the phone had no position fix at that moment. " +
@@ -351,7 +351,7 @@ object FollowMeReport {
         bullet("Who owns the tag, or who placed it. The broadcast carries no owner.")
         bullet(
             "That the tag was deliberately following this phone. A tag can recur " +
-                "innocently \u2014 a neighbour on the same commute, a tag in someone " +
+                "innocently \u2014 a neighbor on the same commute, a tag in someone " +
                 "else's bag on the same bus, a tag in a shared or hire vehicle.",
         )
         bullet(

@@ -1,204 +1,211 @@
 {
-  "version": 8,
-  "name": "Katydid - bundled US overview (offline)",
-  "glyphs": "asset://fonts/{fontstack}/{range}.pbf",
-  "sprite": "asset://sprites/light",
-  "sources": {
-    "us": {
-      "type": "vector",
-      "url": "pmtiles://asset://us-overview.pmtiles",
-      "attribution": "(c) OpenStreetMap contributors, Protomaps",
-      "minzoom": 0,
-      "maxzoom": 6
-    }
+ "version": 8,
+ "name": "Katydid - bundled US overview (offline)",
+ "glyphs": "asset://fonts/{fontstack}/{range}.pbf",
+ "sprite": "asset://sprites/light",
+ "sources": {
+  "us": {
+   "type": "vector",
+   "url": "pmtiles://asset://us-overview.pmtiles",
+   "attribution": "(c) OpenStreetMap contributors, Protomaps",
+   "minzoom": 0,
+   "maxzoom": 6
+  }
+ },
+ "layers": [
+  {
+   "id": "background",
+   "type": "background",
+   "paint": {
+    "background-color": "#dfe6ea"
+   }
   },
-  "layers": [
-    {
-      "id": "background",
-      "type": "background",
-      "paint": {
-        "background-color": "#dfe6ea"
-      }
-    },
-    {
-      "id": "us-earth",
-      "type": "fill",
-      "source": "us",
-      "source-layer": "earth",
-      "paint": {
-        "fill-color": "#f5f2ee"
-      }
-    },
-    {
-      "id": "us-water",
-      "type": "fill",
-      "source": "us",
-      "source-layer": "water",
-      "filter": [
-        "in",
-        [
-          "geometry-type"
-        ],
-        [
-          "literal",
-          [
-            "Polygon",
-            "MultiPolygon"
-          ]
-        ]
+  {
+   "id": "us-earth",
+   "type": "fill",
+   "source": "us",
+   "source-layer": "earth",
+   "paint": {
+    "fill-color": "#f5f2ee"
+   }
+  },
+  {
+   "id": "us-water",
+   "type": "fill",
+   "source": "us",
+   "source-layer": "water",
+   "filter": [
+    "in",
+    [
+     "geometry-type"
+    ],
+    [
+     "literal",
+     [
+      "Polygon",
+      "MultiPolygon"
+     ]
+    ]
+   ],
+   "paint": {
+    "fill-color": "#a7cde8"
+   }
+  },
+  {
+   "id": "us-water-lines",
+   "type": "line",
+   "source": "us",
+   "source-layer": "water",
+   "filter": [
+    "in",
+    [
+     "geometry-type"
+    ],
+    [
+     "literal",
+     [
+      "LineString",
+      "MultiLineString"
+     ]
+    ]
+   ],
+   "paint": {
+    "line-color": "#79b4d8",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.5
+     ],
+     [
+      "zoom"
+     ],
+     0,
+     0.3,
+     6,
+     1.0
+    ]
+   }
+  },
+  {
+   "id": "us-boundaries",
+   "type": "line",
+   "source": "us",
+   "source-layer": "boundaries",
+   "paint": {
+    "line-color": "#b3aec0",
+    "line-width": 0.8,
+    "line-dasharray": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "id": "us-roads",
+   "type": "line",
+   "source": "us",
+   "source-layer": "roads",
+   "filter": [
+    "in",
+    [
+     "get",
+     "kind"
+    ],
+    [
+     "literal",
+     [
+      "highway",
+      "major_road"
+     ]
+    ]
+   ],
+   "paint": {
+    "line-color": "#d8c48a",
+    "line-width": [
+     "interpolate",
+     [
+      "exponential",
+      1.5
+     ],
+     [
+      "zoom"
+     ],
+     3,
+     0.4,
+     6,
+     1.6
+    ]
+   }
+  },
+  {
+   "id": "us-places",
+   "type": "symbol",
+   "source": "us",
+   "source-layer": "places",
+   "minzoom": 1,
+   "layout": {
+    "text-field": [
+     "coalesce",
+     [
+      "get",
+      "name"
+     ],
+     ""
+    ],
+    "text-font": [
+     "Noto Sans Regular"
+    ],
+    "text-size": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "get",
+      "population_rank"
+     ],
+     5,
+     11,
+     10,
+     15,
+     13,
+     19,
+     15,
+     22
+    ],
+    "symbol-sort-key": [
+     "-",
+     0,
+     [
+      "coalesce",
+      [
+       "get",
+       "population_rank"
       ],
-      "paint": {
-        "fill-color": "#a7cde8"
-      }
-    },
-    {
-      "id": "us-water-lines",
-      "type": "line",
-      "source": "us",
-      "source-layer": "water",
-      "filter": [
-        "in",
-        [
-          "geometry-type"
-        ],
-        [
-          "literal",
-          [
-            "LineString",
-            "MultiLineString"
-          ]
-        ]
-      ],
-      "paint": {
-        "line-color": "#79b4d8",
-        "line-width": [
-          "interpolate",
-          [
-            "exponential",
-            1.5
-          ],
-          [
-            "zoom"
-          ],
-          0,
-          0.3,
-          6,
-          1.0
-        ]
-      }
-    },
-    {
-      "id": "us-boundaries",
-      "type": "line",
-      "source": "us",
-      "source-layer": "boundaries",
-      "paint": {
-        "line-color": "#b3aec0",
-        "line-width": 0.8,
-        "line-dasharray": [
-          2,
-          2
-        ]
-      }
-    },
-    {
-      "id": "us-roads",
-      "type": "line",
-      "source": "us",
-      "source-layer": "roads",
-      "filter": [
-        "in",
-        [
-          "get",
-          "kind"
-        ],
-        [
-          "literal",
-          [
-            "highway",
-            "major_road"
-          ]
-        ]
-      ],
-      "paint": {
-        "line-color": "#d8c48a",
-        "line-width": [
-          "interpolate",
-          [
-            "exponential",
-            1.5
-          ],
-          [
-            "zoom"
-          ],
-          3,
-          0.4,
-          6,
-          1.6
-        ]
-      }
-    },
-    {
-      "id": "us-places",
-      "type": "symbol",
-      "source": "us",
-      "source-layer": "places",
-      "minzoom": 1,
-      "layout": {
-        "text-field": [
-          "coalesce",
-          [
-            "get",
-            "name"
-          ],
-          ""
-        ],
-        "text-font": [
-          "Noto Sans Regular"
-        ],
-        "text-size": [
-          "interpolate",
-          [
-            "linear"
-          ],
-          [
-            "get",
-            "population_rank"
-          ],
-          5,
-          11,
-          10,
-          15,
-          13,
-          19,
-          15,
-          22
-        ],
-        "symbol-sort-key": [
-          "-",
-          0,
-          [
-            "coalesce",
-            [
-              "get",
-              "population_rank"
-            ],
-            0
-          ]
-        ],
-        "text-anchor": "bottom",
-        "text-offset": [
-          0,
-          -0.45
-        ],
-        "text-allow-overlap": false,
-        "text-ignore-placement": false
-      },
-      "paint": {
-        "text-color": "#2b2f33",
-        "text-halo-color": "#ffffff",
-        "text-halo-width": 1.8
-      }
-    }
-  ]
+      0
+     ]
+    ],
+    "text-allow-overlap": false,
+    "text-ignore-placement": false,
+    "text-variable-anchor": [
+     "top",
+     "bottom",
+     "left",
+     "right",
+     "top-left",
+     "top-right",
+     "bottom-left",
+     "bottom-right"
+    ],
+    "text-radial-offset": 0.9,
+    "text-justify": "auto"
+   },
+   "paint": {
+    "text-color": "#2b2f33",
+    "text-halo-color": "#ffffff",
+    "text-halo-width": 1.8
+   }
+  }
+ ]
 }

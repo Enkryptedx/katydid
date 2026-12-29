@@ -140,6 +140,7 @@ fun StateMapsScreen(
     onOpenScan: () -> Unit,
     onOpenMap: () -> Unit,
     onOpenFollowing: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -353,13 +354,14 @@ fun StateMapsScreen(
         }
 
         KatydidBottomNav(
-            items = katydidNavItems(),
+            items = katydidNavItems(settingsEnabled = true),
             selectedIndex = 1,
             onSelect = { index ->
                 when (index) {
                     0 -> onOpenScan()
                     1 -> onOpenMap()
                     2 -> onOpenFollowing()
+                    3 -> onOpenSettings()
                     else -> Unit
                 }
             },

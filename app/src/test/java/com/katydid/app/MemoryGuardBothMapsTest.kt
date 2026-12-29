@@ -12,7 +12,8 @@ class MemoryGuardBothMapsTest {
         val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
         val handler = main.substring(main.indexOf("LaunchedEffect(radio.memoryPressureNotice)"))
             .let { it.substring(0, it.indexOf("\n    }\n") + 7) }
-        assertTrue(handler.contains("newMapEnabled = false"))
+        // The new map is dropped for the session (mapFellBack), never by flipping the setting.
+        assertTrue(handler.contains("mapFellBack = \"the memory guard released it\""))
         assertTrue(handler.contains("mapRelease++"))
         assertTrue(handler.contains("clearBitmapPool()"))
         // Nothing in the handler touches the radio scan.

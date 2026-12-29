@@ -265,7 +265,7 @@ internal class MapZoomControls {
  * states that do not exist, and somebody eventually writes the code that gets
  * there.
  */
-internal enum class MainView { MAP, NEARBY, FOLLOWING, STATE_MAPS }
+internal enum class MainView { MAP, NEARBY, FOLLOWING, STATE_MAPS, SETTINGS }
 
 /**
  * Where system Back lands from Following: the tab the user came from, never
@@ -273,7 +273,7 @@ internal enum class MainView { MAP, NEARBY, FOLLOWING, STATE_MAPS }
  * Pure, so the rule is tested.
  */
 internal fun backTargetFrom(lastTab: MainView): MainView =
-    if (lastTab == MainView.FOLLOWING || lastTab == MainView.STATE_MAPS) MainView.MAP else lastTab
+    if (lastTab == MainView.FOLLOWING || lastTab == MainView.STATE_MAPS || lastTab == MainView.SETTINGS) MainView.MAP else lastTab
 
 /**
  * The darkening filter applied to the old map's tiles at night.
@@ -617,7 +617,7 @@ fun KatydidScreen() {
     // the target: see backTargetFrom.
     var lastTab by remember { mutableStateOf(MainView.MAP) }
     LaunchedEffect(view) {
-        if (view != MainView.FOLLOWING && view != MainView.STATE_MAPS) lastTab = view
+        if (view != MainView.FOLLOWING && view != MainView.STATE_MAPS && view != MainView.SETTINGS) lastTab = view
     }
 
     // Night mode, read from the ambient state that KatydidNightModeHost owns.
@@ -629,14 +629,19 @@ fun KatydidScreen() {
     val nightMode = LocalNightMode.current
     val stealth = nightMode.enabled
 
-    // Stage 2A: the MapLibre map, behind a switch and OFF by default.
+    // The map style is a setting now - "Map style: New / Old", new by
+    // default, remembered across restarts and updates. Downloaded states
+    // only draw on the new map, so it has to be the normal one.
     //
-    // Session state only, exactly like `stealth` and for the same reason -
-    // this app writes no SharedPreferences, and a test switch is not a good
-    // reason to start. It therefore returns to the old map on every launch,
-    // which is the safe direction for a default.
-    var newMapEnabled by remember { mutableStateOf(false) }
+    // mapFellBack is the one session-only piece: when the new map fails to
+    // load or the memory guard fires, the OLD map is shown for the rest of
+    // this session and the Map says so; the setting itself is not changed,
+    // so the next launch tries the new map again.
+    val settings = rememberSettings()
+    var mapFellBack by remember { mutableStateOf<String?>(null) }
+    val newMapEnabled = settings.mapStyleNew && mapFellBack == null
     var newMapReadout by remember { mutableStateOf("") }
+    LaunchedEffect(settings.metric) { Units.metric = settings.metric }
 
     // Shared between the two maps so flipping the switch keeps the place and
     // the zoom, in both directions.
@@ -810,7 +815,7 @@ fun KatydidScreen() {
             // to tell the difference between "working on it" and "broken".
             mapNotice = if (userLocation == null) {
                 if (!providerEnabled) {
-                    "Location is switched off \u2014 turn on GPS to centre the map"
+                    "Location is switched off \u2014 turn on GPS to center the map"
                 } else {
                     "Waiting for GPS\u2026"
                 }
@@ -982,7 +987,7 @@ fun KatydidScreen() {
         // tile cache, overlays and bitmap pool go with it. The camera
         // position is kept through sharedCamera, so the rebuilt map opens
         // where the released one was.
-        newMapEnabled = false
+        mapFellBack = "the memory guard released it"
         selectedCamera = null
         mapRelease++
         BitmapPool.getInstance().clearBitmapPool()
@@ -1106,7 +1111,7 @@ fun KatydidScreen() {
     // panel shows the question); otherwise Back goes straight to the last tab.
     var recoveryShowing by remember { mutableStateOf(false) }
     var recoveryBackRequest by remember { mutableIntStateOf(0) }
-    BackHandler(enabled = (view == MainView.FOLLOWING || view == MainView.STATE_MAPS) && locateTarget == null) {
+    BackHandler(enabled = (view == MainView.FOLLOWING || view == MainView.STATE_MAPS || view == MainView.SETTINGS) && locateTarget == null) {
         if (view == MainView.FOLLOWING && recoveryShowing) recoveryBackRequest++ else view = backTargetFrom(lastTab)
     }
 
@@ -1215,7 +1220,16 @@ fun KatydidScreen() {
                     // new map opens exactly what the old map opens.
                     onSelect = { selectedCamera = it },
                     onReadout = { newMapReadout = it },
-                    onSourceError = { mapNotice = it },
+                    onSourceError = { reason ->
+                        if (reason != null && reason.contains("failed to load", ignoreCase = true)) {
+                            // The whole style failed: show the old map for this
+                            // session and say so. A single camera layer failing
+                            // is reported but is not a reason to switch maps.
+                            mapFellBack = "it failed to load"
+                            selectedCamera = null
+                        }
+                        mapNotice = reason
+                    },
                     onBounds = {
                         rawBounds = it
                         boundsSource = MapSource.LIBRE
@@ -1708,8 +1722,24 @@ fun KatydidScreen() {
                     onLocate = { device -> locateTarget = LocateTarget.of(device) },
                     onOpenMap = { view = MainView.MAP },
                     onOpenFollowing = { view = MainView.FOLLOWING },
+                    onOpenSettings = { view = MainView.SETTINGS },
                     stealth = stealth,
                     onToggleStealth = nightMode.toggle,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (view == MainView.SETTINGS) {
+                SettingsScreen(
+                    settings = settings,
+                    datasetBlocked = dataset.blockedBySettings,
+                    mapFellBack = mapFellBack != null,
+                    onRetryNewMap = { mapFellBack = null },
+                    onBack = { view = MainView.MAP },
+                    onOpenScan = { view = MainView.NEARBY },
+                    onOpenMap = { view = MainView.MAP },
+                    onOpenFollowing = { view = MainView.FOLLOWING },
+                    onOpenSettings = { view = MainView.SETTINGS },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1721,6 +1751,7 @@ fun KatydidScreen() {
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
                     onOpenFollowing = { view = MainView.FOLLOWING },
+                    onOpenSettings = { view = MainView.SETTINGS },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1761,6 +1792,7 @@ fun KatydidScreen() {
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
+                    onOpenSettings = { view = MainView.SETTINGS },
                     onRecoveryShowing = { recoveryShowing = it },
                     backRequest = recoveryBackRequest,
                     onLeaveConfirmed = { view = backTargetFrom(lastTab) },
@@ -1775,24 +1807,19 @@ fun KatydidScreen() {
                 onSaveArea = { offlineOpen = true },
                 onStateMaps = { view = MainView.STATE_MAPS },
                 newMapEnabled = newMapEnabled,
-                newMapReadout = newMapReadout,
-                onToggleNewMap = {
-                    newMapEnabled = !newMapEnabled
-                    // A camera card belongs to the map that was showing.
-                    selectedCamera = null
-                    newMapReadout = ""
-                },
+                fallbackLine = mapFellBack?.let { MapStyleWording.fallbackLine(it) },
                 modifier = Modifier
                     .zIndex(3f)
                     .nightVisionOverlay(stealth),
             )
             KatydidBottomNav(
-                items = katydidNavItems(),
+                items = katydidNavItems(settingsEnabled = true),
                 selectedIndex = 1,
                 onSelect = { index ->
                     when (index) {
                         0 -> view = MainView.NEARBY
                         2 -> view = MainView.FOLLOWING
+                        3 -> view = MainView.SETTINGS
                         else -> Unit
                     }
                 },
@@ -2394,11 +2421,7 @@ internal fun compassPoint(degrees: Int): String {
 }
 
 /** Metres under a kilometre, then one decimal of a kilometre. */
-private fun formatDistance(meters: Double): String = if (meters < 1000.0) {
-    "${meters.roundToInt()} m from you"
-} else {
-    String.format(Locale.US, "%.1f km from you", meters / 1000.0)
-}
+private fun formatDistance(meters: Double): String = Units.fromYou(meters)
 
 @Composable
 private fun OsmMap(
@@ -2853,7 +2876,7 @@ private fun MapTopChrome(
             for (kind in MAP_COUNT_KINDS) {
                 val count = perKind[kind] ?: 0
                 CountChip(
-                    label = "$count ${kind.shortLabel}",
+                    label = "${"%,d".format(count)} ${kind.shortLabel}",
                     dotColor = lensColorOf(kind),
                     zero = count == 0,
                 )
@@ -2956,8 +2979,8 @@ private fun MapBottomChrome(
     onSaveArea: () -> Unit,
     onStateMaps: () -> Unit,
     newMapEnabled: Boolean,
-    newMapReadout: String,
-    onToggleNewMap: () -> Unit,
+    /** Set while the old map is standing in for the new one this session. */
+    fallbackLine: String?,
     modifier: Modifier = Modifier,
 ) {
     // The coverage caveat lives behind an info button now. It is still one
@@ -3040,11 +3063,18 @@ private fun MapBottomChrome(
                     .padding(horizontal = 4.dp, vertical = 10.dp),
             )
             Spacer(modifier = Modifier.weight(1f))
-            NewMapSwitch(
-                enabled = newMapEnabled,
-                readout = newMapReadout,
-                onToggle = onToggleNewMap,
-            )
+            // The test switch and the fps readout are gone from here. The map
+            // style is a setting (Settings -> Map style), and a fallback is
+            // said in one plain line.
+            fallbackLine?.let {
+                Text(
+                    text = it,
+                    color = Tuning.AmberBanner,
+                    fontFamily = Inter,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(2f),
+                )
+            }
         }
         // "Add a camera" is hidden until it does something. A disabled button
         // plus a note explaining that it is disabled was two more lines of

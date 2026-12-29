@@ -252,6 +252,7 @@ fun NearbyDevicesPanel(
     onGrantRequest: () -> Unit,
     onLocate: (DetectedDevice) -> Unit,
     onOpenMap: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onOpenFollowing: () -> Unit,
     /** Night mode: the whole screen drawn through the red low-glare filter. */
     stealth: Boolean = false,
@@ -700,12 +701,13 @@ fun NearbyDevicesPanel(
         }
 
         KatydidBottomNav(
-            items = katydidNavItems(),
+            items = katydidNavItems(settingsEnabled = true),
             selectedIndex = 0,
             onSelect = { index ->
                 when (index) {
                     1 -> onOpenMap()
                     2 -> onOpenFollowing()
+                    3 -> onOpenSettings()
                     else -> Unit
                 }
             },
@@ -1450,7 +1452,7 @@ private fun DeviceNameField(
         if (highlight) {
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Give it a name so you recognise it next time.",
+                text = "Give it a name so you recognize it next time.",
                 color = KatydidColors.GreenDim,
                 fontFamily = Inter,
                 fontWeight = FontWeight.Normal,
@@ -1800,7 +1802,7 @@ private fun ScanDeviceCard(
                 if (device.match == null) {
                     DetailLine(
                         label = "Matched on",
-                        value = "Nothing recognised — listed as-is, not guessed at",
+                        value = "Nothing recognized — listed as-is, not guessed at",
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))

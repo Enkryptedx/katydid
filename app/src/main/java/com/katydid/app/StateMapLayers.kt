@@ -4,6 +4,7 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.VectorSource
@@ -58,6 +59,12 @@ object StateMapLayers {
 
     /** Layer directly BELOW which a state's layers are inserted. */
     const val ANCHOR_ABOVE = NewMap.SAVED_TINT_LAYER
+
+    /** Where a town name may sit relative to its point, in order of preference. */
+    val PLACE_ANCHORS: Array<String> = arrayOf(
+        Property.TEXT_ANCHOR_TOP, Property.TEXT_ANCHOR_BOTTOM, Property.TEXT_ANCHOR_LEFT, Property.TEXT_ANCHOR_RIGHT,
+        Property.TEXT_ANCHOR_TOP_LEFT, Property.TEXT_ANCHOR_TOP_RIGHT, Property.TEXT_ANCHOR_BOTTOM_LEFT, Property.TEXT_ANCHOR_BOTTOM_RIGHT,
+    )
 
     fun sourceId(code: String) = "state-$code"
 
@@ -266,6 +273,12 @@ object StateMapLayers {
                     PropertyFactory.textColor(palette.place),
                     PropertyFactory.textHaloColor(palette.placeHalo),
                     PropertyFactory.textHaloWidth(1.6f),
+                    // A name that finds a bubble, a count or the location
+                    // dot in its way MOVES rather than disappears: it tries
+                    // each anchor in turn and takes the first free one.
+                    PropertyFactory.textVariableAnchor(PLACE_ANCHORS),
+                    PropertyFactory.textRadialOffset(0.9f),
+                    PropertyFactory.textJustify(Property.TEXT_JUSTIFY_AUTO),
                 ),
         ).also { built ->
             check(built.map { it.id } == layerIds(code)) { "layer order drifted from LAYER_SUFFIXES" }
@@ -310,12 +323,26 @@ object StateMapLayers {
             // uses the previous id, so the group keeps its internal order.
             var anchor = ANCHOR_ABOVE
             for (layer in buildLayers(code, palette)) {
-                if (style.getLayer(anchor) != null) {
-                    style.addLayerAbove(layer, anchor)
+                if (layer.id.endsWith("-road-label") || layer.id.endsWith("-place")) {
+                    // Labels go ABOVE the camera bubbles and the location
+                    // dot's placement claim, below the national places. A
+                    // bubble over "Brownsburg" hid the name; the name now
+                    // draws on top and, because the counts and the dot
+                    // claim their boxes first, the name moves aside and the
+                    // number and the dot stay readable.
+                    if (style.getLayer(NewMap.PLACES_LAYER) != null) {
+                        style.addLayerBelow(layer, NewMap.PLACES_LAYER)
+                    } else {
+                        style.addLayer(layer)
+                    }
                 } else {
-                    style.addLayerBelow(layer, NewMap.PLACES_LAYER)
+                    if (style.getLayer(anchor) != null) {
+                        style.addLayerAbove(layer, anchor)
+                    } else {
+                        style.addLayerBelow(layer, NewMap.PLACES_LAYER)
+                    }
+                    anchor = layer.id
                 }
-                anchor = layer.id
             }
         }
     }

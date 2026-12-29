@@ -144,10 +144,10 @@ class NightControlBrightnessTest {
         assertTrue("the buttons must keep white in day", main.contains("else Color.White"))
         assertTrue("the credit must keep its white strip", main.contains("else Color(0xCCFFFFFF)"))
         assertTrue("the credit must keep black text", main.contains("else Color.Black"))
-        // The test switch is a line of blue text in the chrome now (the box
-        // that covered cameras is gone); day keeps its blue ink.
+        // The test switch is gone altogether (map style lives in Settings);
+        // nothing on the map carries that blue any more.
         val newMap = source("NewMapScreen.kt")
-        assertTrue("the test switch must keep its blue ink by day", newMap.contains("Color(0xFF8FB3E6)"))
+        assertFalse(newMap.contains("fun NewMapSwitch("))
     }
 
     @Test

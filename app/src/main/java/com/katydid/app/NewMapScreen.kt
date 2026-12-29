@@ -157,6 +157,16 @@ object NewMap {
     const val ME_ACCURACY_LAYER = "me-accuracy"
     const val ME_DOT_LAYER = "me-dot"
 
+    /**
+     * An invisible symbol the size of the dot, on the same source. Circle
+     * layers take no part in label placement, so a town name could sit
+     * right under the blue dot (seen at Brownsburg). This symbol claims
+     * the dot's box in the placement pass, and every label placed after it
+     * - state towns, national cities - steps aside. Nothing is drawn: the
+     * text is a single space with zero opacity.
+     */
+    const val ME_CLAIM_LAYER = "me-claim"
+
     /** Live blue, and the grey used when the fix has gone stale. */
     const val ME_LIVE = "#1F6FEB"
     const val ME_STALE = "#8A9199"
@@ -218,6 +228,7 @@ object NewMap {
         }
         add(ME_ACCURACY_LAYER)
         add(ME_DOT_LAYER)
+        add(ME_CLAIM_LAYER)
         add(SAVED_RASTER_LAYER)
         add(SAVED_TINT_LAYER)
     }
@@ -275,6 +286,17 @@ object NewMap {
         return ALL_SOURCE
     }
 
+    /**
+     * A count as label text with thousands separators: 148,984 not 148984.
+     * MapLibre's number-format expression, en-US grouping.
+     */
+    fun countText(count: Expression): Expression =
+        Expression.numberFormat(
+            count,
+            Expression.NumberFormatOption.locale(Expression.literal("en-US")),
+            Expression.NumberFormatOption.maxFractionDigits(Expression.literal(0)),
+        )
+
     /** Per-kind cluster property name on the combined source. */
     fun clusterCountProperty(kind: CameraKind) = "n_${kind.name}"
 
@@ -288,48 +310,6 @@ object NewMap {
      */
     const val US_CENTRE_LAT = 39.83
     const val US_CENTRE_LON = -98.58
-}
-
-/**
- * The "New map (test)" switch, plus whatever the new map is reporting.
- *
- * Drawn as a plain pill rather than a Material Switch so it needs no
- * MaterialTheme and cannot restyle the rest of the screen. It is deliberately
- * unmistakable: this is a test control, and somebody looking at the map a week
- * from now should be able to tell at a glance which renderer they are seeing.
- */
-@Composable
-fun NewMapSwitch(
-    enabled: Boolean,
-    readout: String,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // One line of small text, drawn in the chrome under the map - not a box
-    // on it. The blue box this replaced sat over the map's bottom-left and
-    // hid cameras; a photo in Evansville read "4 cameras in view" with one
-    // dot showing. Nothing about this control may cover a pin.
-    val night = LocalNightMode.current.enabled
-    Column(modifier = modifier) {
-        Text(
-            text = if (enabled) "New map (test): ON \u00b7 tap for the old map" else "New map (test): off \u00b7 tap to try it",
-            color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF8FB3E6),
-            fontSize = 11.sp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onToggle() }
-                .semantics { contentDescription = if (enabled) "New map is on. Tap for the old map." else "New map is off. Tap to try it." }
-                .heightIn(min = 40.dp)
-                .padding(horizontal = 4.dp, vertical = 10.dp),
-        )
-        if (enabled && readout.isNotEmpty()) {
-            Text(
-                text = readout,
-                color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF8FB3E6).copy(alpha = 0.8f),
-                fontSize = 10.5.sp,
-            )
-        }
-    }
 }
 
 /**
@@ -676,6 +656,12 @@ internal fun NewMapScreen(
     }
 
     var libreMap by remember { mutableStateOf<MapLibreMap?>(null) }
+
+    // Session-only: has the map been centred on a fix, has the user moved
+    // it, is a Locate tap waiting for a fix. See MapStartRule.
+    var startState by remember {
+        mutableStateOf(MapStartRule.State(hasFix = false, centredOnce = false, userMoved = false, locatePending = false))
+    }
     var styleRef by remember { mutableStateOf<Style?>(null) }
 
     /**
@@ -783,20 +769,37 @@ internal fun NewMapScreen(
                 // startCamera.zoom is on the OSMDROID scale, like every zoom
                 // value that crosses this boundary. Convert on the way in.
                 val density = context.resources.displayMetrics.density
+                // Where to open before any fix: the position handed over
+                // from the other map, else the one remembered on this phone
+                // from last time, else the US. See MapStartRule.
+                val start = MapStartRule.startPosition(startCamera, MapStartRule.remembered(context))
                 map.cameraPosition = CameraPosition.Builder()
                     .target(
                         LatLng(
-                            startCamera?.latitude ?: NewMap.US_CENTRE_LAT,
-                            startCamera?.longitude ?: NewMap.US_CENTRE_LON,
+                            start?.latitude ?: NewMap.US_CENTRE_LAT,
+                            start?.longitude ?: NewMap.US_CENTRE_LON,
                         ),
                     )
                     .zoom(
                         MapZoomScale.libreFromOsm(
-                            startCamera?.zoom ?: Tuning.INITIAL_ZOOM,
+                            start?.zoom ?: Tuning.INITIAL_ZOOM,
                             density,
                         ),
                     )
                     .build()
+                // A handed-over position means the user already had this
+                // place on the other map; do not pull them off it on the
+                // first fix.
+                if (startCamera != null) startState = startState.copy(centredOnce = true)
+
+                // The user's own gestures mark the map as "moved", after
+                // which no fix may move it. API-driven moves (our own
+                // animateCamera) do not count.
+                map.addOnCameraMoveStartedListener { reason ->
+                    if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                        startState = startState.copy(userMoved = true)
+                    }
+                }
 
                 // ROTATION AND TILT OFF, so the published rectangle is the
                 // truth.
@@ -851,6 +854,14 @@ internal fun NewMapScreen(
                 map.addOnCameraIdleListener {
                     publish()
                     onDotsDrawn(countDrawnDots(map))
+                    // Remembered on this phone only, so the map can open here
+                    // next time when there is no fix to open on.
+                    map.cameraPosition.target?.let { t ->
+                        MapStartRule.remember(
+                            context,
+                            MapCameraPosition(t.latitude, t.longitude, MapZoomScale.osmFromLibre(map.cameraPosition.zoom, density)),
+                        )
+                    }
                 }
                 // Once at startup: an idle listener does not fire until the
                 // camera actually moves, so without this the first viewport is
@@ -977,6 +988,24 @@ internal fun NewMapScreen(
                 ).withFilter(Expression.not(Expression.has("ring"))),
                 NewMap.PLACES_LAYER,
             )
+            // Placement runs in layer order, so the claim must sit BELOW
+            // every label layer that should avoid the dot: the state
+            // towns/roads (if a state is loaded already) as well as the
+            // national places. Below the first state label if there is one.
+            val firstLabel = style.layers.firstOrNull { it.id.endsWith("-road-label") || it.id.endsWith("-place") }?.id
+                ?: NewMap.PLACES_LAYER
+            style.addLayerBelow(
+                SymbolLayer(NewMap.ME_CLAIM_LAYER, NewMap.ME_SOURCE).withProperties(
+                    PropertyFactory.textField(" "),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                    // Big enough that its box covers the dot and its ring.
+                    PropertyFactory.textSize(Tuning.LOCATION_DOT_RADIUS_DP * 2.6f),
+                    PropertyFactory.textOpacity(0f),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(false),
+                ).withFilter(Expression.not(Expression.has("ring"))),
+                firstLabel,
+            )
         } else {
             source.setGeoJson(json)
         }
@@ -1001,11 +1030,7 @@ internal fun NewMapScreen(
             ?.setProperties(PropertyFactory.fillColor(tint))
     }
 
-    // Locate button: re-centre on the current fix, same as the old map.
-    LaunchedEffect(locateRequest) {
-        if (locateRequest == 0) return@LaunchedEffect
-        val fix = userLocation ?: return@LaunchedEffect
-        val map = libreMap ?: return@LaunchedEffect
+    fun centreOn(map: MapLibreMap, fix: Location) {
         val density = context.resources.displayMetrics.density
         map.animateCamera(
             CameraUpdateFactory.newLatLngZoom(
@@ -1013,14 +1038,51 @@ internal fun NewMapScreen(
                 MapZoomScale.libreFromOsm(Tuning.RECENTER_ZOOM, density),
             ),
         )
+        startState = startState.copy(centredOnce = true, locatePending = false)
+    }
+
+    // Locate button: re-centre on the current fix, same as the old map. If
+    // there is no fix yet, remember that it was asked for and go there when
+    // the fix arrives (the effect below), instead of doing nothing.
+    LaunchedEffect(locateRequest) {
+        if (locateRequest == 0) return@LaunchedEffect
+        val fix = userLocation
+        val map = libreMap
+        if (fix == null || map == null) {
+            startState = startState.copy(locatePending = true)
+            return@LaunchedEffect
+        }
+        centreOn(map, fix)
+    }
+
+    // The first fix - last known or fresh - centres the map once at street
+    // zoom, like the old map's runOnFirstFix, unless the user has already
+    // moved it. Re-runs on every fix so a LATE fix is caught; MapStartRule
+    // decides, and after the first centre it always says STAY.
+    LaunchedEffect(userLocation, libreMap) {
+        val fix = userLocation ?: return@LaunchedEffect
+        val map = libreMap ?: return@LaunchedEffect
+        if (MapStartRule.onFix(startState.copy(hasFix = true)) == MapStartRule.Action.CENTRE_ON_FIX) {
+            centreOn(map, fix)
+        }
     }
 
     // Compose zoom buttons drive this map while it is the one showing.
     DisposableEffect(libreMap, zoomControls) {
         val map = libreMap
         if (map != null) {
-            zoomControls.zoomIn = { map.animateCamera(CameraUpdateFactory.zoomIn()) }
-            zoomControls.zoomOut = { map.animateCamera(CameraUpdateFactory.zoomOut()) }
+            // A tap on + or - is the user moving the map, as much as a drag
+            // is: after it, no fix may pull the map away. These go through
+            // animateCamera (REASON_API_ANIMATION), so the gesture listener
+            // would not see them; mark it here.
+            zoomControls.zoomIn = {
+                startState = startState.copy(userMoved = true)
+                map.animateCamera(CameraUpdateFactory.zoomIn())
+            }
+            zoomControls.zoomOut = {
+                startState = startState.copy(userMoved = true)
+                map.animateCamera(CameraUpdateFactory.zoomOut())
+            }
         }
         onDispose {
             // Cleared so a stale lambda cannot drive a destroyed map after a
@@ -1311,8 +1373,17 @@ private fun addCameraLayers(
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
             PropertyFactory.textSize(12f),
             PropertyFactory.textColor("#FFFFFF"),
+            // A halo in the bubble's own colour, so a place name drawn over
+            // the bubble never blends with the number.
+            PropertyFactory.textHaloColor("#1F6FEB"),
+            PropertyFactory.textHaloWidth(1.4f),
+            // allow-overlap: a count is never hidden by a bubble or a name.
+            // ignore-placement FALSE: the count CLAIMS its box, so place
+            // labels placed after it (they sit above in the layer order)
+            // see it and step aside. With ignore-placement true the names
+            // could not know the numbers were there and drew over them.
             PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
+            PropertyFactory.textIgnorePlacement(false),
         ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
         NewMap.PLACES_LAYER,
     )
@@ -1334,8 +1405,17 @@ private fun addCameraLayers(
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
             PropertyFactory.textSize(11f),
             PropertyFactory.textColor("#FFFFFF"),
+            // A halo in the bubble's own colour, so a place name drawn over
+            // the bubble never blends with the number.
+            PropertyFactory.textHaloColor("#1F6FEB"),
+            PropertyFactory.textHaloWidth(1.4f),
+            // allow-overlap: a count is never hidden by a bubble or a name.
+            // ignore-placement FALSE: the count CLAIMS its box, so place
+            // labels placed after it (they sit above in the layer order)
+            // see it and step aside. With ignore-placement true the names
+            // could not know the numbers were there and drew over them.
             PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
+            PropertyFactory.textIgnorePlacement(false),
         ).apply { maxZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
         NewMap.PLACES_LAYER,
     )
@@ -1394,13 +1474,16 @@ private fun addCameraLayers(
         )
         style.addLayerBelow(
             SymbolLayer(NewMap.countLayer(kind), source).withProperties(
-                PropertyFactory.textField(Expression.toString(Expression.get("point_count"))),
+                PropertyFactory.textField(NewMap.countText(Expression.get("point_count"))),
                 PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
                 PropertyFactory.textSize(11f),
                 PropertyFactory.textColor("#101418"),
+                PropertyFactory.textHaloColor(colour),
+                PropertyFactory.textHaloWidth(1.2f),
                 PropertyFactory.textAllowOverlap(true),
-                // Counts must not evict city names from label placement.
-                PropertyFactory.textIgnorePlacement(true),
+                // The count claims its box so a town name moves aside;
+                // see the national count layer for the full note.
+                PropertyFactory.textIgnorePlacement(false),
             ).withFilter(Expression.has("point_count"))
                 .apply { minZoom = NewMap.COMBINED_MAX_ZOOM.toFloat() },
             NewMap.PLACES_LAYER,
@@ -1482,7 +1565,7 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
     (style.getLayer(NewMap.ALL_POINT_LAYER) as? CircleLayer)
         ?.setFilter(lonePointFilter(enabled))
     style.getLayer("cam-all-count")?.let { layer ->
-        layer.setProperties(PropertyFactory.textField(Expression.toString(sum)))
+        layer.setProperties(PropertyFactory.textField(NewMap.countText(sum)))
     }
     (style.getLayer("cam-all-cluster") as? CircleLayer)?.let { layer ->
         layer.setProperties(
@@ -1532,7 +1615,7 @@ private fun applyFilters(style: Style, enabled: Set<CameraKind>) {
         layer.setFilter(multiCell)
     }
     (style.getLayer(NewMap.ALL_CELL_COUNT_LAYER) as? SymbolLayer)?.let { layer ->
-        layer.setProperties(PropertyFactory.textField(Expression.toString(sum)))
+        layer.setProperties(PropertyFactory.textField(NewMap.countText(sum)))
         layer.setFilter(multiCell)
     }
 }

@@ -786,6 +786,13 @@ class CameraDatasetRepository(private val context: Context) {
      * Load whatever is cached, then download if it is missing or stale.
      * Safe to call repeatedly; overlapping work is dropped.
      */
+    /**
+     * Set when a refresh was wanted but a Settings switch said no, so the
+     * screen can say why the list is old instead of silently keeping it.
+     */
+    var blockedBySettings: Boolean = false
+        private set
+
     fun ensureReady(scope: CoroutineScope, force: Boolean = false) {
         if (job?.isActive == true) return
         job = scope.launch {
@@ -795,12 +802,19 @@ class CameraDatasetRepository(private val context: Context) {
                     loadCached()
                 }
                 if (force || index == null || isStale) {
-                    download()
+                    // The only network call in the app that can run without
+                    // a tap. "Update" (force) is a tap and needs only the
+                    // master switch; the automatic refresh needs its own
+                    // switch as well. See Settings.
+                    val allowed = if (force) Settings.mayConnectOnTap(context) else Settings.mayAutoUpdateCameras(context)
+                    blockedBySettings = !allowed
+                    if (allowed) download()
                 }
             } finally {
                 isWorking = false
             }
         }
+        job?.let { OfflineSwitch.register(it) }
     }
 
     private suspend fun loadCached() = withContext(Dispatchers.IO) {
@@ -857,7 +871,19 @@ class CameraDatasetRepository(private val context: Context) {
             if (code !in 200..299) throw DatasetException("HTTP $code")
             destination.parentFile?.mkdirs()
             connection.inputStream.use { input ->
-                destination.outputStream().use { output -> input.copyTo(output) }
+                destination.outputStream().use { output ->
+                    // Buffered copy with the master switch checked per
+                    // buffer, so turning it on mid-update stops the fetch
+                    // here. The cached list is untouched: this writes to a
+                    // temp file that is only moved into place on success.
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        OfflineSwitch.checkInLoop()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                    }
+                }
             }
             if (destination.length() < Tuning.DATASET_MIN_BYTES) {
                 throw DatasetException("response too small (${destination.length()} bytes)")
