@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -1437,13 +1438,9 @@ fun KatydidScreen() {
             // map imagery is on screen - but it is explicitly BELOW the
             // panels, so an open panel covers it the way any dialog would
             // rather than the credits covering a Delete button.
-            MapAttribution(
-                newMap = newMapEnabled,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .zIndex(1f)
-                    .padding(4.dp),
-            )
+            // The credits used to float here, over the map's bottom-left, and
+            // covered dots at the bottom edge. They are the first line of
+            // MapBottomChrome now: directly under the map, always on screen.
 
             // The locate and zoom controls are HIDDEN while a panel is open.
             //
@@ -1888,6 +1885,7 @@ private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
         },
         color = if (night) NightPalette.CREDIT_TEXT_NIGHT else Color.Black,
         fontSize = 11.sp,
+        textAlign = TextAlign.Center,
         modifier = modifier
             .background(
                 if (night) NightPalette.CREDIT_FILL_NIGHT else Color(0xCCFFFFFF),
@@ -2466,6 +2464,11 @@ private fun OsmMap(
             // on the right edge instead.
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
 
+            // The logical centre sits left of the control column, so a
+            // recentre on the fix never puts the blue dot under the + button.
+            // See MapControlLayout.CENTRE_SHIFT_DP.
+            setMapCenterOffset((-MapControlLayout.CENTRE_SHIFT_DP * density).toInt(), 0)
+
             // osmdroid draws its own attribution-free tiles; ours is the Compose overlay.
             //
             // Open where the other map was looking, if it has reported. Read
@@ -2832,8 +2835,11 @@ private fun MapTopChrome(
         // above them was a straight contradiction: it invited reading a count of
         // what is on screen as a count of what is around the user, and the two
         // are completely different numbers at any zoom wider than a street.
-        ScreenTitle(title = "What's mapped in view", subtitle = "")
-        Spacer(modifier = Modifier.height(10.dp))
+        // No 22 sp title line any more: on a phone the map was getting about a
+        // quarter of the screen, and this block is most of why. The chips say
+        // "in view" themselves, which is the whole of what the title said;
+        // TalkBack still hears the heading through the row's description.
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Horizontally scrollable so a long label can never clip a count. The
         // three kinds are always all present, including the zeros.
@@ -2841,6 +2847,7 @@ private fun MapTopChrome(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics { contentDescription = "What's mapped in view" }
                 .horizontalScroll(rememberScrollState()),
         ) {
             for (kind in MAP_COUNT_KINDS) {
@@ -2859,7 +2866,7 @@ private fun MapTopChrome(
         // statement - there was no way to act on it. An old list is the one
         // staleness in this app the user can actually fix, so the fix sits
         // next to the fact.
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = when {
@@ -2953,50 +2960,68 @@ private fun MapBottomChrome(
     onToggleNewMap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The coverage caveat lives behind an info button now. It is still one
+    // tap away and still says the same thing; it just no longer costs three
+    // lines of map on every open.
+    var coverageOpen by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(KatydidColors.BackgroundBase)
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-        ) {
-            LegendEntry("Plate reader", lensColorOf(CameraKind.ALPR))
-            LegendEntry("Camera", lensColorOf(CameraKind.CAMERA))
-            LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
-            LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
-            LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
-            // "Road monitoring" rather than a bare "Traffic", because "Traffic"
-            // beside "Speed" and "Red-light" reads as a third kind of
-            // enforcement. The word that separates it is what it does.
-            LegendEntry("Road monitoring", lensColorOf(CameraKind.TRAFFIC))
-        }
-        Spacer(modifier = Modifier.height(7.dp))
-        Text(
-            text = "Shows mapped surveillance only — not every camera is here yet. " +
-                "Traffic / road-monitoring cameras come from OpenStreetMap, whose coverage of " +
-                "them is partial — some real ones are not mapped.",
-            color = KatydidColors.TextFaint,
-            fontFamily = Inter,
-            fontWeight = FontWeight.Normal,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            textAlign = TextAlign.Center,
+        // The credits, first thing under the map. A licence requirement, so
+        // it is never hidden - and here it can never hide a camera either:
+        // it used to float over the map's bottom edge and sit on dots.
+        MapAttribution(
+            newMap = newMapEnabled,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        // One short row for the two links, so the chrome stays the height it
-        // was and the map keeps its room (at large text the map had shrunk
-        // to a sliver when these were two full button rows):
-        //  - "State maps" opens its own screen for a whole state. Distinct
-        //    from "Save this area" below, which keeps the few streets on
-        //    screen; the two were one panel and got mixed up.
-        //  - the "New map (test)" switch, off the map so it cannot cover a
-        //    camera.
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                LegendEntry("Plate reader", lensColorOf(CameraKind.ALPR))
+                LegendEntry("Camera", lensColorOf(CameraKind.CAMERA))
+                LegendEntry("Gunshot", lensColorOf(CameraKind.GUNSHOT))
+                LegendEntry("Speed", lensColorOf(CameraKind.SPEED))
+                LegendEntry("Red-light", lensColorOf(CameraKind.RED_LIGHT))
+                // "Road monitoring" rather than a bare "Traffic", because "Traffic"
+                // beside "Speed" and "Red-light" reads as a third kind of
+                // enforcement. The word that separates it is what it does.
+                LegendEntry("Road monitoring", lensColorOf(CameraKind.TRAFFIC))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "\u24d8",
+                color = if (coverageOpen) KatydidColors.TextPrimary else KatydidColors.TextFaint,
+                fontSize = 17.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { coverageOpen = !coverageOpen }
+                    .semantics { contentDescription = if (coverageOpen) "Hide what this map covers" else "What this map covers" }
+                    .size(40.dp)
+                    .wrapContentSize(Alignment.Center),
+            )
+        }
+        if (coverageOpen) {
+            Text(
+                text = MAP_COVERAGE_NOTE,
+                color = KatydidColors.TextFaint,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Normal,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+            )
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
@@ -3021,35 +3046,20 @@ private fun MapBottomChrome(
                 onToggle = onToggleNewMap,
             )
         }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            KatydidGhostButton(
-                label = "Save this area",
-                onClick = onSaveArea,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(modifier = Modifier.width(9.dp))
-            KatydidPrimaryButton(
-                label = "Add a camera",
-                icon = R.drawable.ic_pin_plus,
-                // Drawn but not wired: this build has no way to contribute a
-                // point, and a button that opens nothing is worse than one
-                // that is visibly not ready.
-                enabled = false,
-                onClick = { },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "“Add a camera” is drawn but not wired — this build has no way to " +
-                "contribute a point yet.",
-            color = KatydidColors.TextFaint,
-            fontFamily = Inter,
-            fontWeight = FontWeight.Normal,
-            fontSize = 10.5.sp,
-            lineHeight = 15.sp,
-            textAlign = TextAlign.Center,
+        // "Add a camera" is hidden until it does something. A disabled button
+        // plus a note explaining that it is disabled was two more lines of
+        // map; the feature will bring its own button back when it lands.
+        KatydidGhostButton(
+            label = "Save this area",
+            onClick = onSaveArea,
             modifier = Modifier.fillMaxWidth(),
         )
+        Spacer(modifier = Modifier.height(4.dp))
     }
 }
+
+/** The coverage caveat under the map, behind the info button. */
+const val MAP_COVERAGE_NOTE: String =
+    "Shows mapped surveillance only \u2014 not every camera is here yet. " +
+        "Traffic / road-monitoring cameras come from OpenStreetMap, whose coverage of " +
+        "them is partial \u2014 some real ones are not mapped."
