@@ -76,7 +76,7 @@ fun resolveBanner(
         ageDays == 1L -> " \u00b7 1 day old"
         else -> " \u00b7 $ageDays days old"
     }
-    val onDevice = "${"%,d".format(index.size)} cameras on device$age"
+    val onDevice = "${"%,d".format(index.size)} ${if (index.size == 1) "camera" else "cameras"} on device$age"
 
     if (user == null) {
         return BannerState(

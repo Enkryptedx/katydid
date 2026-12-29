@@ -155,6 +155,21 @@ class StateMapStore(private val dir: File) {
     /** What the map will open, and the version it passed over, if any. */
     data class Fallback(val using: Installed, val fellBackFrom: Installed?)
 
+    /**
+     * Does an installed, openable state map cover this point? Read from
+     * each archive's PMTiles header (min/max lon/lat, e7 ints at bytes
+     * 102-117), cached per file path. Used to keep the "No street detail
+     * saved here" prompt off the new map where a whole state is on the phone.
+     */
+    fun covers(lat: Double, lon: Double): Boolean =
+        installedCodes().any { code ->
+            val f = openable(code)?.using?.file ?: return@any false
+            val b = boundsCache.getOrPut(f.absolutePath) { pmtilesBounds(f) ?: NO_BOUNDS }
+            b !== NO_BOUNDS && lat in b[1]..b[3] && lon in b[0]..b[2]
+        }
+
+    private val boundsCache = java.util.concurrent.ConcurrentHashMap<String, DoubleArray>()
+
     /** Deletes ONE version. The user's own Delete; nothing else removes a map. */
     fun deleteVersion(code: String, versionDate: String): Boolean {
         val file = File(dir, "$code-$versionDate.pmtiles")
@@ -374,6 +389,22 @@ class StateMapStore(private val dir: File) {
                     rootOffset >= 127 && rootLength > 0 && rootOffset + rootLength <= file.length()
                 }
             }.getOrDefault(false)
+        }
+
+        private val NO_BOUNDS = DoubleArray(0)
+
+        /** [minLon, minLat, maxLon, maxLat] from a PMTiles v3 header, or null. */
+        fun pmtilesBounds(file: File): DoubleArray? {
+            if (!looksLikePmtiles(file)) return null
+            return runCatching {
+                java.io.RandomAccessFile(file, "r").use { raf ->
+                    val head = ByteArray(127); raf.readFully(head)
+                    fun i32(off: Int): Int =
+                        (head[off].toInt() and 0xff) or ((head[off + 1].toInt() and 0xff) shl 8) or
+                            ((head[off + 2].toInt() and 0xff) shl 16) or ((head[off + 3].toInt() and 0xff) shl 24)
+                    doubleArrayOf(i32(102) / 1e7, i32(106) / 1e7, i32(110) / 1e7, i32(114) / 1e7)
+                }
+            }.getOrNull()
         }
 
         fun sha256(file: File): String {
