@@ -419,6 +419,17 @@ fun KatydidNightModeHost(content: @Composable () -> Unit) {
  */
 fun Modifier.nightVisionOverlay(night: Boolean): Modifier = this.nightVision(night)
 
+/**
+ * The night filter for content drawn in a DIALOG WINDOW.
+ *
+ * A dialog is its own window, outside the subtree [nightVisionOverlay]
+ * wraps, so the root filter never reaches it and a pop-up at night came up
+ * bright. This is the one other place the filter is applied, and only for
+ * content that is not inside the main window; a screen must still never
+ * filter itself (see NightFilterTest).
+ */
+fun Modifier.nightVisionDialog(night: Boolean): Modifier = this.nightVisionOverlay(night)
+
 @Composable
 fun KatydidScreen() {
     val context = LocalContext.current
@@ -1090,8 +1101,12 @@ fun KatydidScreen() {
 
     // Back from Following returns to the last tab. Never closes the app from
     // a Following screen; the Locate handler above takes precedence.
+    // While the recovery code is on screen, Back asks before leaving (the
+    // panel shows the question); otherwise Back goes straight to the last tab.
+    var recoveryShowing by remember { mutableStateOf(false) }
+    var recoveryBackRequest by remember { mutableIntStateOf(0) }
     BackHandler(enabled = (view == MainView.FOLLOWING || view == MainView.STATE_MAPS) && locateTarget == null) {
-        view = backTargetFrom(lastTab)
+        if (view == MainView.FOLLOWING && recoveryShowing) recoveryBackRequest++ else view = backTargetFrom(lastTab)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1209,6 +1224,15 @@ fun KatydidScreen() {
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
+                // key(mapRelease): when the memory guard bumps the counter the
+                // WHOLE OsmMap composable leaves the composition and comes
+                // back - its remember{}, its AndroidView and its
+                // DisposableEffects. That is what detaches the old MapView
+                // (the effect's onDispose runs mapView.onDetach()) and puts a
+                // new one on screen. A keyed remember alone was not
+                // enough: AndroidView's factory runs once, so the old view
+                // stayed in the tree and a second one was created unseen.
+                androidx.compose.runtime.key(mapRelease) {
                 OsmMap(
                     locationGranted = locationGranted,
                     locateRequest = locateRequest,
@@ -1222,7 +1246,6 @@ fun KatydidScreen() {
                     // there: a covered map still ran its whole tile pipeline
                     // every frame. Invisible, not gone.
                     showing = view == MainView.MAP,
-                    releaseKey = mapRelease,
                     // Still accepted from the old map, but through the same
                     // policy, so whichever source produces the better fix wins
                     // and neither can overwrite a newer one with an older.
@@ -1249,6 +1272,7 @@ fun KatydidScreen() {
                         .fillMaxSize()
                         .nightVisionOverlay(stealth),
                 )
+                }
             }
 
             // EVERYTHING DRAWN OVER THE MAP, filtered as one subtree.
@@ -1740,6 +1764,9 @@ fun KatydidScreen() {
                     onUnmarkMine = { id -> myDevices.unmark(id) },
                     onOpenScan = { view = MainView.NEARBY },
                     onOpenMap = { view = MainView.MAP },
+                    onRecoveryShowing = { recoveryShowing = it },
+                    backRequest = recoveryBackRequest,
+                    onLeaveConfirmed = { view = backTargetFrom(lastTab) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -2396,8 +2423,6 @@ private fun OsmMap(
      * Following covers it, and hands osmdroid's recycled-bitmap pool back.
      */
     showing: Boolean = true,
-    /** Changes when the memory guard wants this MapView replaced. */
-    releaseKey: Int = 0,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -2407,7 +2432,9 @@ private fun OsmMap(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnBounds by rememberUpdatedState(onBounds)
 
-    val mapView = remember(releaseKey) {
+    // Plain remember: the host wraps this composable in key(mapRelease), so a
+    // release recreates everything here, this included. See the call site.
+    val mapView = remember {
         // The provider is the whole privacy story: it is assembled from the
         // bundled base, the user's saved areas and an upscaler, with NO
         // downloader module. Panning and zooming therefore cannot reach the

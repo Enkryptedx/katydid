@@ -17,7 +17,8 @@ class MemoryGuardBothMapsTest {
         assertTrue(handler.contains("clearBitmapPool()"))
         // Nothing in the handler touches the radio scan.
         assertTrue(!handler.contains("bluetooth.stop") && !handler.contains("running =") && !handler.contains("scan"))
-        // And the osmdroid MapView is keyed on the release counter.
-        assertTrue(main.contains("val mapView = remember(releaseKey) {"))
+        // And the whole OsmMap composable is keyed on the release counter,
+        // so its AndroidView and DisposableEffects are torn down and rebuilt.
+        assertTrue(main.contains("androidx.compose.runtime.key(mapRelease) {"))
     }
 }
