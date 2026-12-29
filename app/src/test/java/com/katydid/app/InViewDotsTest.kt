@@ -37,13 +37,10 @@ class InViewDotsTest {
     }
 
     @Test
-    fun `the test switch is in the chrome under the map, not on it`() {
+    fun `the test switch is gone from the map and the style is a setting`() {
         val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
-        val chrome = main.substring(main.indexOf("private fun MapBottomChrome("))
-        assertTrue(chrome.contains("NewMapSwitch("))
-        // Only that one call site remains.
-        assertEquals(1, Regex("NewMapSwitch\\(").findAll(main).count())
-        val switch = File("src/main/java/com/katydid/app/NewMapScreen.kt").readText()
-        assertFalse(switch.contains("Color(0xE61F6FEB)"))
+        assertFalse(main.contains("NewMapSwitch("))
+        assertFalse(File("src/main/java/com/katydid/app/NewMapScreen.kt").readText().contains("fun NewMapSwitch("))
+        assertTrue(main.contains("settings.mapStyleNew"))
     }
 }

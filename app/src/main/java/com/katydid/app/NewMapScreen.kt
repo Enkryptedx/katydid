@@ -291,48 +291,6 @@ object NewMap {
 }
 
 /**
- * The "New map (test)" switch, plus whatever the new map is reporting.
- *
- * Drawn as a plain pill rather than a Material Switch so it needs no
- * MaterialTheme and cannot restyle the rest of the screen. It is deliberately
- * unmistakable: this is a test control, and somebody looking at the map a week
- * from now should be able to tell at a glance which renderer they are seeing.
- */
-@Composable
-fun NewMapSwitch(
-    enabled: Boolean,
-    readout: String,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // One line of small text, drawn in the chrome under the map - not a box
-    // on it. The blue box this replaced sat over the map's bottom-left and
-    // hid cameras; a photo in Evansville read "4 cameras in view" with one
-    // dot showing. Nothing about this control may cover a pin.
-    val night = LocalNightMode.current.enabled
-    Column(modifier = modifier) {
-        Text(
-            text = if (enabled) "New map (test): ON \u00b7 tap for the old map" else "New map (test): off \u00b7 tap to try it",
-            color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF8FB3E6),
-            fontSize = 11.sp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onToggle() }
-                .semantics { contentDescription = if (enabled) "New map is on. Tap for the old map." else "New map is off. Tap to try it." }
-                .heightIn(min = 40.dp)
-                .padding(horizontal = 4.dp, vertical = 10.dp),
-        )
-        if (enabled && readout.isNotEmpty()) {
-            Text(
-                text = readout,
-                color = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF8FB3E6).copy(alpha = 0.8f),
-                fontSize = 10.5.sp,
-            )
-        }
-    }
-}
-
-/**
  * The pin colour for a kind.
  *
  * Mirrors `lensColorOf` in MainActivity, which is private to that file. The

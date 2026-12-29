@@ -110,6 +110,7 @@ fun FollowMePanel(
     onUnmarkMine: (String) -> Unit = {},
     onOpenScan: () -> Unit = {},
     onOpenMap: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     /**
      * Tells the host whether the recovery code is on screen. While it is,
      * leaving (tab or Back) must ask first: the code is shown once and is
@@ -228,12 +229,13 @@ fun FollowMePanel(
         }
     }
         KatydidBottomNav(
-            items = katydidNavItems(),
+            items = katydidNavItems(settingsEnabled = true),
             selectedIndex = FOLLOWING_TAB_INDEX,
             onSelect = { index ->
                 when (index) {
                     0 -> guarded(onOpenScan)
                     1 -> guarded(onOpenMap)
+                    3 -> guarded(onOpenSettings)
                     else -> Unit
                 }
             },
