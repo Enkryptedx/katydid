@@ -160,6 +160,7 @@ class SaveAreaDownloader(
                             var index = worker
                             while (index < total) {
                                 coroutineContext.ensureActive()
+                                OfflineSwitch.checkInLoop()
                                 if (fatal.get() != null) return@async
                                 val (z, x, y) = wanted[index]
                                 index += WORKERS

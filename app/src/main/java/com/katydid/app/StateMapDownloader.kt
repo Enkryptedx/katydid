@@ -141,6 +141,9 @@ class StateMapDownloader(
                     var sinceReport = 0L
                     while (true) {
                         ensureActive()
+                        // The master switch, inside the loop: flipping it on
+                        // mid-transfer stops here, and the part is kept.
+                        OfflineSwitch.checkInLoop()
                         val n = input.read(buffer)
                         if (n < 0) break
                         out.write(buffer, 0, n)
@@ -172,7 +175,8 @@ class StateMapDownloader(
             // The user's Cancel, or the screen went away: keep the part for
             // Resume and say so.
             val kept = store.partialBytes(entry)
-            onStatus(StateMapStatus.Paused(kept, entry.sizeBytes, "Cancelled"))
+            val why = if (e is OfflineSwitch.StoppedBySwitch || OfflineSwitch.on) OfflineSwitch.STOPPED else "Cancelled"
+            onStatus(StateMapStatus.Paused(kept, entry.sizeBytes, why))
             throw e
         } catch (e: IOException) {
             // A dropped connection: the part stays, the row offers Resume.
@@ -405,8 +409,11 @@ fun rememberStateMaps(): StateMapsState {
                 }
             }
             state.job = job
+            OfflineSwitch.register(job)
             scope.launch {
                 job.join()
+                // The switch empties the queue as well as stopping the job.
+                if (OfflineSwitch.on) state.queue = emptyList()
                 // Continue only after a success; a failure (no WiFi, no space)
                 // or Cancel (which empties the queue) stops the run so the
                 // same reason is not repeated for every state.

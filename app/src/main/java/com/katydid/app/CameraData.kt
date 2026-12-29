@@ -814,6 +814,7 @@ class CameraDatasetRepository(private val context: Context) {
                 isWorking = false
             }
         }
+        job?.let { OfflineSwitch.register(it) }
     }
 
     private suspend fun loadCached() = withContext(Dispatchers.IO) {
@@ -870,7 +871,19 @@ class CameraDatasetRepository(private val context: Context) {
             if (code !in 200..299) throw DatasetException("HTTP $code")
             destination.parentFile?.mkdirs()
             connection.inputStream.use { input ->
-                destination.outputStream().use { output -> input.copyTo(output) }
+                destination.outputStream().use { output ->
+                    // Buffered copy with the master switch checked per
+                    // buffer, so turning it on mid-update stops the fetch
+                    // here. The cached list is untouched: this writes to a
+                    // temp file that is only moved into place on success.
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        OfflineSwitch.checkInLoop()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                    }
+                }
             }
             if (destination.length() < Tuning.DATASET_MIN_BYTES) {
                 throw DatasetException("response too small (${destination.length()} bytes)")

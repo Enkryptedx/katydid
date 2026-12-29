@@ -63,6 +63,11 @@ object Settings {
 
     fun set(context: Context, key: String, value: Boolean) {
         prefs(context).edit().putBoolean(key, value).apply()
+        if (key == KEY_OFFLINE_ONLY) {
+            OfflineSwitch.on = value
+            // Right away, not at the next start: anything mid-transfer stops.
+            if (value) OfflineSwitch.cancelAll()
+        }
     }
 
     /**
@@ -80,6 +85,46 @@ object Settings {
 
     /** The sentence shown when "Never use the internet" blocks something. */
     const val BLOCKED_BY_OFFLINE = "\u201cNever use the internet\u201d is on in Settings, so nothing was downloaded."
+}
+
+/**
+ * What a running download checks inside its loop, and what the master
+ * switch flips the moment it is turned on.
+ *
+ * Reading the preference file on every 64 KB buffer would be wasteful, so
+ * the loops read this volatile instead; [Settings.set] keeps it in step.
+ * Turning the switch on also cancels every job registered in [running],
+ * so a state map, a Download all queue, a Save this area and a camera list
+ * update all stop at once, keeping whatever is on disk for Resume.
+ */
+object OfflineSwitch {
+    @Volatile
+    var on: Boolean = false
+
+    /** Jobs a flip of the switch cancels. Each downloader registers while it runs. */
+    private val running = java.util.concurrent.CopyOnWriteArraySet<kotlinx.coroutines.Job>()
+
+    fun register(job: kotlinx.coroutines.Job) {
+        running += job
+        job.invokeOnCompletion { running -= job }
+    }
+
+    /** The one sentence every loop throws when it notices the switch. */
+    const val STOPPED = "Stopped: \u201cNever use the internet\u201d was turned on. What was saved is kept."
+
+    /** Called from inside a download loop; stops it right there. */
+    fun checkInLoop() {
+        if (on) throw StoppedBySwitch()
+    }
+
+    class StoppedBySwitch : kotlinx.coroutines.CancellationException(STOPPED)
+
+    internal fun cancelAll() {
+        for (j in running.toList()) j.cancel(StoppedBySwitch())
+    }
+
+    /** Loaded once at start so the flag matches the saved setting. */
+    fun load(context: Context) { on = Settings.offlineOnly(context) }
 }
 
 /** Observable copy of [Settings] for the UI; writes go straight to disk. */
@@ -102,5 +147,5 @@ class SettingsState internal constructor(private val context: Context) {
 @Composable
 fun rememberSettings(): SettingsState {
     val context = LocalContext.current.applicationContext
-    return remember { SettingsState(context) }
+    return remember { OfflineSwitch.load(context); SettingsState(context) }
 }

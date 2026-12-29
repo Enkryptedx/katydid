@@ -95,7 +95,12 @@ class OfflineMapState(
         message = null
         _progress.value = SaveProgress(0, 0, 0)
         job = scope.launch {
-            val result = downloader.save(latitude, longitude, radius) { _progress.value = it }
+            val result = try {
+                downloader.save(latitude, longitude, radius) { _progress.value = it }
+            } catch (stopped: OfflineSwitch.StoppedBySwitch) {
+                // The master switch mid-save: say so, keep what landed.
+                SaveResult.Failed(OfflineSwitch.STOPPED)
+            }
             when (result) {
                 is SaveResult.Saved -> {
                     areas = store.areas()
@@ -151,6 +156,7 @@ class OfflineMapState(
             _progress.value = null
             saving = false
         }
+        job?.let { OfflineSwitch.register(it) }
     }
 
     fun cancel() {
@@ -315,7 +321,7 @@ fun OfflineMapPanel(
             // across 60 miles would be gigabytes.
             Text(
                 text = "Street-level detail covers the ${MapTiles.STREET_CAP_MILES.toInt()} " +
-                    "miles nearest the centre; roads and towns cover the whole area.",
+                    "miles nearest the center; roads and towns cover the whole area.",
                 color = Color.White.copy(alpha = 0.6f),
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
