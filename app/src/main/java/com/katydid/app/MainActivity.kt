@@ -1058,7 +1058,29 @@ fun KatydidScreen() {
      * inquiry for one antenna.
      */
     var deepScanPaused by remember { mutableStateOf(false) }
-    val deepScan = rememberDeepScan { paused -> deepScanPaused = paused }
+    val deepScan = rememberDeepScan(
+        onPausedChange = { paused -> deepScanPaused = paused },
+        onFirstMatch = {
+            // The same two steps as a live detection, in the same order and
+            // through the same gate: buzz, then speak only if speech is
+            // allowed right now. Nothing here is special-cased.
+            Haptics.play(vibrator, BuzzPattern.CARD_SKIMMER)
+            val saidAt = SystemClock.elapsedRealtime()
+            if (SpokenAlerts.maySpeak(
+                    enabled = settings.speakAlerts,
+                    hasOfflineVoice = voice.hasOfflineVoice,
+                    silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                    locateOpen = locateTarget != null,
+                    buzzed = true,
+                    nowMs = saidAt,
+                    lastSpokenMs = lastSpokenMs,
+                )
+            ) {
+                SpokenAlerts.lineFor(BuzzPattern.CARD_SKIMMER)?.let { voice.say(it) }
+                lastSpokenMs = saidAt
+            }
+        },
+    )
 
     /**
      * The "which one is mine" wizard.

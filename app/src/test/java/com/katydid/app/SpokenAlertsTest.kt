@@ -209,8 +209,9 @@ class SpokenAlertsTest {
         // And a more serious alert within two seconds wins instead.
         assertTrue(effect.contains("BuzzPatterns.playFor(BuzzPattern.CAMERA_CLOSE"))
         assertTrue(effect.contains("winner == BuzzPattern.CAMERA_CLOSE"))
-        // Three places speak now: radio alert, several clues, red map alert.
-        assertEquals(3, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
+        // Four places speak now: radio alert, several clues, red map alert,
+        // and the Deep scan's first match.
+        assertEquals(4, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
     }
 
     @Test
@@ -260,11 +261,13 @@ class SpokenAlertsTest {
     @Test
     fun `speaking is gated at every site that speaks`() {
         val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
-        // Three now: the radio alert, the several-clues banner, and the red
-        // map alert that was being described as spoken without being spoken.
-        assertEquals(3, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
-        // Four gates: the three speech checks and the clue rules themselves.
-        assertEquals(4, Regex("locateOpen = locateTarget != null").findAll(main).count())
+        // Four now: the radio alert, the several-clues banner, the red map
+        // alert, and the Deep scan's first match - which could not buzz or
+        // speak at all before, because the live LE scan cannot hear a Classic
+        // serial module and the Deep scan never asked.
+        assertEquals(4, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
+        // Five gates: the four speech checks and the clue rules themselves.
+        assertEquals(5, Regex("locateOpen = locateTarget != null").findAll(main).count())
         assertTrue(main.contains("enabled = settings.speakAlerts"))
         assertTrue(main.contains("silentOrDoNotDisturb = voice.silentOrDoNotDisturb()"))
     }

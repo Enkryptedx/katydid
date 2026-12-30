@@ -16,7 +16,9 @@ class BuzzPatternsTest {
         assertTrue(labels.contains("Gun holster sensor"))
         assertTrue(labels.contains("Tracker nearby"))
         assertTrue(labels.contains("Recording glasses"))
-        assertTrue(labels.contains("Card skimmer"))
+        // Named for the only place it can come from: a Classic module is
+        // unhearable by the live LE scan.
+        assertTrue(labels.contains("Card skimmer (Deep scan)"))
         assertTrue(labels.contains("Several clues together"))
         assertTrue(labels.contains("Camera ahead"))
         assertTrue(labels.contains("Camera close"))

@@ -90,9 +90,18 @@ class DeepScanState {
  *   caller can suspend the live BLE scan. Both radios share one antenna and
  *   running a Classic inquiry alongside an LE scan degrades both, so the
  *   deliberate one-shot inquiry gets the radio to itself.
+ * @param onFirstMatch raised **once per inquiry**, when the first skimmer-family
+ *   match arrives. A Deep scan used to list its matches in silence, which meant
+ *   the one buzz a person most wants in their pocket - standing at a fuel pump,
+ *   not looking at the screen - could never play at all. Once per inquiry and
+ *   not once per device: a pump forecourt can hold several modules and five
+ *   identical buzzes say nothing the first one did not.
  */
 @Composable
-fun rememberDeepScan(onPausedChange: (Boolean) -> Unit): DeepScanState {
+fun rememberDeepScan(
+    onPausedChange: (Boolean) -> Unit,
+    onFirstMatch: () -> Unit = {},
+): DeepScanState {
     val context = LocalContext.current
     val state = remember { DeepScanState() }
     val scanner = remember { ClassicBluetoothScanner(context.applicationContext) }
@@ -101,6 +110,10 @@ fun rememberDeepScan(onPausedChange: (Boolean) -> Unit): DeepScanState {
     // one row rather than ten. Cleared at the start of each run; nothing
     // survives the inquiry.
     val seen = remember { mutableSetOf<String>() }
+
+    // Whether this inquiry has already buzzed. Reset at the start of each run,
+    // so a second Deep scan buzzes again but one scan never buzzes twice.
+    val buzzed = remember { booleanArrayOf(false) }
 
     // Drives the progress bar while running. The platform publishes no real
     // progress, so this is elapsed-against-expected and is capped below full -
@@ -138,6 +151,7 @@ fun rememberDeepScan(onPausedChange: (Boolean) -> Unit): DeepScanState {
         }
         state.unavailable = null
         seen.clear()
+        buzzed[0] = false
         state.devices = emptyList()
         state.outcome = null
         state.progress = 0f
@@ -147,6 +161,10 @@ fun rememberDeepScan(onPausedChange: (Boolean) -> Unit): DeepScanState {
         val began = scanner.startInquiry(
             onDevice = { device ->
                 if (seen.add(device.address)) {
+                    if (device.match != null && !buzzed[0]) {
+                        buzzed[0] = true
+                        onFirstMatch()
+                    }
                     // Matches first, then strongest signal. Fixed as they
                     // arrive; the list does not re-sort under a reading finger.
                     state.devices = (state.devices + device).sortedWith(

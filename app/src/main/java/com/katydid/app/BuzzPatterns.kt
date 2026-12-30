@@ -54,7 +54,10 @@ enum class BuzzPattern(
      * 110ms from the body camera's three, which a pocket cannot tell apart.
      */
     CARD_SKIMMER(
-        label = "Card skimmer",
+        // Named for where it can actually come from. The live LE scan cannot
+        // hear a Classic serial module at all, so this buzz only ever arrives
+        // from a Deep scan, and the list should not imply otherwise.
+        label = "Card skimmer (Deep scan)",
         timings = longArrayOf(0, 70, 60, 70, 60, 70, 60, 70, 60, 70),
         amplitudes = intArrayOf(0, 230, 0, 230, 0, 230, 0, 230, 0, 230),
         rank = 80,
