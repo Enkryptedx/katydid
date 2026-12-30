@@ -1150,11 +1150,37 @@ fun KatydidScreen() {
     }
 
     // Body cameras first, then the strongest; the rest counted as "+N more".
+    // SEVERAL CLUES TOGETHER. The episode memory is saved rather than
+    // remembered: losing it when the screen is rebuilt is one of the ways a
+    // patchy signal could buzz twice for the same vehicle.
+    var clueMemory by rememberSaveable(stateSaver = PoliceVehicleMemorySaver) {
+        mutableStateOf(PoliceVehicleClues.Memory())
+    }
+    var policeVehicle by remember { mutableStateOf(PoliceVehicleClues.Verdict(show = false)) }
+
     val radioAlertBanner = remember(alertSubjects, radioAlertTick) {
         selectRadioAlert(
             devices = alertSubjects,
             nowElapsed = SystemClock.elapsedRealtime(),
         )
+    }
+
+    // One buzz per episode, decided entirely by PoliceVehicleClues.
+    LaunchedEffect(alertSubjects, radioAlertTick) {
+        val now = SystemClock.elapsedRealtime()
+        val verdict = PoliceVehicleClues.evaluate(
+            heard = policeVehicleClues(alertSubjects, now),
+            nowMs = now,
+            // A body camera has its own, louder warning. If one is alerting,
+            // the banner still updates but nothing buzzes again.
+            bodyCameraBuzzed = alertSubjects.any {
+                it.match?.category == SignatureCategory.BODY_CAMERA
+            },
+            memory = clueMemory,
+        )
+        if (verdict.buzz) Haptics.pulseRadioDetection(vibrator)
+        clueMemory = verdict.memory
+        policeVehicle = verdict
     }
 
     // The middle of the current viewport - which is what "this area" means.
@@ -1248,6 +1274,7 @@ fun KatydidScreen() {
                 // different kinds of thing can be near you at once, and
                 // suppressing either one is how the original miss happened.
                 radioAlert = radioAlertBanner,
+                policeVehicle = policeVehicle,
                 onOpenRadioAlert = {
                     // The banner is a pointer; the evidence is in the expanded
                     // card. Carrying the key means the tap lands on the device
@@ -3025,6 +3052,8 @@ private fun MapTopChrome(
      * on screen at all.
      */
     radioAlert: RadioAlertBanner?,
+    /** Several weak clues that together suggest one police vehicle. */
+    policeVehicle: PoliceVehicleClues.Verdict = PoliceVehicleClues.Verdict(show = false),
     onOpenRadioAlert: () -> Unit,
     /**
      * Fires a synthetic body-camera advertisement through the real path.
@@ -3150,6 +3179,11 @@ private fun MapTopChrome(
         // Always ALERT-toned: a body camera within radio range is not a
         // "worth a look". Tapping opens Scan, where the device is listed with
         // its evidence - the banner is a pointer, not the whole story.
+        PoliceVehicleBanner(
+            verdict = policeVehicle,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+
         radioAlert?.let { alert ->
             Spacer(modifier = Modifier.height(10.dp))
             VerdictBand(
