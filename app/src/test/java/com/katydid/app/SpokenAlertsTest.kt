@@ -214,13 +214,13 @@ class SpokenAlertsTest {
     }
 
     @Test
-    fun `both buzz sites compare against when an alert first fired`() {
+    fun `both buzz sites compare against when an alert fired`() {
         val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
         // Stored on purpose, once, when the alert first fires.
-        assertTrue(main.contains("radioAlertFirstFired.getOrPut(device.key)"))
-        assertTrue(main.contains("val radioAlertFirstFired = remember { mutableStateMapOf<String, Long>() }"))
+        assertTrue(main.contains("radioAlertFiredAt[device.key] = SystemClock.elapsedRealtime()"))
+        assertTrue(main.contains("val radioAlertFiredAt = remember { mutableStateMapOf<String, Long>() }"))
         // And read at every site that decides which buzz plays.
-        assertEquals(3, Regex("radioAlertFirstFired\\[").findAll(main).count())
+        assertEquals(4, Regex("radioAlertFiredAt\\[").findAll(main).count())
     }
 
     @Test

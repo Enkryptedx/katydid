@@ -955,8 +955,12 @@ fun KatydidScreen() {
     LaunchedEffect(settings.speakAlerts, view) {
         if (settings.speakAlerts || view == MainView.SETTINGS) voice.start()
     }
-    // Keyed by device, holding the moment that alert first fired.
-    val radioAlertFirstFired = remember { mutableStateMapOf<String, Long>() }
+    // Keyed by device, holding the moment that device's CURRENT alert fired.
+    //
+    // Not "first fired": a device that leaves, comes back and alerts again is
+    // a new alert, and keeping the old moment made it look stale for ever.
+    // Written on every alert, removed when the alert is retired.
+    val radioAlertFiredAt = remember { mutableStateMapOf<String, Long>() }
 
     val previousLevel = remember { mutableStateOf(AlertLevel.UNKNOWN) }
     LaunchedEffect(banner.level) {
@@ -972,7 +976,7 @@ fun KatydidScreen() {
                 val spokenAt = SystemClock.elapsedRealtime()
                 val others = radioAlerts.values.mapNotNull { held ->
                     BuzzPatterns.forCategory(held.match?.category)?.let { pattern ->
-                        pattern to (radioAlertFirstFired[held.key] ?: held.lastSeenElapsed)
+                        pattern to (radioAlertFiredAt[held.key] ?: held.lastSeenElapsed)
                     }
                 }
                 val winner = BuzzPatterns.playFor(BuzzPattern.CAMERA_CLOSE, others, spokenAt)
@@ -1079,7 +1083,7 @@ fun KatydidScreen() {
                 // was found since.
                 val others = radioAlerts.values.mapNotNull { held ->
                     BuzzPatterns.forCategory(held.match?.category)?.let { pattern ->
-                        pattern to (radioAlertFirstFired[held.key] ?: held.lastSeenElapsed)
+                        pattern to (radioAlertFiredAt[held.key] ?: held.lastSeenElapsed)
                     }
                 }
                 val spoken = BuzzPatterns.playFor(
@@ -1110,7 +1114,9 @@ fun KatydidScreen() {
             // moves forward every time a device is heard again, so a skimmer
             // sitting nearby for a minute kept counting as "just landed" and
             // outranked whatever had actually just arrived.
-            radioAlertFirstFired.getOrPut(device.key) { SystemClock.elapsedRealtime() }
+            // Every time it fires, not only the first - but never when the
+            // device is merely heard again, which is what lastSeenElapsed is.
+            radioAlertFiredAt[device.key] = SystemClock.elapsedRealtime()
             radioAlerts[device.key] = device
         },
         // The one and only path from a radio to the disk, and it is gated twice
@@ -1128,7 +1134,10 @@ fun KatydidScreen() {
         // leave this map too. Without it the old probes would sit here until
         // each one's own 30 s hold expired, which is exactly the pile-up: four
         // taps gave "5 things worth a look, 4 of these are the test alert".
-        onRetireAlerts = { keys -> radioAlerts.keys.removeAll(keys.toSet()) },
+        onRetireAlerts = { keys ->
+            radioAlerts.keys.removeAll(keys.toSet())
+            radioAlertFiredAt.keys.removeAll(keys.toSet())
+        },
     )
 
     // THE SAFETY NET. When the 30 s memory reading crosses MemoryGuard's
@@ -1240,10 +1249,12 @@ fun KatydidScreen() {
             // Drop anything whose hold has expired, so the map cannot grow
             // for the life of the session.
             val now = SystemClock.elapsedRealtime()
-            radioAlerts.entries.removeAll { (_, device) ->
+            val expired = radioAlerts.entries.filter { (_, device) ->
                 !radioAlertVisible(device.lastSeenElapsed, now) &&
                     radio.flagged.none { it.key == device.key }
-            }
+            }.map { it.key }
+            radioAlerts.keys.removeAll(expired.toSet())
+            radioAlertFiredAt.keys.removeAll(expired.toSet())
         }
     }
 
@@ -1289,7 +1300,7 @@ fun KatydidScreen() {
                 BuzzPatterns.forCategory(subject.match?.category)?.let { pattern ->
                     // First fired, not last heard: a skimmer still sitting
                     // nearby after a minute has not just landed.
-                    pattern to (radioAlertFirstFired[subject.key] ?: subject.lastSeenElapsed)
+                    pattern to (radioAlertFiredAt[subject.key] ?: subject.lastSeenElapsed)
                 }
             }
             val chosen = BuzzPatterns.playFor(

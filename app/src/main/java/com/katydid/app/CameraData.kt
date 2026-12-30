@@ -645,6 +645,38 @@ class CameraIndex(
          * tree: the file is a few MB and a tree of ~100k objects would spike
          * memory for no benefit.
          */
+        /**
+         * The harvest date from the file's header, without reading a single
+         * camera row.
+         *
+         * The header is the first object in the array, so this opens the
+         * array, reads that one object and stops - a few hundred bytes rather
+         * than twelve megabytes. Parsing the whole file for one field, as the
+         * first version did, meant reading the list twice on every start.
+         *
+         * Null for a file with no date and for an unreadable one, which puts
+         * both on exactly the same path as a file that predates the field.
+         */
+        fun readDataDate(file: File): String? = runCatching {
+            file.bufferedReader(Charsets.UTF_8).use { source ->
+                JsonReader(source).use { reader ->
+                    reader.beginArray()
+                    if (!reader.hasNext()) return@use null
+                    reader.beginObject()
+                    var found: String? = null
+                    while (reader.hasNext()) {
+                        if (reader.nextName() == "date") {
+                            found = reader.nextString()
+                        } else {
+                            reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    found
+                }
+            }
+        }.getOrNull()
+
         fun parse(file: File): CameraIndex =
             file.bufferedReader(Charsets.UTF_8).use { parse(it) }
 
@@ -906,11 +938,7 @@ class CameraDatasetRepository(private val context: Context) {
         val downloadedAt = if (haveDownload) file.lastModified() else 0L
         // When both carry a harvest date, that is what decides - not which
         // file was written to disk more recently.
-        val downloadDate = if (haveDownload) {
-            runCatching { CameraIndex.parse(file).dataDate }.getOrNull()
-        } else {
-            null
-        }
+        val downloadDate = if (haveDownload) CameraIndex.readDataDate(file) else null
         if (haveDownload && builtIn != null && downloadDate != null) {
             val useDownload = downloadDate > builtIn.date
             if (useDownload) {
