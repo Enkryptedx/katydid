@@ -168,6 +168,16 @@ object Signatures {
      * you, and the evidence string names the exact number matched so the user
      * can judge it themselves.
      */
+    /**
+     * The match for a Bluetooth company ID, from the same table the real
+     * advertisement path consults.
+     *
+     * Exposed so the debug feed can present a chosen company ID through the
+     * real matcher instead of a hand-built stub; a scripted device and a real
+     * one then get identical treatment.
+     */
+    internal fun matchCompanyId(id: Int): SignatureMatch? = COMPANY_SIGNATURES[id]
+
     private val COMPANY_SIGNATURES: Map<Int, SignatureMatch> = buildMap {
         // ---- Body cameras -------------------------------------------------
         // Axon Enterprise is the renamed TASER International; the SIG entry is

@@ -870,6 +870,10 @@ fun KatydidScreen() {
     val offlineFacts = remember(
         index, dataset.dataDate, dataset.usingBuiltIn, suggestedState,
         stateMaps.installedRevision, locationGranted, providerEnabled, view,
+        // Following's switch is read here, so a change to it has to re-read
+        // the facts: without this key the row stayed on "switched off" when
+        // Settings opened before the log had finished loading.
+        followingActive,
     ) {
         val installedCodes = stateMaps.store.installedCodes()
         OfflineReady.Facts(
