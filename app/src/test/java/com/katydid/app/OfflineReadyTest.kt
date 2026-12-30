@@ -21,9 +21,11 @@ class OfflineReadyTest {
         locationGranted: Boolean = true,
         locationProviderEnabled: Boolean = true,
         followingSetUp: Boolean = true,
+        followingOn: Boolean = true,
     ) = OfflineReady.Facts(
         cameraCount, cameraDate, cameraBuiltIn, stateCode, stateName,
         stateInstalled, statePublished, locationGranted, locationProviderEnabled, followingSetUp,
+        followingOn,
     )
 
     @Test
@@ -98,6 +100,21 @@ class OfflineReadyTest {
         // Permission comes first: it is the one that stops everything.
         val both = OfflineReady.rows(facts(locationGranted = false, cameraCount = null))[2]
         assertEquals(OfflineReady.Fix.ALLOW_LOCATION, both.fix)
+    }
+
+    @Test
+    fun `Following only claims to watch when it is switched on`() {
+        // Set up AND on: it really is watching.
+        val on = OfflineReady.rows(facts())[3]
+        assertTrue(on.ready)
+        assertEquals("Switched on, and it watches for tags with no internet", on.status)
+        // Set up but switched off: a record on disk is not a thing running.
+        val off = OfflineReady.rows(facts(followingOn = false))[3]
+        assertFalse(off.ready)
+        assertEquals("Set up, but switched off", off.status)
+        assertEquals(OfflineReady.Fix.SET_UP_FOLLOWING, off.fix)
+        assertTrue(off.status, !off.status.contains("watches for tags"))
+        assertFalse(OfflineReady.allReady(facts(followingOn = false)))
     }
 
     @Test

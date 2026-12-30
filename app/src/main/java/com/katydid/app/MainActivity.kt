@@ -476,6 +476,16 @@ fun KatydidScreen() {
      */
     var mapNotice by remember { mutableStateOf<String?>(null) }
 
+    // Tapping the compass changed the saved setting with nothing said about
+    // it. A short note appears instead, and clears itself.
+    var compassNote by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(compassNote) {
+        if (compassNote != null) {
+            delay(2_500)
+            compassNote = null
+        }
+    }
+
 
     /**
      * The last radio match that was allowed to alert, and when it fired.
@@ -873,6 +883,8 @@ fun KatydidScreen() {
             locationGranted = locationGranted,
             locationProviderEnabled = providerEnabled,
             followingSetUp = java.io.File(context.filesDir, FollowMeFiles.RECORD).exists(),
+            // A record on disk says it was set up once; this says it is running.
+            followingOn = followingActive,
         )
     }
 
@@ -1592,7 +1604,15 @@ fun KatydidScreen() {
             ) {
                 CompassButton(
                     heading = mapHeading,
-                    onClick = { settings.updateHeadingUp(!settings.headingUp) },
+                    onClick = {
+                        val turning = !settings.headingUp
+                        settings.updateHeadingUp(turning)
+                        compassNote = if (turning) {
+                            "Map turns the way you're going"
+                        } else {
+                            "North stays up"
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 8.dp, top = 8.dp)
@@ -1618,6 +1638,7 @@ fun KatydidScreen() {
                 if (mapNotice != null) {
                     StatusPill(text = mapNotice!!)
                 }
+                compassNote?.let { note -> StatusPill(text = note) }
                 CamerasInViewPill(
                     count = inViewCount,
                     dots = dotsInView,
