@@ -168,6 +168,47 @@ def build_query(south: float, west: float, north: float, east: float) -> str:
     )
 
 
+def build_area_query(iso: str) -> str:
+    """All seven groups inside ONE jurisdiction, by boundary not by rectangle.
+
+    This exists because a bounding box is not a state. The first DC probe used
+    a rectangle spanning ~162 sq mi against the District's actual 68, so it
+    also swept in Arlington, Alexandria, Bethesda and Silver Spring and
+    reported 84 fire stations and 65 police for an area that really has about
+    34 and 7. Verification counts have to be clipped to the real boundary or
+    they measure the box.
+
+    `ISO3166-2` carries US-DC and US-IN and is on the state relation, so it
+    selects the jurisdiction exactly without needing a name match.
+    """
+    parts = []
+    for selectors in GROUPS.values():
+        for key, value in selectors:
+            parts.append(f'nwr["{key}"="{value}"](area.a);')
+    return (
+        f"[out:json][timeout:{cam.QUERY_TIMEOUT}];"
+        f'area["ISO3166-2"="{iso}"]->.a;'
+        f"({''.join(parts)});"
+        f"out center tags qt;"
+    )
+
+
+def query_area(iso: str) -> list:
+    """Try every endpoint for one jurisdiction. Raises if all fail."""
+    query = build_area_query(iso)
+    failures = []
+    ordered = cam.endpoints_in_preference_order()
+    for index, endpoint in enumerate(ordered):
+        try:
+            return cam.post_overpass(endpoint, query)
+        except cam.OverpassFailure as failure:
+            host = urllib.parse.urlparse(endpoint).netloc
+            failures.append(f"{host} {failure}")
+            if index < len(ordered) - 1:
+                time.sleep(cam.BACKOFF)
+    raise cam.OverpassFailure("; ".join(failures))
+
+
 def classify(tags: dict) -> str | None:
     for group, selectors in GROUPS.items():
         for key, value in selectors:
@@ -356,10 +397,14 @@ def main() -> int:
     parser.add_argument("--region", action="append", choices=sorted(cam.REGIONS),
                         help="Harvest one region (repeatable).")
     parser.add_argument("--bbox", action="append", metavar="S,W,N,E",
-                        help="Harvest one bounding box (repeatable). Used for "
-                             "the per-state verification counts, and to prove "
-                             "the pipeline on a small area before committing "
-                             "to a national run.")
+                        help="Harvest one bounding box (repeatable). A cheap "
+                             "probe to prove a change before a national run. "
+                             "NOT for per-state counts: a box is not a "
+                             "jurisdiction.")
+    parser.add_argument("--area", action="append", metavar="ISO",
+                        help="Harvest one jurisdiction by boundary, e.g. "
+                             "US-DC or US-IN (repeatable). This is what the "
+                             "verification counts must use.")
     parser.add_argument("--step", type=float, default=None,
                         help="Tile size in degrees for --bbox (default 1.0).")
     parser.add_argument("--no-cache", action="store_true",
@@ -369,6 +414,48 @@ def main() -> int:
 
     check_disk()
     cam.log(f"disk: {free_gb():.1f} GB free (floor {MIN_FREE_GB} GB)")
+
+    # Boundary-scoped path: one query per jurisdiction, no tiling.
+    if args.area:
+        cam.probe_endpoints()
+        stats = {"queried": 0, "cached": 0, "failed": 0, "failed_tiles": [],
+                 "deduped": 0, "excluded": {}}
+        raw: list = []
+        for iso in args.area:
+            cam.log(f"area {iso}")
+            elements = query_area(iso)
+            cam.log(f"  {len(elements)} elements")
+            for element in elements:
+                converted = to_place(element)
+                if converted is None:
+                    continue
+                place, reason = converted
+                if reason:
+                    stats["excluded"][reason] = stats["excluded"].get(reason, 0) + 1
+                    continue
+                if place:
+                    raw.append(place)
+        places = dedupe(raw, stats)
+        for place in places:
+            place.pop("_area", None)
+        counts: dict = {}
+        for place in places:
+            counts[place["g"]] = counts.get(place["g"], 0) + 1
+        cam.log(f"total {len(places):,}")
+        for group in GROUP_ORDER:
+            cam.log(f"  {group:<16} {counts.get(group, 0):,}")
+        er = sum(1 for p in places if p.get("er") == 1)
+        hosp = counts.get("hospital", 0)
+        cam.log(f"  hospitals with ER tagged: {er} of {hosp} "
+                f"({hosp - er} read 'emergency room not listed')")
+        cam.log(f"deduped: {stats['deduped']:,}")
+        for reason, number in sorted(stats["excluded"].items()):
+            cam.log(f"excluded {reason}: {number:,}")
+        if args.out and args.out != OUT_PATH:
+            with open(args.out, "w", encoding="utf-8") as handle:
+                json.dump(places, handle, separators=(",", ":"))
+            cam.log(f"wrote {args.out}")
+        return 0
 
     # Build the tile list from either explicit boxes or the named regions.
     work: list = []
