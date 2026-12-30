@@ -28,6 +28,15 @@
     <!-- Step 5: reading WiFi scan results. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
+    <!--
+      Step 5 asks for a scan rather than only reading whatever Android ran by
+      itself. Without this the step could not start a single scan, and v1
+      recorded exactly that - a real finding, but not the question being asked.
+      Katydid already holds this permission, so the test app is not reaching
+      beyond what the real app does.
+    -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
     <!-- The buzz that says a step needs you, and that the run is finished. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

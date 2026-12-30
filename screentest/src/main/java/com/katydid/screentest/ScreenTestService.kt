@@ -60,9 +60,35 @@ class ScreenTestService : Service() {
 
         @Volatile
         var lastFinished: RunResults? = null
+
+        /**
+         * Set while step 6 needs the screen genuinely dimmed.
+         *
+         * A service cannot dim anything: screen brightness belongs to a
+         * window, so the Activity watches this and turns its own brightness
+         * down. If the Activity is not in front there is no window to dim,
+         * which is why [appInForeground] gates the step rather than letting it
+         * run against a screen at whatever brightness it happened to be.
+         */
+        @Volatile
+        var wantsDim: Boolean = false
+
+        /** Set by the Activity, so step 6 knows whether a window exists. */
+        @Volatile
+        var appInForeground: Boolean = false
+
+        /** Shown on the start page when a step is waiting for the person. */
+        @Volatile
+        var waitingFor: String = ""
     }
 
     private var job: Job? = null
+
+    private val MAX_RETRIES = 2
+
+    /** Step 5 asks this often for the whole four minutes. */
+    private val WIFI_ASK_EVERY_MS = 30_000L
+
     private var scope: CoroutineScope? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -129,37 +155,92 @@ class ScreenTestService : Service() {
         var tracker: TrackerFingerprint? = null
         var filters = Filters.forRun(null)
 
+        // Buzzing is for the person, not for the log. Three moments need
+        // them: screen off please, screen back on please, and finished.
+        // A buzz between steps 3 and 4 - with the screen already off and
+        // nothing to do - is just the phone talking to itself in a pocket.
+        var askedForScreenOff = false
+
         for (step in TestPlan.steps) {
             if (!running) break
-            // Steps 2 to 5 only mean anything once the screen is really off.
+
             if (step.screen == ScreenNeed.OFF) {
-                statusLine = "Step ${step.number}: turn the screen off"
-                update(statusLine)
-                buzz(short = true)
+                if (!askedForScreenOff) {
+                    askedForScreenOff = true
+                    statusLine = "Step ${step.number}: turn the screen off"
+                    waitingFor = "Turn the screen off to start step ${step.number}."
+                    update(statusLine)
+                    buzz(short = true)
+                }
                 val wentOff = awaitScreenOff()
+                waitingFor = ""
                 if (!wentOff || !running) {
                     done += notRun(step, "The screen never went off, so this step did not start.")
                     continue
                 }
             }
+
             if (step.screen == ScreenNeed.DIM) {
-                // Ask for the screen back, with a buzz, before a dimmed step.
+                askedForScreenOff = false
                 statusLine = "Step ${step.number}: screen back on, as dim as it goes"
+                waitingFor = "Turn the screen back on and open the app."
                 update(statusLine)
                 buzz(short = false)
                 awaitScreenOn()
+                // A service has no window, so without the app in front there
+                // is nothing to dim and the step would measure a bright screen.
+                val ready = awaitForeground()
+                waitingFor = ""
+                if (!ready || !running) {
+                    done += notRun(step, "The app was not open, so the screen could not be dimmed.")
+                    continue
+                }
+                wantsDim = true
             }
 
             statusLine = "Step ${step.number} of 6: ${step.title}"
             update(statusLine)
 
-            val outcome = runStep(step, filters, tracker, localHasher)
-            done += outcome.result
+            // A screen-off step that is interrupted gets another go, because a
+            // notification waking the screen for a second should not cost a
+            // two-minute measurement. Twice, and then it is recorded as what
+            // it is rather than retried forever.
+            var attempt = 0
+            var outcome = runStep(step, filters, tracker, localHasher)
+            while (
+                running &&
+                step.screen == ScreenNeed.OFF &&
+                outcome.result.outcome == StepOutcome.INTERRUPTED &&
+                attempt < MAX_RETRIES
+            ) {
+                attempt++
+                statusLine = "Step ${step.number}: screen came on, waiting to start again"
+                waitingFor = "Turn the screen off again to repeat step ${step.number}."
+                update(statusLine)
+                val wentOff = awaitScreenOff()
+                waitingFor = ""
+                if (!wentOff || !running) break
+                statusLine = "Step ${step.number} of 6: ${step.title} (try ${attempt + 1})"
+                update(statusLine)
+                outcome = runStep(step, filters, tracker, localHasher)
+            }
+            if (step.screen == ScreenNeed.DIM) wantsDim = false
+
+            val noted = if (attempt > 0 && outcome.result.outcome == StepOutcome.INTERRUPTED) {
+                outcome.result.copy(
+                    note = "The screen kept coming on; tried ${attempt + 1} times.",
+                )
+            } else {
+                outcome.result
+            }
+            done += noted
+
             if (step === TestPlan.trackerPickingStep) {
                 tracker = TrackerPick.choose(outcome.sightings)
                 filters = Filters.forRun(tracker)
             }
         }
+        wantsDim = false
 
         val results = RunResults(
             finishedAtMs = System.currentTimeMillis(),
@@ -171,6 +252,9 @@ class ScreenTestService : Service() {
             trackerChosen = tracker != null,
             trackerIsFilterable = filters.trackerIsFilterable,
             trackerSightings = tracker?.sightings ?: 0,
+            trackerTypeLabel = (tracker?.type ?: TrackerType.UNKNOWN).label,
+            trackerRssi = tracker?.medianRssi ?: 0,
+            trackerTooWeak = tracker?.tooWeak ?: false,
             steps = done,
         )
         ResultsStore.save(this, results)
@@ -182,6 +266,14 @@ class ScreenTestService : Service() {
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Says plainly how step 5's requests went, because the count is the point. */
+    private fun wifiNote(step: TestStep, accepted: Int, refused: Int, stale: Int): String? {
+        if (step.kind != ScanKind.WIFI) return null
+        if (accepted == 0 && refused == 0) return null
+        return "Asked for $accepted scan${if (accepted == 1) "" else "s"}, " +
+            "$refused refused, $stale already-seen list${if (stale == 1) "" else "s"} ignored."
     }
 
     private fun notRun(step: TestStep, why: String) = StepResult(
@@ -204,7 +296,7 @@ class ScreenTestService : Service() {
         localHasher: Hasher,
     ): StepOutput {
         val startedAt = SystemClock.elapsedRealtime()
-        val counter = StepCounter(startedAt, tracker?.hashedAddress)
+        val counter = StepCounter(startedAt, tracker?.hashedAddress, tracker)
         val collected = ArrayList<Sighting>()
         var note: String? = null
         var failed = false
@@ -215,8 +307,15 @@ class ScreenTestService : Service() {
             if (step === TestPlan.trackerPickingStep) collected += sighting
         }
 
+        var wifiAccepted = 0
+        var wifiRefused = 0
+        var wifiStale = 0
         val stop: (() -> Unit)? = when (step.kind) {
-            ScanKind.WIFI -> startWifi(localHasher, onSighting) { note = it; failed = true }
+            ScanKind.WIFI -> startWifi(
+                localHasher,
+                onSighting,
+                { note = it; failed = true },
+            ) { a, r, st -> wifiAccepted = a; wifiRefused = r; wifiStale = st }
             else -> startBle(step, filters, localHasher, onSighting) { note = it; failed = true }
         }
 
@@ -224,7 +323,13 @@ class ScreenTestService : Service() {
         val endBy = startedAt + step.durationMs
         while (SystemClock.elapsedRealtime() < endBy && running) {
             delay(500)
-            if (step.screen == ScreenNeed.OFF && screenIsOn()) {
+            val wrongScreen = when (step.screen) {
+                ScreenNeed.OFF -> screenIsOn()
+                // Steps 1 and 6 are measurements of a phone being looked at.
+                // If the screen drops out they are measuring something else.
+                ScreenNeed.ON, ScreenNeed.DIM -> !screenIsOn()
+            }
+            if (wrongScreen) {
                 interrupted = true
                 break
             }
@@ -247,7 +352,16 @@ class ScreenTestService : Service() {
                 trackerResults = counter.trackerResults,
                 distinctDevices = counter.distinctDevices,
                 longestSilentGapSeconds = counter.longestSilentGapSeconds(endedAt),
-                note = note ?: if (interrupted) "The screen came back on." else null,
+                sameTypeResults = counter.sameTypeResults,
+                note = wifiNote(step, wifiAccepted, wifiRefused, wifiStale) ?: note ?: if (interrupted) {
+                    if (step.screen == ScreenNeed.OFF) {
+                        "The screen came back on."
+                    } else {
+                        "The screen went off, so this step could not finish."
+                    }
+                } else {
+                    null
+                },
             ),
             collected,
         )
@@ -283,9 +397,19 @@ class ScreenTestService : Service() {
                 this, 0, intent,
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            ScanResultReceiver.listener = { address, rssi, uuids, company ->
+            // Named, not positional: serviceDataUuids sits between the UUID
+            // list and the company ID, and a positional call put the company
+            // ID into the UUID list without complaint until the types moved.
+            ScanResultReceiver.listener = { address, rssi, uuids, dataUuids, company ->
                 onSighting(
-                    Sighting(localHasher.hash(address), SystemClock.elapsedRealtime(), rssi, uuids, company),
+                    Sighting(
+                        hashedAddress = localHasher.hash(address),
+                        atMs = SystemClock.elapsedRealtime(),
+                        rssi = rssi,
+                        serviceUuids = uuids,
+                        serviceDataUuids = dataUuids,
+                        companyId = company,
+                    ),
                 )
             }
             val started = runCatching { le.startScan(scanFilters, settings, pending) }
@@ -324,6 +448,8 @@ class ScreenTestService : Service() {
     private fun sightingOf(result: ScanResult, localHasher: Hasher): Sighting {
         val record = result.scanRecord
         val uuids = record?.serviceUuids?.mapNotNull { shortUuid(it) } ?: emptyList()
+        // Google's FEAA and several others put their ID here instead.
+        val dataUuids = record?.serviceData?.keys?.mapNotNull { shortUuid(it) } ?: emptyList()
         val company = record?.manufacturerSpecificData?.let { data ->
             if (data.size() > 0) data.keyAt(0) else null
         }
@@ -332,6 +458,7 @@ class ScreenTestService : Service() {
             atMs = SystemClock.elapsedRealtime(),
             rssi = result.rssi,
             serviceUuids = uuids,
+            serviceDataUuids = dataUuids,
             companyId = company,
         )
     }
@@ -347,7 +474,13 @@ class ScreenTestService : Service() {
         filters.serviceUuids.forEach { short ->
             runCatching {
                 val uuid = UUID.fromString("0000${short.lowercase()}-0000-1000-8000-00805f9b34fb")
-                out += ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid)).build()
+                val parcel = ParcelUuid(uuid)
+                out += ScanFilter.Builder().setServiceUuid(parcel).build()
+                // A tracker that carries its ID in service data is NOT matched
+                // by setServiceUuid: the UUID never appears in the service list
+                // at all. Google's FEAA works this way, so without this the
+                // filtered steps would silently miss it.
+                out += ScanFilter.Builder().setServiceData(parcel, ByteArray(0)).build()
             }
         }
         filters.companyIds.forEach { id ->
@@ -360,17 +493,38 @@ class ScreenTestService : Service() {
         return out
     }
 
+    /**
+     * Step 5.
+     *
+     * v1 asked for a single scan and then counted whatever arrived, which
+     * conflated two different things: results Android produced for someone
+     * else, and the same stale list delivered again. This asks every
+     * [WIFI_ASK_EVERY_MS] for the whole step, counts how many requests were
+     * accepted and refused, and only counts results the system marked as
+     * **fresh**. One refusal is throttling, not a failed step.
+     */
     private fun startWifi(
         localHasher: Hasher,
         onSighting: (Sighting) -> Unit,
         onFail: (String) -> Unit,
+        onTally: (accepted: Int, refused: Int, staleBatches: Int) -> Unit,
     ): (() -> Unit)? {
         val wifi = getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: run {
             onFail("No WiFi service.")
             return null
         }
+        var accepted = 0
+        var refused = 0
+        var stale = 0
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                // False means "here is the list you already had".
+                val fresh = intent?.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false) ?: false
+                if (!fresh) {
+                    stale++
+                    onTally(accepted, refused, stale)
+                    return
+                }
                 val found = runCatching { wifi.scanResults }.getOrNull() ?: return
                 found.forEach { result ->
                     onSighting(
@@ -381,25 +535,25 @@ class ScreenTestService : Service() {
                         ),
                     )
                 }
+                onTally(accepted, refused, stale)
             }
         }
         registerReceiver(receiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
-        // This app holds ACCESS_WIFI_STATE but deliberately not CHANGE_WIFI_STATE,
-        // so it may not be allowed to ask for a scan at all. Whether it can is
-        // itself a result, so the refusal is recorded rather than worked around.
-        val asked = runCatching { @Suppress("DEPRECATION") wifi.startScan() }
-        if (asked.isFailure) {
-            onFail(
-                "This app may not start WiFi scans without CHANGE_WIFI_STATE, so step 5 " +
-                    "counted only the scans Android ran by itself.",
-            )
-        } else if (asked.getOrDefault(false) == false) {
-            onFail(
-                "Android refused the scan request - it throttles these heavily - so step 5 " +
-                    "counted only the scans it ran by itself.",
-            )
+
+        val asker = CoroutineScope(SupervisorJob()).launch {
+            while (running) {
+                val ok = runCatching { @Suppress("DEPRECATION") wifi.startScan() }
+                    .getOrDefault(false)
+                if (ok) accepted++ else refused++
+                onTally(accepted, refused, stale)
+                delay(WIFI_ASK_EVERY_MS)
+            }
         }
-        return { runCatching { unregisterReceiver(receiver) } }
+        return {
+            runCatching { asker.cancel() }
+            runCatching { unregisterReceiver(receiver) }
+            onTally(accepted, refused, stale)
+        }
     }
 
     // -----------------------------------------------------------------
@@ -425,6 +579,16 @@ class ScreenTestService : Service() {
             if (screenIsOn()) return
             delay(500)
         }
+    }
+
+    /** Step 6 needs a window to dim, which means the app in front. */
+    private suspend fun awaitForeground(): Boolean {
+        val giveUpAt = SystemClock.elapsedRealtime() + 120_000
+        while (running && SystemClock.elapsedRealtime() < giveUpAt) {
+            if (appInForeground) return true
+            delay(500)
+        }
+        return appInForeground
     }
 
     private fun batterySaverOn(): Boolean = power().isPowerSaveMode
@@ -503,7 +667,7 @@ class ScanResultReceiver : BroadcastReceiver() {
     companion object {
         /** Set only while step 4 runs; memory only. */
         @Volatile
-        var listener: ((String, Int, List<String>, Int?) -> Unit)? = null
+        var listener: ((String, Int, List<String>, List<String>, Int?) -> Unit)? = null
     }
 
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -514,18 +678,22 @@ class ScanResultReceiver : BroadcastReceiver() {
             ) ?: return
         results.forEach { result ->
             val record = result.scanRecord
-            val uuids = record?.serviceUuids?.mapNotNull {
-                val text = it.uuid.toString().lowercase()
-                if (text.endsWith("-0000-1000-8000-00805f9b34fb")) {
+            fun shortOf(parcel: ParcelUuid): String? {
+                val text = parcel.uuid.toString().lowercase()
+                return if (text.endsWith("-0000-1000-8000-00805f9b34fb")) {
                     text.substring(4, 8).uppercase()
                 } else {
                     null
                 }
-            } ?: emptyList()
+            }
+            val uuids = record?.serviceUuids?.mapNotNull { shortOf(it) } ?: emptyList()
+            // Step 4 must see service-data IDs too, or a Google-type tracker
+            // delivered by PendingIntent would arrive looking like nothing.
+            val dataUuids = record?.serviceData?.keys?.mapNotNull { shortOf(it) } ?: emptyList()
             val company = record?.manufacturerSpecificData?.let { data ->
                 if (data.size() > 0) data.keyAt(0) else null
             }
-            handler(result.device.address, result.rssi, uuids, company)
+            handler(result.device.address, result.rssi, uuids, dataUuids, company)
         }
     }
 }
