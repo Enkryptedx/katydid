@@ -59,7 +59,7 @@ class TestPlanTest {
 
     @Test
     fun `the tracker's own ids are added to the filters`() {
-        val tracker = TrackerFingerprint("abc", listOf("ABCD"), 0x1234, -40, 9)
+        val tracker = TrackerFingerprint("abc", listOf("ABCD"), emptyList(), 0x1234, -40, 9)
         val set = Filters.forRun(tracker)
         assertTrue(set.serviceUuids.contains("ABCD"))
         assertTrue(set.companyIds.contains(0x1234))
@@ -71,7 +71,7 @@ class TestPlanTest {
 
     @Test
     fun `a tracker advertising nothing cannot be filtered for, and says so`() {
-        val mute = TrackerFingerprint("abc", emptyList(), null, -40, 9)
+        val mute = TrackerFingerprint("abc", emptyList(), emptyList(), null, -40, 9)
         assertFalse(Filters.forRun(mute).trackerIsFilterable)
     }
 }
@@ -171,7 +171,7 @@ class CountingTest {
 class TrackerPickTest {
 
     private fun seen(hash: String, rssi: Int, at: Long, uuids: List<String> = emptyList(), company: Int? = null) =
-        Sighting(hash, at, rssi, uuids, company)
+        Sighting(hash, at, rssi, serviceUuids = uuids, companyId = company)
 
     @Test
     fun `the strongest steady device wins`() {
@@ -231,6 +231,7 @@ class ResultsTest {
         finishedAtMs = 1L, androidRelease = "15", sdkInt = 35, phoneModel = "Pixel",
         batterySaverOn = false, batteryUsedPercent = 3,
         trackerChosen = chosen, trackerIsFilterable = filterable, trackerSightings = 4,
+        trackerTypeLabel = TrackerType.TILE.label, trackerRssi = -44, trackerTooWeak = false,
         steps = emptyList(),
     )
 
@@ -267,9 +268,13 @@ class ResultsTest {
             finishedAtMs = 99L, androidRelease = "15", sdkInt = 35, phoneModel = "Pixel 8",
             batterySaverOn = true, batteryUsedPercent = 7,
             trackerChosen = true, trackerIsFilterable = true, trackerSightings = 12,
+            trackerTypeLabel = TrackerType.GOOGLE.label, trackerRssi = -41, trackerTooWeak = false,
             steps = listOf(
                 StepResult(1, "Screen on, no filter", StepOutcome.COMPLETED, 120, 40, 9, 3),
-                StepResult(2, "Screen off, no filter", StepOutcome.INTERRUPTED, 0, 0, 0, 118, "The screen came back on."),
+                StepResult(
+                    2, "Screen off, no filter", StepOutcome.INTERRUPTED, 0, 0, 0, 118,
+                    note = "The screen came back on.",
+                ),
             ),
         )
         val back = ResultsStore.parse(json(original))
@@ -278,6 +283,8 @@ class ResultsTest {
         assertEquals(original.batterySaverOn, back.batterySaverOn)
         assertEquals(2, back.steps.size)
         assertEquals(StepOutcome.INTERRUPTED, back.steps[1].outcome)
+        assertEquals(original.trackerTypeLabel, back.trackerTypeLabel)
+        assertEquals(original.trackerRssi, back.trackerRssi)
         assertEquals("The screen came back on.", back.steps[1].note)
         assertEquals(118, back.steps[1].longestSilentGapSeconds)
         assertNull(back.steps[0].note)
@@ -294,6 +301,7 @@ class ResultsTest {
                     .put("trackerResults", step.trackerResults)
                     .put("distinctDevices", step.distinctDevices)
                     .put("gap", step.longestSilentGapSeconds)
+                    .put("sameType", step.sameTypeResults)
                     .put("note", step.note ?: org.json.JSONObject.NULL),
             )
         }
@@ -305,6 +313,9 @@ class ResultsTest {
             .put("trackerChosen", run.trackerChosen)
             .put("trackerIsFilterable", run.trackerIsFilterable)
             .put("trackerSightings", run.trackerSightings)
+            .put("trackerTypeLabel", run.trackerTypeLabel)
+            .put("trackerRssi", run.trackerRssi)
+            .put("trackerTooWeak", run.trackerTooWeak)
             .put("steps", steps).toString()
     }
 }
@@ -347,6 +358,7 @@ class PrivacyAndPermissionsTest {
                 "ACCESS_FINE_LOCATION",
                 "ACCESS_COARSE_LOCATION",
                 "ACCESS_WIFI_STATE",
+                "CHANGE_WIFI_STATE",
                 "VIBRATE",
                 "WAKE_LOCK",
                 "POST_NOTIFICATIONS",

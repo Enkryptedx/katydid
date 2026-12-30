@@ -122,13 +122,13 @@ object Filters {
      * the truth is "there was nothing to filter on".
      */
     fun forRun(tracker: TrackerFingerprint?): FilterSet {
-        val uuids = (serviceUuids + (tracker?.serviceUuids ?: emptyList())).distinct()
+        val uuids = (serviceUuids + (tracker?.allUuids ?: emptyList())).distinct()
         val companies = (companyIds + listOfNotNull(tracker?.companyId)).distinct()
         return FilterSet(
             serviceUuids = uuids,
             companyIds = companies,
             trackerIsFilterable = tracker != null &&
-                (tracker.serviceUuids.isNotEmpty() || tracker.companyId != null),
+                (tracker.allUuids.isNotEmpty() || tracker.companyId != null),
         )
     }
 }

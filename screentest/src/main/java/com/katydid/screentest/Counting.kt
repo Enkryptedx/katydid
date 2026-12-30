@@ -13,10 +13,19 @@ data class TrackerFingerprint(
     /** Salted hash of the address. Not reversible, not stored, not shown. */
     val hashedAddress: String,
     val serviceUuids: List<String>,
+    /** IDs seen as service data, which is where some trackers keep them. */
+    val serviceDataUuids: List<String>,
     val companyId: Int?,
     val medianRssi: Int,
     val sightings: Int,
-)
+) {
+    val type: TrackerType get() = TrackerType.of(serviceUuids, serviceDataUuids, companyId)
+
+    val allUuids: List<String> get() = (serviceUuids + serviceDataUuids).map { it.uppercase() }.distinct()
+
+    /** Too far away to be the thing sitting on the phone. */
+    val tooWeak: Boolean get() = medianRssi < WEAK_TRACKER_DBM
+}
 
 /**
  * Turns an address into a short salted hash.
@@ -45,8 +54,18 @@ data class Sighting(
     val atMs: Long,
     val rssi: Int,
     val serviceUuids: List<String> = emptyList(),
+    /**
+     * UUIDs that appeared as **service data** keys rather than in the service
+     * UUID list. Google's FEAA, and several others, advertise that way, so a
+     * reader that only looked at [serviceUuids] would call them unknown and
+     * then fail to filter for them.
+     */
+    val serviceDataUuids: List<String> = emptyList(),
     val companyId: Int? = null,
-)
+) {
+    /** Every ID this device showed, from either place. */
+    val allUuids: List<String> get() = (serviceUuids + serviceDataUuids).map { it.uppercase() }.distinct()
+}
 
 /**
  * Counts for a single step.
@@ -58,6 +77,16 @@ data class Sighting(
 class StepCounter(
     private val startedAtMs: Long,
     private val trackerHash: String?,
+    /**
+     * The chosen tracker, so a device that looks exactly like it can be
+     * counted **separately** rather than silently folded into "yours".
+     *
+     * Several trackers rotate their address during a run. Counting the new
+     * address as the old one would quietly inflate "yours"; ignoring it would
+     * hide a real sighting. So it gets its own column and the person reading
+     * the table decides what to make of it.
+     */
+    private val tracker: TrackerFingerprint? = null,
 ) {
     private val distinct = LinkedHashSet<String>()
     private val arrivals = ArrayList<Long>()
@@ -68,11 +97,38 @@ class StepCounter(
     var trackerResults: Int = 0
         private set
 
+    /** Same IDs and a similar signal, but a different address. */
+    var sameTypeResults: Int = 0
+        private set
+
     fun record(sighting: Sighting) {
         results++
         distinct.add(sighting.hashedAddress)
         arrivals.add(sighting.atMs)
-        if (trackerHash != null && sighting.hashedAddress == trackerHash) trackerResults++
+        when {
+            trackerHash != null && sighting.hashedAddress == trackerHash -> trackerResults++
+            looksLikeTheTracker(sighting) -> sameTypeResults++
+        }
+    }
+
+    /**
+     * Whether this is plausibly the chosen tracker under a new address.
+     *
+     * Requires the same advertised IDs **and** a signal within
+     * [RSSI_TOLERANCE_DB]. Both, because IDs alone would match every Tile in a
+     * railway carriage, and signal alone would match anything on the table.
+     */
+    private fun looksLikeTheTracker(sighting: Sighting): Boolean {
+        val known = tracker ?: return false
+        if (known.allUuids.isEmpty() && known.companyId == null) return false
+        val sameIds = sighting.allUuids.isNotEmpty() && sighting.allUuids == known.allUuids
+        val sameCompany = sighting.companyId != null && sighting.companyId == known.companyId
+        if (!sameIds && !sameCompany) return false
+        return kotlin.math.abs(sighting.rssi - known.medianRssi) <= RSSI_TOLERANCE_DB
+    }
+
+    companion object {
+        const val RSSI_TOLERANCE_DB = 12
     }
 
     val distinctDevices: Int get() = distinct.size
@@ -130,6 +186,7 @@ object TrackerPick {
             // Everything it was ever heard advertising, so step 3 and 4 can
             // filter for the real thing rather than a single reading of it.
             serviceUuids = seen.flatMap { it.serviceUuids }.distinct(),
+            serviceDataUuids = seen.flatMap { it.serviceDataUuids }.distinct(),
             companyId = seen.firstNotNullOfOrNull { it.companyId },
             medianRssi = medianOf(seen.map { it.rssi }),
             sightings = seen.size,
