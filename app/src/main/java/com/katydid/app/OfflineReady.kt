@@ -57,6 +57,14 @@ object OfflineReady {
         val locationProviderEnabled: Boolean,
         /** True when a Following record exists as a file. */
         val followingSetUp: Boolean,
+        /**
+         * True when Following is actually switched ON.
+         *
+         * A record on disk only says it was set up once. Saying it "watches
+         * for tags" while the switch is off is a claim about a thing that is
+         * not running.
+         */
+        val followingOn: Boolean,
     )
 
     fun rows(facts: Facts): List<Row> = listOf(
@@ -144,11 +152,19 @@ object OfflineReady {
         )
     }
 
-    private fun following(f: Facts): Row = if (f.followingSetUp) {
+    private fun following(f: Facts): Row = if (f.followingSetUp && f.followingOn) {
         Row(
             title = "Following",
-            status = "Set up, and it watches for tags with no internet",
+            status = "Switched on, and it watches for tags with no internet",
             ready = true,
+        )
+    } else if (f.followingSetUp) {
+        Row(
+            title = "Following",
+            status = "Set up, but switched off",
+            ready = false,
+            fix = Fix.SET_UP_FOLLOWING,
+            fixLabel = "Open Following",
         )
     } else {
         Row(

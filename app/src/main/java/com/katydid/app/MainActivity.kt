@@ -476,6 +476,16 @@ fun KatydidScreen() {
      */
     var mapNotice by remember { mutableStateOf<String?>(null) }
 
+    // Tapping the compass changed the saved setting with nothing said about
+    // it. A short note appears instead, and clears itself.
+    var compassNote by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(compassNote) {
+        if (compassNote != null) {
+            delay(2_500)
+            compassNote = null
+        }
+    }
+
 
     /**
      * The last radio match that was allowed to alert, and when it fired.
@@ -860,6 +870,10 @@ fun KatydidScreen() {
     val offlineFacts = remember(
         index, dataset.dataDate, dataset.usingBuiltIn, suggestedState,
         stateMaps.installedRevision, locationGranted, providerEnabled, view,
+        // Following's switch is read here, so a change to it has to re-read
+        // the facts: without this key the row stayed on "switched off" when
+        // Settings opened before the log had finished loading.
+        followingActive,
     ) {
         val installedCodes = stateMaps.store.installedCodes()
         OfflineReady.Facts(
@@ -873,6 +887,8 @@ fun KatydidScreen() {
             locationGranted = locationGranted,
             locationProviderEnabled = providerEnabled,
             followingSetUp = java.io.File(context.filesDir, FollowMeFiles.RECORD).exists(),
+            // A record on disk says it was set up once; this says it is running.
+            followingOn = followingActive,
         )
     }
 
@@ -934,6 +950,7 @@ fun KatydidScreen() {
             ageDays = ageDays,
             usingBuiltIn = dataset.usingBuiltIn,
             dataDate = dataset.dataDate,
+            downloadedOn = dataset.downloadedOn,
             fixAgeMs = fixAgeMs,
         )
     }
@@ -941,12 +958,59 @@ fun KatydidScreen() {
     // Haptics on escalation only. Effects do not subscribe to snapshot reads,
     // so holding the previous level in state here cannot loop recomposition.
     val vibrator = remember { Haptics.vibratorOf(context) }
+
+    // The phone's own voice. Created once, released when the screen goes.
+    val voice = remember { SpokenVoice(context) }
+    var lastSpokenMs by remember { mutableStateOf<Long?>(null) }
+    DisposableEffect(Unit) { onDispose { voice.release() } }
+
+    // Started only when something actually wants a voice: the switch being on,
+    // or Settings being open so the switch can be offered honestly. Spinning
+    // up a speech engine at every launch for a feature nobody turned on is
+    // work the phone should not be doing.
+    LaunchedEffect(settings.speakAlerts, view) {
+        if (settings.speakAlerts || view == MainView.SETTINGS) voice.start()
+    }
+    // Keyed by device, holding the moment that device's CURRENT alert fired.
+    //
+    // Not "first fired": a device that leaves, comes back and alerts again is
+    // a new alert, and keeping the old moment made it look stale for ever.
+    // Written on every alert, removed when the alert is retired.
+    val radioAlertFiredAt = remember { mutableStateMapOf<String, Long>() }
+
     val previousLevel = remember { mutableStateOf(AlertLevel.UNKNOWN) }
     LaunchedEffect(banner.level) {
         val before = previousLevel.value
         previousLevel.value = banner.level
         if (banner.level.ordinal > before.ordinal) {
             Haptics.pulseFor(vibrator, banner.level)
+            // Rising to red is the only map alert worth speaking: amber
+            // repeats as you approach and would become chatter. It goes
+            // through the same rules and the same floor as every other line,
+            // and a more serious alert within two seconds wins instead.
+            if (banner.level == AlertLevel.RED) {
+                val spokenAt = SystemClock.elapsedRealtime()
+                val others = radioAlerts.values.mapNotNull { held ->
+                    BuzzPatterns.forCategory(held.match?.category)?.let { pattern ->
+                        pattern to (radioAlertFiredAt[held.key] ?: held.lastSeenElapsed)
+                    }
+                }
+                val winner = BuzzPatterns.playFor(BuzzPattern.CAMERA_CLOSE, others, spokenAt)
+                if (winner == BuzzPattern.CAMERA_CLOSE &&
+                    SpokenAlerts.maySpeak(
+                        enabled = settings.speakAlerts,
+                        hasOfflineVoice = voice.hasOfflineVoice,
+                        silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                        locateOpen = locateTarget != null,
+                        buzzed = true,
+                        nowMs = spokenAt,
+                        lastSpokenMs = lastSpokenMs,
+                    )
+                ) {
+                    SpokenAlerts.lineFor(BuzzPattern.CAMERA_CLOSE)?.let { voice.say(it) }
+                    lastSpokenMs = spokenAt
+                }
+            }
         }
     }
 
@@ -994,7 +1058,29 @@ fun KatydidScreen() {
      * inquiry for one antenna.
      */
     var deepScanPaused by remember { mutableStateOf(false) }
-    val deepScan = rememberDeepScan { paused -> deepScanPaused = paused }
+    val deepScan = rememberDeepScan(
+        onPausedChange = { paused -> deepScanPaused = paused },
+        onFirstMatch = {
+            // The same two steps as a live detection, in the same order and
+            // through the same gate: buzz, then speak only if speech is
+            // allowed right now. Nothing here is special-cased.
+            Haptics.play(vibrator, BuzzPattern.CARD_SKIMMER)
+            val saidAt = SystemClock.elapsedRealtime()
+            if (SpokenAlerts.maySpeak(
+                    enabled = settings.speakAlerts,
+                    hasOfflineVoice = voice.hasOfflineVoice,
+                    silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                    locateOpen = locateTarget != null,
+                    buzzed = true,
+                    nowMs = saidAt,
+                    lastSpokenMs = lastSpokenMs,
+                )
+            ) {
+                SpokenAlerts.lineFor(BuzzPattern.CARD_SKIMMER)?.let { voice.say(it) }
+                lastSpokenMs = saidAt
+            }
+        },
+    )
 
     /**
      * The "which one is mine" wizard.
@@ -1025,10 +1111,50 @@ fun KatydidScreen() {
         // detection itself is unaffected - the device is still flagged and
         // still listed, it just does not buzz over the hunt in progress.
         onSurveillanceDetected = { device ->
-            if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
+            // Each family has a buzz of its own, and when two land together
+            // only the more serious one plays - two buzzes at once is one
+            // confusing buzz.
+            if (locateTarget == null) {
+                // Only things heard within two seconds of this one count as
+                // landing with it. Reading every held alert meant a body
+                // camera found half a minute ago kept playing over whatever
+                // was found since.
+                val others = radioAlerts.values.mapNotNull { held ->
+                    BuzzPatterns.forCategory(held.match?.category)?.let { pattern ->
+                        pattern to (radioAlertFiredAt[held.key] ?: held.lastSeenElapsed)
+                    }
+                }
+                val spoken = BuzzPatterns.playFor(
+                    justFound = BuzzPatterns.forCategory(device.match?.category),
+                    others = others,
+                    justFoundAtMs = device.lastSeenElapsed,
+                )
+                Haptics.play(vibrator, spoken)
+                val saidAt = SystemClock.elapsedRealtime()
+                if (SpokenAlerts.maySpeak(
+                        enabled = settings.speakAlerts,
+                        hasOfflineVoice = voice.hasOfflineVoice,
+                        silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                        locateOpen = locateTarget != null,
+                        buzzed = true,
+                        nowMs = saidAt,
+                        lastSpokenMs = lastSpokenMs,
+                    )
+                ) {
+                    SpokenAlerts.lineFor(spoken)?.let { voice.say(it) }
+                    lastSpokenMs = saidAt
+                }
+            }
             // The Map needs to say WHAT was found, not just vibrate - and
             // every active alert is kept, so a later one cannot evict an
             // earlier, more serious one.
+            // When it FIRST fired, not when it was last heard. lastSeenElapsed
+            // moves forward every time a device is heard again, so a skimmer
+            // sitting nearby for a minute kept counting as "just landed" and
+            // outranked whatever had actually just arrived.
+            // Every time it fires, not only the first - but never when the
+            // device is merely heard again, which is what lastSeenElapsed is.
+            radioAlertFiredAt[device.key] = SystemClock.elapsedRealtime()
             radioAlerts[device.key] = device
         },
         // The one and only path from a radio to the disk, and it is gated twice
@@ -1046,7 +1172,10 @@ fun KatydidScreen() {
         // leave this map too. Without it the old probes would sit here until
         // each one's own 30 s hold expired, which is exactly the pile-up: four
         // taps gave "5 things worth a look, 4 of these are the test alert".
-        onRetireAlerts = { keys -> radioAlerts.keys.removeAll(keys.toSet()) },
+        onRetireAlerts = { keys ->
+            radioAlerts.keys.removeAll(keys.toSet())
+            radioAlertFiredAt.keys.removeAll(keys.toSet())
+        },
     )
 
     // THE SAFETY NET. When the 30 s memory reading crosses MemoryGuard's
@@ -1126,6 +1255,20 @@ fun KatydidScreen() {
         )
     }
 
+    // Clues come from EVERY matched device on both radios, not from the
+    // alert list: every anchor a valid combination needs has alerts = false,
+    // so reading the alert list meant no router or radio could ever get in
+    // and the banner could never appear.
+    val clueCandidates = remember(radio.bluetooth, radio.wifi, enabledCategories, myDevices.revision) {
+        policeVehicleCandidates(
+            bluetooth = radio.bluetooth,
+            wifi = radio.wifi,
+            enabledCategories = enabledCategories,
+            suppressed = { key -> myDevices.isSuppressed(key) },
+        )
+    }
+
+
     // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
     // runs while an alert is actually being held.
@@ -1134,27 +1277,92 @@ fun KatydidScreen() {
     // heard without ever having buzzed leaves radioAlerts empty, and keying
     // on that map left the age line frozen and the banner unable to expire.
     var radioAlertTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(alertSubjects.isNotEmpty()) {
-        if (alertSubjects.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(alertSubjects.isNotEmpty() || clueCandidates.isNotEmpty()) {
+        // Quiet gear keeps this running too: the several-clues banner has to
+        // update and expire even when nothing in range may alert.
+        if (alertSubjects.isEmpty() && clueCandidates.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(1_000L)
             radioAlertTick++
             // Drop anything whose hold has expired, so the map cannot grow
             // for the life of the session.
             val now = SystemClock.elapsedRealtime()
-            radioAlerts.entries.removeAll { (_, device) ->
+            val expired = radioAlerts.entries.filter { (_, device) ->
                 !radioAlertVisible(device.lastSeenElapsed, now) &&
                     radio.flagged.none { it.key == device.key }
-            }
+            }.map { it.key }
+            radioAlerts.keys.removeAll(expired.toSet())
+            radioAlertFiredAt.keys.removeAll(expired.toSet())
         }
     }
 
     // Body cameras first, then the strongest; the rest counted as "+N more".
+    // SEVERAL CLUES TOGETHER. The episode memory is saved rather than
+    // remembered: losing it when the screen is rebuilt is one of the ways a
+    // patchy signal could buzz twice for the same vehicle.
+    var clueMemory by rememberSaveable(stateSaver = PoliceVehicleMemorySaver) {
+        mutableStateOf(PoliceVehicleClues.Memory())
+    }
+    var policeVehicle by remember { mutableStateOf(PoliceVehicleClues.Verdict(show = false)) }
+
     val radioAlertBanner = remember(alertSubjects, radioAlertTick) {
         selectRadioAlert(
             devices = alertSubjects,
             nowElapsed = SystemClock.elapsedRealtime(),
         )
+    }
+
+    // One buzz per episode, decided entirely by PoliceVehicleClues.
+    LaunchedEffect(clueCandidates, alertSubjects, radioAlertTick) {
+        val now = SystemClock.elapsedRealtime()
+        val verdict = PoliceVehicleClues.evaluate(
+            heard = clueCandidates,
+            nowMs = now,
+            // A body camera or a holster sensor has its own, louder warning.
+            // While one is alerting the banner still updates, nothing buzzes
+            // again, and the episode counts as buzzed - so neither a holster
+            // sensor seconds earlier nor a camera going out of range can
+            // produce a second warning for the same thing.
+            strongClueBuzzed = alertSubjects.any {
+                it.match?.category in PoliceVehicleClues.STRONG_CLUE_FAMILIES
+            },
+            // No alert buzzes while Locate is open; nor does this one.
+            locateOpen = locateTarget != null,
+            memory = clueMemory,
+        )
+        if (verdict.buzz) {
+            // Its own buzz, and only if nothing more serious is buzzing too.
+            // Same two-second rule: something heard half a minute ago is not
+            // landing with this banner.
+            val louder = alertSubjects.mapNotNull { subject ->
+                BuzzPatterns.forCategory(subject.match?.category)?.let { pattern ->
+                    // First fired, not last heard: a skimmer still sitting
+                    // nearby after a minute has not just landed.
+                    pattern to (radioAlertFiredAt[subject.key] ?: subject.lastSeenElapsed)
+                }
+            }
+            val chosen = BuzzPatterns.playFor(
+                justFound = BuzzPattern.SEVERAL_CLUES,
+                others = louder,
+                justFoundAtMs = now,
+            )
+            Haptics.play(vibrator, chosen)
+            if (SpokenAlerts.maySpeak(
+                    enabled = settings.speakAlerts,
+                    hasOfflineVoice = voice.hasOfflineVoice,
+                    silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                    locateOpen = locateTarget != null,
+                    buzzed = true,
+                    nowMs = now,
+                    lastSpokenMs = lastSpokenMs,
+                )
+            ) {
+                SpokenAlerts.lineFor(chosen)?.let { voice.say(it) }
+                lastSpokenMs = now
+            }
+        }
+        clueMemory = verdict.memory
+        policeVehicle = verdict
     }
 
     // The middle of the current viewport - which is what "this area" means.
@@ -1236,6 +1444,7 @@ fun KatydidScreen() {
                 datasetAgeDays = ageDays,
                 datasetBuiltIn = dataset.usingBuiltIn,
                 datasetDate = dataset.dataDate,
+                datasetDownloadedOn = dataset.downloadedOn,
                 datasetUpdating = dataset.isWorking,
                 datasetHasDetails = index?.hasDetails == true,
                 // force = true, so "Update" means update rather than
@@ -1248,6 +1457,7 @@ fun KatydidScreen() {
                 // different kinds of thing can be near you at once, and
                 // suppressing either one is how the original miss happened.
                 radioAlert = radioAlertBanner,
+                policeVehicle = policeVehicle,
                 onOpenRadioAlert = {
                     // The banner is a pointer; the evidence is in the expanded
                     // card. Carrying the key means the tap lands on the device
@@ -1420,7 +1630,15 @@ fun KatydidScreen() {
             ) {
                 CompassButton(
                     heading = mapHeading,
-                    onClick = { settings.updateHeadingUp(!settings.headingUp) },
+                    onClick = {
+                        val turning = !settings.headingUp
+                        settings.updateHeadingUp(turning)
+                        compassNote = if (turning) {
+                            "Map turns the way you're going"
+                        } else {
+                            "North stays up"
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = 8.dp, top = 8.dp)
@@ -1446,6 +1664,7 @@ fun KatydidScreen() {
                 if (mapNotice != null) {
                     StatusPill(text = mapNotice!!)
                 }
+                compassNote?.let { note -> StatusPill(text = note) }
                 CamerasInViewPill(
                     count = inViewCount,
                     dots = dotsInView,
@@ -1866,6 +2085,7 @@ fun KatydidScreen() {
                 SettingsScreen(
                     settings = settings,
                     offlineFacts = offlineFacts,
+                    voice = voice,
                     onFix = { fix ->
                         when (fix) {
                             OfflineReady.Fix.UPDATE_CAMERAS -> dataset.ensureReady(scope, force = true)
@@ -3011,6 +3231,7 @@ private fun MapTopChrome(
     datasetAgeDays: Long?,
     datasetBuiltIn: Boolean = false,
     datasetDate: String? = null,
+    datasetDownloadedOn: String? = null,
     /** True while a refresh is in flight, so the button can say so. */
     datasetUpdating: Boolean,
     /** Whether the loaded file predates the direction/maker fields. */
@@ -3025,6 +3246,8 @@ private fun MapTopChrome(
      * on screen at all.
      */
     radioAlert: RadioAlertBanner?,
+    /** Several weak clues that together suggest one police vehicle. */
+    policeVehicle: PoliceVehicleClues.Verdict = PoliceVehicleClues.Verdict(show = false),
     onOpenRadioAlert: () -> Unit,
     /**
      * Fires a synthetic body-camera advertisement through the real path.
@@ -3094,7 +3317,7 @@ private fun MapTopChrome(
         Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = DatasetWording.settingsLine(datasetAgeDays, datasetBuiltIn, datasetDate),
+                text = DatasetWording.settingsLine(datasetAgeDays, datasetBuiltIn, datasetDate, datasetDownloadedOn),
                 color = KatydidColors.TextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.weight(1f),
@@ -3150,6 +3373,11 @@ private fun MapTopChrome(
         // Always ALERT-toned: a body camera within radio range is not a
         // "worth a look". Tapping opens Scan, where the device is listed with
         // its evidence - the banner is a pointer, not the whole story.
+        PoliceVehicleBanner(
+            verdict = policeVehicle,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+
         radioAlert?.let { alert ->
             Spacer(modifier = Modifier.height(10.dp))
             VerdictBand(

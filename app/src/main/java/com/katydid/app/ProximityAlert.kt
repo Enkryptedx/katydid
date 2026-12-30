@@ -58,7 +58,9 @@ fun resolveBanner(
     /** True while the camera list in use is the copy built into the APK. */
     usingBuiltIn: Boolean = false,
     /** The real date of that list, "2026-12-28". */
-    dataDate: String? = null
+    dataDate: String? = null,
+    /** The day a downloaded list arrived, when it carries no date of its own. */
+    downloadedOn: String? = null
 ): BannerState {
     if (index == null) {
         val detail = when {
@@ -75,7 +77,7 @@ fun resolveBanner(
     }
 
     // A built-in list is never "updated today", however fresh the build is.
-    val age = DatasetWording.ageSuffix(ageDays, usingBuiltIn, dataDate)
+    val age = DatasetWording.ageSuffix(ageDays, usingBuiltIn, dataDate, downloadedOn)
     val onDevice = "${"%,d".format(index.size)} ${if (index.size == 1) "camera" else "cameras"} on device$age"
 
     if (user == null) {

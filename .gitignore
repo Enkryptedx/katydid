@@ -34,3 +34,4 @@ tools/build-base-tiles/.cache/
 # release assets, never committed. The bundled US overview is the one exception.
 *.pmtiles
 !app/src/main/assets/us-overview.pmtiles
+tools/build-signature-tables/.cache/

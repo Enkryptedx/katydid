@@ -27,7 +27,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 SOURCE = REPO / "data/cameras-us.json"
 ASSETS = REPO / "app/src/main/assets"
-GZ = ASSETS / "cameras-us.json.gz"
+# NOT ".gz": the Android packager gunzips any asset whose name ends in .gz and
+# stores it under the stripped name, so the app opens a file that is not there.
+# This reverted once already and left the app reading a stale, undated asset.
+GZ = ASSETS / "cameras-us.json.bin"
 META = ASSETS / "cameras-us.meta.json"
 
 

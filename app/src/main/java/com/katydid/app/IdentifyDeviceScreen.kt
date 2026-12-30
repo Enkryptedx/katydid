@@ -189,7 +189,7 @@ fun IdentifyDeviceScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
             )
-            KatydidGhostButton(label = "Close", onClick = onClose)
+            KatydidGhostButton(label = "Close", fillWidth = false, onClick = onClose)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(

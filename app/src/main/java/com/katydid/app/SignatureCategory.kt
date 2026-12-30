@@ -108,6 +108,24 @@ enum class SignatureCategory(
     ),
 
     /**
+     * A sensor that reports when a handgun leaves its holster.
+     *
+     * Alerts, for the same reason a body camera does: if one is within
+     * Bluetooth range, the wearer is almost certainly on duty beside you.
+     *
+     * What the match can and cannot say: Yardarm is the only registered maker
+     * of a holster sensor, so the company ID narrows the product unusually
+     * well - but it names whoever REGISTERED the identifier, and it says
+     * nothing whatever about whether a weapon has been drawn. The card says
+     * so in those words.
+     */
+    HOLSTER_SENSOR(
+        label = "Possible gun holster sensor",
+        shortLabel = "holster sensors",
+        alerts = true,
+    ),
+
+    /**
      * Public-safety radio and vehicle gear.
      *
      * Informational, not an alert, and weak on purpose. Motorola Solutions is
@@ -124,6 +142,95 @@ enum class SignatureCategory(
      * Recorders, Display Systems, Infrared Products), none of which is
      * public-safety gear anyone encounters on a street.
      */
+    /**
+     * Speed-measuring radar.
+     *
+     * Listed, never alerted. The same three makers sell the radar in a patrol
+     * car and the roadside sign that shows your speed back to you, and the
+     * sign is far more common. A match says who made the radio, not which of
+     * the two it is bolted to.
+     */
+    SPEED_RADAR(
+        label = "Possible speed radar",
+        shortLabel = "speed radar",
+        alerts = false,
+    ),
+
+    /**
+     * Automatic license plate reader.
+     *
+     * Listed, never alerted - and the map is the better guide. Most fixed
+     * plate readers have no radio a phone can hear at all, so silence here
+     * means nothing either way.
+     */
+    PLATE_READER(
+        label = "Possible plate reader",
+        shortLabel = "plate readers",
+        alerts = false,
+    ),
+
+    /** Acoustic gunshot detection. Listed, never alerted. */
+    GUNSHOT_SENSOR(
+        label = "Possible gunshot sensor",
+        shortLabel = "gunshot sensors",
+        alerts = false,
+    ),
+
+    /** A towable camera mast. Listed, never alerted. */
+    SURVEILLANCE_TRAILER(
+        label = "Possible surveillance trailer",
+        shortLabel = "surveillance trailers",
+        alerts = false,
+    ),
+
+    /**
+     * A fingerprint scanner.
+     *
+     * Listed, never alerted. The same makers supply hospitals, banks and
+     * building security as well as police booking rooms.
+     */
+    FINGERPRINT_SCANNER(
+        label = "Possible fingerprint scanner",
+        shortLabel = "fingerprint scanners",
+        alerts = false,
+    ),
+
+    /**
+     * Video recording built for vehicles or buildings.
+     *
+     * Listed, never alerted. These makers fit school buses, garbage trucks,
+     * ambulances and shop ceilings at least as often as patrol cars.
+     */
+    FLEET_VIDEO(
+        label = "Possible vehicle or building video",
+        shortLabel = "vehicle video",
+        alerts = false,
+    ),
+
+    /**
+     * A router built into a vehicle.
+     *
+     * Listed, never alerted, and deliberately weak: ambulances, buses,
+     * delivery vans and stores run exactly the same hardware.
+     */
+    VEHICLE_ROUTER(
+        label = "Possible vehicle router",
+        shortLabel = "vehicle routers",
+        alerts = false,
+    ),
+
+    /**
+     * A drone, matched by who made its radio.
+     *
+     * Separate from [DRONE_REMOTE_ID], which is the drone's own broadcast
+     * under an open standard. This is only a vendor prefix.
+     */
+    DRONE_MAKER(
+        label = "Possible drone",
+        shortLabel = "drones",
+        alerts = false,
+    ),
+
     PUBLIC_SAFETY(
         label = "Public-safety vendor gear",
         shortLabel = "public-safety gear",

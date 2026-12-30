@@ -131,6 +131,43 @@ private fun agoWord(ageMs: Long): String {
  * first, so a tracker arriving after a body camera replaced it and the more
  * serious warning vanished without trace.
  */
+/**
+ * Picks the devices that may take part as clues, from EVERY matched device
+ * on both radios.
+ *
+ * This is a plain function on purpose. The first hookup passed the alert
+ * list, which holds only devices whose match may alert - and every anchor a
+ * valid combination needs (vehicle router, public-safety radio, speed radar,
+ * ELSAG) has alerts = false. No anchor could ever reach the rules, so the
+ * banner could never appear, and no rules test could have caught it.
+ *
+ * Left out: test advertisements, anything claimed as the user's own or
+ * snoozed, and any family switched off in the filters - a family the user has
+ * turned off is not a clue.
+ */
+internal fun policeVehicleCandidates(
+    bluetooth: List<DetectedDevice>,
+    wifi: List<DetectedDevice>,
+    enabledCategories: Set<SignatureCategory>,
+    suppressed: (String) -> Boolean,
+): List<PoliceVehicleClues.Clue> = (bluetooth + wifi)
+    .distinctBy { it.key }
+    .mapNotNull { device ->
+        val match = device.match ?: return@mapNotNull null
+        val category = match.category ?: return@mapNotNull null
+        if (device.isTest) return@mapNotNull null
+        if (suppressed(device.key)) return@mapNotNull null
+        if (category !in enabledCategories) return@mapNotNull null
+        PoliceVehicleClues.Clue(
+            deviceKey = device.key,
+            maker = match.maker,
+            category = category,
+            label = match.label,
+            seenAtMs = device.lastSeenElapsed,
+            weak = !category.alerts || match.tier == ConfidenceTier.WEAK,
+        )
+    }
+
 fun selectRadioAlert(
     devices: List<DetectedDevice>,
     nowElapsed: Long,

@@ -36,7 +36,86 @@ data class DebugFeed(
     val uniqueDevices: Int,
     val remoteIdShare: Double,
     val axonShare: Double,
+    /**
+     * Exact devices to present, rather than a crowd generated from shares.
+     *
+     * When this is non-empty the random generators are silent: a drive needs
+     * to know precisely what was in range and when, and a hundred synthetic
+     * neighbours make the answer unreadable.
+     */
+    val devices: List<Scripted> = emptyList(),
 ) {
+
+    /**
+     * One device a drive asks for, with the window it is in range.
+     *
+     * Everything here goes through the real matcher - the same OUI tables,
+     * the same company-ID table, the same name rules - so a scripted device
+     * and a real one are treated identically. Nothing is hand-built.
+     */
+    data class Scripted(
+        /** "wifi" or "bluetooth". */
+        val radio: String,
+        /** BSSID or Bluetooth address. */
+        val address: String?,
+        /** Network name, or the advertised Bluetooth name. */
+        val name: String?,
+        /** Bluetooth company ID, when the drive is about one. */
+        val companyId: Int?,
+        /**
+         * Advertised service UUIDs, "feed" or full 128-bit, as a tracker
+         * advertises. Looked up in the same table the live scan uses.
+         */
+        val serviceUuids: List<String> = emptyList(),
+        val rssi: Int,
+        /** Milliseconds after the feed starts that it appears. */
+        val startMs: Long,
+        /** When it goes out of range; null means it stays. */
+        val stopMs: Long?,
+    ) {
+        fun presentAt(sinceStartMs: Long): Boolean =
+            sinceStartMs >= startMs && (stopMs == null || sinceStartMs < stopMs)
+    }
+
+    /**
+     * The scripted devices in range right now, matched for real.
+     *
+     * @param sinceStartMs how long the feed has been running, which is what
+     *   the start and stop windows are measured against.
+     */
+    fun scripted(nowElapsed: Long, sinceStartMs: Long): List<DetectedDevice> =
+        devices.filter { it.presentAt(sinceStartMs) }.map { device ->
+            val wifi = device.radio.equals("wifi", ignoreCase = true)
+            val address = device.address ?: "00:00:00:00:00:00"
+            // The same order matchBluetooth uses on a real advertisement:
+            // company data first, then service UUIDs, then the address, then
+            // the name. A ScanRecord cannot be built in a test or forged here,
+            // so each step calls the real matcher for that step.
+            val match = if (wifi) {
+                Signatures.matchWifi(device.name, address)
+            } else {
+                device.companyId?.let { Signatures.matchCompanyId(it) }
+                    ?: device.serviceUuids.firstNotNullOfOrNull { Signatures.matchServiceUuid(it) }
+                    ?: Signatures.matchBluetooth(
+                        null, device.name, address, Signatures.BluetoothAddressKind.PUBLIC,
+                    )
+            }
+            DetectedDevice(
+                key = (if (wifi) "wifi:" else "bt:") + address + (device.companyId?.let { ":c$it" } ?: ""),
+                kind = if (wifi) RadioKind.WIFI else RadioKind.BLUETOOTH,
+                shortId = shortenAddress(address),
+                name = device.name,
+                rssi = device.rssi,
+                channel = if (wifi) 6 else null,
+                match = match,
+                lastSeenElapsed = nowElapsed,
+                addressKind = if (wifi) {
+                    Signatures.BluetoothAddressKind.UNKNOWN
+                } else {
+                    Signatures.BluetoothAddressKind.PUBLIC
+                },
+            )
+        }
     private val random = Random(42)
     private var tick = 0L
 
@@ -106,16 +185,37 @@ data class DebugFeed(
         const val FILE = "debug-feed.json"
 
         fun load(context: Context): DebugFeed? {
+            // Debug builds only. A release build has no way in at all, whatever
+            // is pushed into its files directory.
+            if (!BuildConfig.DEBUG) return null
             val file = File(context.filesDir, FILE)
             if (!file.isFile) return null
             return runCatching {
                 val json = JSONObject(file.readText())
+                val scripted = json.optJSONArray("devices")?.let { array ->
+                    (0 until array.length()).mapNotNull { i ->
+                        val item = array.optJSONObject(i) ?: return@mapNotNull null
+                        Scripted(
+                            radio = item.optString("radio", "bluetooth"),
+                            address = item.optString("address", null),
+                            name = item.optString("name", null),
+                            companyId = if (item.has("companyId")) item.optInt("companyId") else null,
+                            serviceUuids = item.optJSONArray("serviceUuids")?.let { u ->
+                                (0 until u.length()).mapNotNull { k -> u.optString(k, null) }
+                            }.orEmpty(),
+                            rssi = item.optInt("rssi", -55).coerceIn(-120, 0),
+                            startMs = item.optLong("startMs", 0L).coerceAtLeast(0L),
+                            stopMs = if (item.has("stopMs")) item.optLong("stopMs") else null,
+                        )
+                    }
+                }.orEmpty()
                 DebugFeed(
                     bluetoothPerSecond = json.optInt("bluetoothPerSecond", 20).coerceIn(1, 200),
                     wifiCount = json.optInt("wifiCount", 30).coerceIn(0, 500),
                     uniqueDevices = json.optInt("uniqueDevices", 300).coerceIn(1, 5_000),
                     remoteIdShare = json.optDouble("remoteIdShare", 0.02).coerceIn(0.0, 1.0),
                     axonShare = json.optDouble("axonShare", 0.01).coerceIn(0.0, 1.0),
+                    devices = scripted,
                 )
             }.getOrNull()
         }

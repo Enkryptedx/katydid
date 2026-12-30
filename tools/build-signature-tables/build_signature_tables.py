@@ -54,6 +54,12 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 CACHE = os.path.join(HERE, ".cache")
 
 OUI_URL = "https://standards-oui.ieee.org/oui/oui.csv"
+# MA-M (28-bit) and MA-S (36-bit) assignments. A company that owns one of
+# these does NOT own the 24 bits above it: that block is an IEEE container
+# shared by thousands of unrelated firms, so it must never be matched on its
+# first six hex digits.
+MAM_URL = "https://standards-oui.ieee.org/oui28/mam.csv"
+MAS_URL = "https://standards-oui.ieee.org/oui36/oui36.csv"
 SIG_URL = (
     "https://bitbucket.org/bluetooth-SIG/public/raw/main/"
     "assigned_numbers/company_identifiers/company_identifiers.yaml"
@@ -78,6 +84,44 @@ OUI_GROUPS = {
     "axon": [r"^Axon Enterprise", r"^TASER"],
     # Other body-camera vendors whose registered name is unambiguous.
     "bodycam_other": [r"^Digital Ally", r"^WatchGuard Video"],
+    # Body and in-car camera makers, one group each so the card can name the
+    # maker it actually matched rather than a list of four.
+    "vievu": [r"^VIEVU"],
+    "utility_bodycam": [r"^Utility, Inc"],
+    "icop": [r"^ICOP Digital"],
+    "l3_mobilevision": [r"^L-3 Communications Mobile-Vision"],
+    # ---- gear that is listed but never alerts -------------------------------
+    # Speed radar. A match is as likely to be a roadside speed-display sign as
+    # a patrol car: the same makers sell both.
+    "applied_concepts": [r"^Applied Concepts"],
+    "kustom_signals": [r"^KUSTOM SIGNALS"],
+    "decatur": [r"^Decatur Electronics"],
+    # Plate readers.
+    "selex_es": [r"^Selex ES"],
+    "genetec": [r"^Genetec"],
+    "neology": [r"^Neology"],
+    "flock_safety": [r"^Flock Safety"],
+    # Gunshot sensors.
+    "shotspotter": [r"^ShotSpotter"],
+    # Surveillance trailers.
+    "lvt": [r"^LVT$"],
+    # Fingerprint scanners.
+    "crossmatch": [r"^Cross ?Match", r"^Crossmatch"],
+    # Police and fire radios, alongside Motorola and Harris already here.
+    "tait": [r"^Tait Electronics", r"^TAIT Global"],
+    "ef_johnson": [r"^E\.F\. Johnson"],
+    "bk_technologies": [r"^BK Technologies"],
+    # Video that is as often on a bus or a building as on a patrol car.
+    "safety_vision": [r"^Safety Vision"],
+    "pro_vision": [r"^PRO-VISION"],
+    "ipro": [r"^i-PRO"],
+    # Vehicle routers. Ambulances, buses and shops use these too.
+    "cradlepoint": [r"^CradlePoint"],
+    "sierra_wireless": [r"^Sierra Wireless"],
+    "peplink": [r"^Peplink"],
+    "pepwave": [r"^Pepwave", r"^PePWave"],
+    # Drones.
+    "skydio": [r"^Skydio"],
     # Public-safety radio and in-car systems.
     "motorola_solutions": [r"^Motorola Solutions", r"^MOTOROLA SOLUTIONS"],
     # Harris Corporation pre-dates the 2019 L3Harris merger. Deliberately NOT
@@ -108,6 +152,10 @@ OUI_GROUPS = {
 # Bluetooth SIG company identifiers, matched on the SIG's own name field.
 SIG_GROUPS = {
     "axon": [r"^TASER International"],
+    # A holster sensor reports a drawn weapon. Yardarm is the only registered
+    # maker of one; the ID says who registered it, never that a gun was drawn.
+    "yardarm": [r"^Yardarm"],
+    "tait": [r"^Tait International"],
     "motorola_solutions": [r"^Motorola Solutions$"],
     "zebra": [r"^Zebra Technologies"],
     "brother": [r"^Brother Industries"],
@@ -165,6 +213,29 @@ def load_sig_mirror() -> dict[int, str]:
     return {e["code"]: e["name"] for e in json.load(open(path, encoding="utf-8", errors="replace"))}
 
 
+def load_csv_registry(filename: str, minimum: int) -> list[tuple[str, str]]:
+    """One IEEE CSV: [(assignment, organisation)]. Assignments are 6, 7 or 9 hex digits."""
+    path = os.path.join(CACHE, filename)
+    rows = list(csv.DictReader(open(path, encoding="utf-8", errors="replace")))
+    if len(rows) < minimum:
+        raise SystemExit(f"{filename} parsed to only {len(rows)} rows; download may be truncated")
+    return [(r["Assignment"].strip().upper(), r["Organization Name"].strip()) for r in rows]
+
+
+def container_prefixes() -> list[str]:
+    """
+    The 24-bit blocks that hold MA-M or MA-S assignments.
+
+    These are the prefixes a six-digit lookup must refuse. 70:B3:D5 alone
+    covers over four thousand different companies and MA-L calls it only
+    "IEEE Registration Authority"; reporting that as the maker of a radio
+    would be worse than saying nothing.
+    """
+    mam = load_csv_registry("mam.csv", 2_000)
+    mas = load_csv_registry("oui36.csv", 2_000)
+    return sorted({a[:6] for a, _ in mam} | {a[:6] for a, _ in mas})
+
+
 def load_oui() -> list[tuple[str, str]]:
     path = os.path.join(CACHE, "oui.csv")
     rows = list(csv.DictReader(open(path, encoding="utf-8", errors="replace")))
@@ -195,6 +266,8 @@ def main() -> int:
     if args.fetch or not os.path.exists(os.path.join(CACHE, "oui.csv")):
         log("downloading registries")
         fetch(OUI_URL, os.path.join(CACHE, "oui.csv"))
+        fetch(MAM_URL, os.path.join(CACHE, "mam.csv"))
+        fetch(MAS_URL, os.path.join(CACHE, "oui36.csv"))
         fetch(SIG_URL, os.path.join(CACHE, "company_identifiers.yaml"))
         try:
             fetch(SIG_MIRROR_URL, os.path.join(CACHE, "company_ids.json"))
@@ -207,7 +280,11 @@ def main() -> int:
     log(f"SIG entries: {len(sig)}   OUI rows: {len(oui)}   mirror entries: {len(mirror)}")
 
     sig_hits = match_groups(sig, SIG_GROUPS, 0, 1)
-    oui_hits = match_groups(oui, OUI_GROUPS, 0, 1)
+    # Groups are matched against ALL THREE registries, so a maker that owns a
+    # 28- or 36-bit block is found under its own full-length assignment rather
+    # than being missed or, worse, matched on a shared container.
+    oui_all = oui + load_csv_registry("mam.csv", 2_000) + load_csv_registry("oui36.csv", 2_000)
+    oui_hits = match_groups(oui_all, OUI_GROUPS, 0, 1)
 
     log("")
     log("=== Bluetooth SIG company IDs ===")
@@ -288,6 +365,24 @@ def emit(sig_hits, oui_hits, mirror) -> None:
             w("        " + ", ".join(f'"{p}"' for p in chunk) + ",")
         w("    )")
         w("")
+    # ---- the 24-bit blocks a six-digit lookup must refuse ----
+    containers = container_prefixes()
+    w("")
+    w("    /**")
+    w("     * The 24-bit blocks that hold MA-M (28-bit) or MA-S (36-bit) assignments.")
+    w("     *")
+    w("     * A company owning one of those smaller blocks does NOT own the 24 bits")
+    w("     * above it. 70:B3:D5 covers over four thousand unrelated firms and the")
+    w("     * MA-L registry calls it only IEEE Registration Authority, so naming a")
+    w("     * maker from six digits here would be a guess dressed as a fact. Matching")
+    w("     * refuses these prefixes and falls back to the longer assignment or to")
+    w("     * nothing at all.")
+    w("     */")
+    w("    val CONTAINER_PREFIXES: Set<String> = setOf(")
+    for chunk_start in range(0, len(containers), 8):
+        chunk = containers[chunk_start:chunk_start + 8]
+        w("        " + ", ".join(f'"{c}"' for c in chunk) + ",")
+    w("    )")
     w("}")
     with open(out_path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")

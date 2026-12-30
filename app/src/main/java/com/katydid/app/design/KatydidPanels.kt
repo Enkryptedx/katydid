@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -173,13 +174,25 @@ fun KatydidPrimaryButton(
     }
 }
 
-/** The quiet outlined action that sits under a primary. */
+/**
+ * The quiet outlined action that sits under a primary.
+ *
+ * @param fillWidth true for the usual case - a block-level action under a
+ *   primary, spanning the card. **Set it false for a button sitting in a Row
+ *   beside other content.** This composable used to call [fillMaxWidth]
+ *   unconditionally, inside itself, where no caller could override it: a
+ *   `Modifier.width(...)` passed in was simply beaten by the chain below it.
+ *   In a Row next to a `weight(1f)` column that made the button claim the whole
+ *   width and left the label none, which is exactly how "Feel each one" lost
+ *   every buzz name and became a column of tall empty rows with one Play.
+ */
 @Composable
 fun KatydidGhostButton(
     label: String,
     modifier: Modifier = Modifier,
     tone: Color = KatydidColors.TextPrimary,
     enabled: Boolean = true,
+    fillWidth: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -187,7 +200,11 @@ fun KatydidGhostButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .fillMaxWidth()
+            .then(
+                // Wide enough for a short label at a large font scale, and no
+                // wider than it needs: the Row's other child keeps the rest.
+                if (fillWidth) Modifier.fillMaxWidth() else Modifier.widthIn(min = 88.dp),
+            )
             .height(48.dp)
             .clip(shape)
             .background(KatydidColors.CardSurface)

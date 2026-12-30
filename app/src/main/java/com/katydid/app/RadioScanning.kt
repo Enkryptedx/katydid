@@ -711,12 +711,20 @@ fun rememberRadioScan(
             if (store.record(device)) currentAlert(device)
         }
         var wifiAt = 0L
+        val startedAt = SystemClock.elapsedRealtime()
         while (true) {
             val now = SystemClock.elapsedRealtime()
-            repeat(feed.bluetoothPerSecond) { onDevice(feed.nextBluetooth(now)) }
-            if (now - wifiAt >= Tuning.WIFI_SCAN_INTERVAL_MS) {
-                wifiAt = now
-                feed.nextWifi(now).forEach(onDevice)
+            if (feed.devices.isNotEmpty()) {
+                // A drive asked for exact devices. The random crowd stays
+                // silent, because a hundred synthetic neighbours make the
+                // answer unreadable, but the path is identical.
+                feed.scripted(now, now - startedAt).forEach(onDevice)
+            } else {
+                repeat(feed.bluetoothPerSecond) { onDevice(feed.nextBluetooth(now)) }
+                if (now - wifiAt >= Tuning.WIFI_SCAN_INTERVAL_MS) {
+                    wifiAt = now
+                    feed.nextWifi(now).forEach(onDevice)
+                }
             }
             delay(1_000L)
         }

@@ -37,6 +37,13 @@ object Haptics {
     fun pulseFor(vibrator: Vibrator?, level: AlertLevel) {
         val device = vibrator ?: return
         if (!device.hasVibrator()) return
+        // The map's own alerts, named the same way the list in Settings names
+        // them, so one count covers every buzz the app can make.
+        when (level) {
+            AlertLevel.AMBER -> note(BuzzPattern.CAMERA_AHEAD.name)
+            AlertLevel.RED -> note(BuzzPattern.CAMERA_CLOSE.name)
+            else -> Unit
+        }
 
         val pattern: LongArray
         val amplitudes: IntArray
@@ -65,6 +72,30 @@ object Haptics {
      * buzzing at every passing phone and pair of earbuds would train the user
      * to ignore the buzz that matters.
      */
+    /**
+     * Plays one [BuzzPattern], or nothing at all when there is none.
+     *
+     * Null means a family that is listed silently; passing it here is the
+     * normal case for weak gear, not an error.
+     */
+    fun play(vibrator: Vibrator?, pattern: BuzzPattern?) {
+        val device = vibrator ?: return
+        val shape = pattern ?: return
+        if (!device.hasVibrator()) return
+        note(shape.name)
+        fire(device, shape.timings, shape.amplitudes)
+    }
+
+    /**
+     * One line per buzz in debug builds, carrying the pattern name and
+     * nothing else, so a drive can be counted from the log.
+     */
+    private fun note(name: String) {
+        if (BuildConfig.DEBUG) android.util.Log.d(BUZZ_TAG, name)
+    }
+
+    const val BUZZ_TAG = "KatydidBuzz"
+
     fun pulseRadioDetection(vibrator: Vibrator?) {
         val device = vibrator ?: return
         if (!device.hasVibrator()) return

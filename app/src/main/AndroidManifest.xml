@@ -3,6 +3,19 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Map tiles only. No analytics, no telemetry, nothing else leaves the device. -->
+    <!--
+        Android 11 and later hides other packages unless they are asked for by
+        name. Without this the text-to-speech engine is invisible and the
+        phone looks as though it has no voice at all. A <queries> entry is not
+        a permission and grants nothing: it only lets Katydid see that an
+        engine is installed.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 

@@ -654,8 +654,14 @@ private fun FollowMeWatchList(
             item {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Seen near you repeatedly — not proof someone's following you, " +
-                        "but worth knowing.",
+                    // "Repeatedly" for a tag seen once was simply untrue.
+                    text = if (state.trackers.all { it.windows <= 1 }) {
+                        "Seen near you once — not proof someone's following you, " +
+                            "but worth knowing."
+                    } else {
+                        "Seen near you repeatedly — not proof someone's following you, " +
+                            "but worth knowing."
+                    },
                     color = KatydidColors.TextMuted,
                     fontFamily = Inter,
                     fontWeight = FontWeight.Normal,
@@ -942,13 +948,13 @@ private fun TrackerSummaryCard(
         ) {
             StatCell(
                 value = tracker.windows.toString(),
-                label = "times",
+                label = if (tracker.windows == 1) "time" else "times",
                 tone = accent,
                 modifier = Modifier.weight(1f),
             )
             StatCell(
                 value = minutesOf(tracker.spanMs).toString(),
-                label = "minutes",
+                label = if (minutesOf(tracker.spanMs) == 1L) "minute" else "minutes",
                 tone = accent,
                 modifier = Modifier.weight(1f),
             )
@@ -1056,8 +1062,17 @@ private fun TrackerSummaryCard(
  * person who was there, for whom "2:14 PM" is the only version that means
  * anything.
  */
-private fun occasionTime(atMs: Long): String =
-    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(atMs))
+private fun occasionTime(atMs: Long): String {
+    // A bare clock time is ambiguous the moment a record spans midnight:
+    // "2:14 PM" could be today or a week ago. The day comes with it, in both
+    // the summary and the sightings list, since both read this.
+    val time = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(atMs))
+    return if (android.text.format.DateUtils.isToday(atMs)) {
+        "Today $time"
+    } else {
+        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(atMs)) + ", $time"
+    }
+}
 
 /**
  * Where an occasion happened, in the only terms this app can honestly use.
