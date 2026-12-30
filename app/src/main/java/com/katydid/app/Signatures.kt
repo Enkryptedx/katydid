@@ -178,6 +178,23 @@ object Signatures {
      */
     internal fun matchCompanyId(id: Int): SignatureMatch? = COMPANY_SIGNATURES[id]
 
+    /**
+     * Look up a 16-bit service UUID, given either as "feed" or in full
+     * 128-bit form.
+     *
+     * Exists so the debug feed can present a tracker without a second copy of
+     * [SERVICE_UUIDS] drifting out of step with this one. A tracker is matched
+     * by service UUID or by Apple's offline-finding payload, never by company
+     * ID alone, so a feed carrying only company IDs could not script one at
+     * all - which is why the body-camera-then-tracker drive could not run.
+     */
+    internal fun matchServiceUuid(uuid: String): SignatureMatch? {
+        val trimmed = uuid.trim().lowercase(Locale.US)
+        if (trimmed.isEmpty()) return null
+        val short = if (trimmed.length <= 4) trimmed else shortUuidOf(trimmed)
+        return short?.let { SERVICE_UUIDS[it] }
+    }
+
     private val COMPANY_SIGNATURES: Map<Int, SignatureMatch> = buildMap {
         // ---- Body cameras -------------------------------------------------
         // Axon Enterprise is the renamed TASER International; the SIG entry is

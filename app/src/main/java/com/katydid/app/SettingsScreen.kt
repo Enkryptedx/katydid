@@ -172,7 +172,7 @@ fun SettingsScreen(
                 Card {
                     // Three states, because the answer arrives after the
                     // screen is drawn: looking, found, or none to be had.
-                    when (voice?.status) {
+                    when (voice?.shownStatus) {
                         null, SpokenVoice.Status.IDLE, SpokenVoice.Status.CHECKING -> Text(
                             text = SpokenAlerts.CHECKING,
                             color = KatydidColors.TextFaint,
@@ -207,6 +207,7 @@ fun SettingsScreen(
                             )
                             KatydidGhostButton(
                                 label = SpokenAlerts.TEST_BUTTON,
+                                fillWidth = false,
                                 onClick = { voice?.say(SpokenAlerts.testLine) },
                             )
                         }
@@ -224,31 +225,10 @@ fun SettingsScreen(
                 Card {
                     BuzzPatterns.inOrder.forEachIndexed { index, pattern ->
                         if (index > 0) Divider()
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = pattern.label,
-                                    color = KatydidColors.TextPrimary,
-                                    fontFamily = Inter,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.5.sp,
-                                )
-                                Text(
-                                    text = pattern.pulseCount.toString() +
-                                        (if (pattern.pulseCount == 1) " buzz" else " buzzes"),
-                                    color = KatydidColors.TextFaint,
-                                    fontFamily = Inter,
-                                    fontSize = 11.5.sp,
-                                )
-                            }
-                            KatydidGhostButton(
-                                label = "Play",
-                                onClick = { Haptics.play(buzzVibrator, pattern) },
-                            )
-                        }
+                        FeelEachOneRow(
+                            pattern = pattern,
+                            onPlay = { Haptics.play(buzzVibrator, pattern) },
+                        )
                     }
                 }
                 Spacer(Modifier.height(18.dp))
@@ -562,5 +542,46 @@ private fun OfflineReadyRow(row: OfflineReady.Row, onFix: (OfflineReady.Fix) -> 
                 modifier = Modifier.padding(start = 21.dp),
             )
         }
+    }
+}
+
+/**
+ * One row of "Feel each one": the buzz's name and count, and a Play button.
+ *
+ * Pulled out of the screen so a layout test can measure the real thing rather
+ * than a copy of it. This row is where [KatydidGhostButton]'s internal
+ * fillMaxWidth() did its damage - the button took the whole width and the name
+ * beside it got none.
+ */
+@Composable
+internal fun FeelEachOneRow(
+    pattern: BuzzPattern,
+    onPlay: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = pattern.label,
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+            )
+            Text(
+                text = pattern.pulseCount.toString() +
+                    (if (pattern.pulseCount == 1) " buzz" else " buzzes"),
+                color = KatydidColors.TextFaint,
+                fontFamily = Inter,
+                fontSize = 11.5.sp,
+            )
+        }
+        KatydidGhostButton(
+            label = "Play",
+            fillWidth = false,
+            onClick = onPlay,
+        )
     }
 }

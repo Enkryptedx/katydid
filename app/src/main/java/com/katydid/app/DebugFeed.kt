@@ -62,6 +62,11 @@ data class DebugFeed(
         val name: String?,
         /** Bluetooth company ID, when the drive is about one. */
         val companyId: Int?,
+        /**
+         * Advertised service UUIDs, "feed" or full 128-bit, as a tracker
+         * advertises. Looked up in the same table the live scan uses.
+         */
+        val serviceUuids: List<String> = emptyList(),
         val rssi: Int,
         /** Milliseconds after the feed starts that it appears. */
         val startMs: Long,
@@ -82,15 +87,18 @@ data class DebugFeed(
         devices.filter { it.presentAt(sinceStartMs) }.map { device ->
             val wifi = device.radio.equals("wifi", ignoreCase = true)
             val address = device.address ?: "00:00:00:00:00:00"
-            val match = when {
-                wifi -> Signatures.matchWifi(device.name, address)
-                device.companyId != null -> Signatures.matchCompanyId(device.companyId)
+            // The same order matchBluetooth uses on a real advertisement:
+            // company data first, then service UUIDs, then the address, then
+            // the name. A ScanRecord cannot be built in a test or forged here,
+            // so each step calls the real matcher for that step.
+            val match = if (wifi) {
+                Signatures.matchWifi(device.name, address)
+            } else {
+                device.companyId?.let { Signatures.matchCompanyId(it) }
+                    ?: device.serviceUuids.firstNotNullOfOrNull { Signatures.matchServiceUuid(it) }
                     ?: Signatures.matchBluetooth(
                         null, device.name, address, Signatures.BluetoothAddressKind.PUBLIC,
                     )
-                else -> Signatures.matchBluetooth(
-                    null, device.name, address, Signatures.BluetoothAddressKind.PUBLIC,
-                )
             }
             DetectedDevice(
                 key = (if (wifi) "wifi:" else "bt:") + address + (device.companyId?.let { ":c$it" } ?: ""),
@@ -192,6 +200,9 @@ data class DebugFeed(
                             address = item.optString("address", null),
                             name = item.optString("name", null),
                             companyId = if (item.has("companyId")) item.optInt("companyId") else null,
+                            serviceUuids = item.optJSONArray("serviceUuids")?.let { u ->
+                                (0 until u.length()).mapNotNull { k -> u.optString(k, null) }
+                            }.orEmpty(),
                             rssi = item.optInt("rssi", -55).coerceIn(-120, 0),
                             startMs = item.optLong("startMs", 0L).coerceAtLeast(0L),
                             stopMs = if (item.has("stopMs")) item.optLong("stopMs") else null,

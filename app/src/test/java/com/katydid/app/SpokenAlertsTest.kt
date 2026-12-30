@@ -86,7 +86,10 @@ class SpokenAlertsTest {
         }
         val screen = File("src/main/java/com/katydid/app/SettingsScreen.kt").readText()
         // Three states: looking, found, or none to be had.
-        assertTrue(screen.contains("when (voice?.status)"))
+        // shownStatus, not status: identical on a release build, but a debug
+        // build with the marker file reports READY so the switch and the test
+        // button can be looked at on a machine with no offline voice data.
+        assertTrue(screen.contains("when (voice?.shownStatus)"))
         assertTrue(screen.contains("SpokenAlerts.CHECKING"))
         assertTrue(screen.contains("SpokenAlerts.NO_VOICE"))
         assertTrue(screen.contains("SpokenAlerts.QUIET_WHEN"))

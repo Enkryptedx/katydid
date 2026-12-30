@@ -64,6 +64,17 @@ class SpokenVoice(context: Context) {
     val hasOfflineVoice: Boolean get() = status == Status.READY
 
     /**
+     * The status the UI should show.
+     *
+     * Identical to [status] except on a debug build with the marker file in
+     * place, where it reports READY so the voice section's switch and test
+     * button can be looked at on a machine with no offline voice data. See
+     * [DebugVoiceReady].
+     */
+    val shownStatus: Status
+        get() = if (DebugVoiceReady.forced(appContext)) Status.READY else status
+
+    /**
      * Navigation guidance, so the system ducks music under it rather than
      * pausing it. The same attributes go on the focus request and on the
      * speech itself; giving them different ones is how speech ends up at the

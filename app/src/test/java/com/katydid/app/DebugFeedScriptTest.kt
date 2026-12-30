@@ -19,7 +19,15 @@ class DebugFeedScriptTest {
         companyId: Int? = null,
         startMs: Long = 0L,
         stopMs: Long? = null,
-    ) = DebugFeed.Scripted(radio, address, name, companyId, -55, startMs, stopMs)
+    ) = DebugFeed.Scripted(
+        radio = radio,
+        address = address,
+        name = name,
+        companyId = companyId,
+        rssi = -55,
+        startMs = startMs,
+        stopMs = stopMs,
+    )
 
     private fun feedOf(vararg devices: DebugFeed.Scripted) =
         DebugFeed(20, 30, 300, 0.0, 0.0, devices.toList())
