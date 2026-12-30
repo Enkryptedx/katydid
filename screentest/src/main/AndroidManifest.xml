@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      Every permission here is used by a step of the test, and nothing else is
+      declared. In particular there is NO android.permission.INTERNET: this app
+      has nothing to send and no way to send it.
+
+      Deliberately NOT requested:
+        ACCESS_BACKGROUND_LOCATION - "all the time" location. If a step cannot
+          hear anything without it, that is the finding, not a reason to ask.
+        REQUEST_IGNORE_BATTERY_OPTIMIZATIONS - a battery exemption would make
+          the numbers flattering and wrong. The point is what an ordinary app
+          hears under ordinary rules.
+    -->
+
+    <!-- Step 1-4 and 6: the Bluetooth LE scan being measured. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+
+    <!--
+      A BLE scan that may derive location still needs location permission, and
+      a WiFi scan result list is withheld without it. FINE and COARSE are both
+      declared because Android 12+ requires COARSE alongside any FINE request.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Step 5: reading WiFi scan results. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- The buzz that says a step needs you, and that the run is finished. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!--
+      A partial wake lock keeps the CPU alive with the screen off. Without it
+      the measurement would partly be of the phone sleeping the process, which
+      is a different question from what the radio can hear.
+    -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- The foreground-service notification, which carries the Stop button. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- The run continues with the screen off, so it must be a foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.ScreenTest">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.ScreenTest">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".ScreenTestService"
+            android:exported="false"
+            android:foregroundServiceType="location|connectedDevice" />
+
+        <!-- Step 4 delivers scan results here instead of to a callback. -->
+        <receiver
+            android:name=".ScanResultReceiver"
+            android:exported="false" />
+
+    </application>
+
+</manifest>

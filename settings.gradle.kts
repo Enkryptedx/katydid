@@ -22,3 +22,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "Katydid"
 include(":app")
+// A separate test app that measures what the radio hears with the screen off.
+// It shares nothing with :app - not code, not a manifest, not a permission.
+include(":screentest")

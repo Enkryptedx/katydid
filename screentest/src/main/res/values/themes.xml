@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Plain dark theme. This app is a measuring instrument, not a product, so
+      it borrows nothing from Katydid's own theme and keeps no design system.
+    -->
+    <style name="Theme.ScreenTest" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF0B120E</item>
+        <item name="android:navigationBarColor">#FF0B120E</item>
+        <item name="android:windowBackground">#FF0B120E</item>
+    </style>
+</resources>
