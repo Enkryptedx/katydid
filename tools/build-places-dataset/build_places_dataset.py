@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Harvest important places across the 50 states + DC from OpenStreetMap.
+
+Writes `data/places-us.json`. Like the camera harvester, **this runs at build
+time on a developer machine. The app never executes it.** The app only ever
+reads one static bundled file, identical for every user, so no user coordinate
+is sent anywhere.
+
+Why this exists at all: the state maps carry a `pois` layer, but it drops far
+too much to be usable -- the DC file holds 8 pharmacies while DC has roughly 50
+CVS stores alone. So places are gathered once here and bundled, exactly the way
+the camera list is.
+
+The Overpass machinery (endpoint probing, failover, tile subdivision, retry,
+and the on-disk tile cache that makes a run resumable) is NOT reimplemented
+here. It is imported from the camera harvester, which has been carrying it in
+production. Only the places-specific parts live in this file: the selectors,
+the exclusions, the field whitelist and the dedupe.
+
+Python 3.9+, standard library only -- no pip install, no API key, no account.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import shutil
+import sys
+import time
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+
+# Reuse the camera harvester's network + tiling core instead of copying it.
+sys.path.insert(0, os.path.join(REPO_ROOT, "tools", "build-camera-dataset"))
+import build_camera_dataset as cam  # noqa: E402
+
+OUT_PATH = os.path.join(REPO_ROOT, "data", "places-us.json")
+CACHE_DIR = os.path.join(HERE, ".cache")
+STATE_PATH = os.path.join(HERE, ".cache", "_progress.json")
+
+#: Charlie's rule: keep at least this much room free on the Mac.
+MIN_FREE_GB = 20
+
+# ---------------------------------------------------------------- groups
+#
+# Seven groups, each pinned to the OSM tag that actually carries it. The query
+# uses `nwr` (node + way + relation) with `out center`, so a place mapped as a
+# BUILDING comes back with a computed centre rather than being missed -- which
+# is most hospitals, supermarkets and fire stations.
+#
+# Deliberately narrow. A broader selector (e.g. healthcare=* for pharmacies)
+# pulls in wholesalers and clinics that are not the thing a person is looking
+# for, and the brief says never guess.
+GROUPS = {
+    "hospital":       [('amenity', 'hospital')],
+    "fire_station":   [('amenity', 'fire_station')],
+    "police":         [('amenity', 'police')],
+    "fuel":           [('amenity', 'fuel')],
+    "pharmacy":       [('amenity', 'pharmacy')],
+    "supermarket":    [('shop', 'supermarket')],
+    "drinking_water": [('amenity', 'drinking_water')],
+}
+
+GROUP_ORDER = [
+    "hospital", "pharmacy", "fire_station", "police",
+    "fuel", "supermarket", "drinking_water",
+]
+
+# ------------------------------------------------------------ exclusions
+#
+# SHELTERS ARE EXCLUDED ENTIRELY AND ON PURPOSE. Some are refuges for people
+# hiding from abuse, and publishing their coordinates in an app could put
+# someone in danger. None of the seven groups above IS a shelter, so this
+# guard exists for the overlap case -- a site tagged both, e.g. a social
+# facility that also registers as a pharmacy. If any of these appear, the
+# element is dropped outright rather than reclassified.
+#
+# Do not "fix" a thin shelter-adjacent count by relaxing this.
+SHELTER_KEYS = ("social_facility", "social_facility:for", "shelter_type")
+SHELTER_VALUES = ("shelter", "refuge", "womens_shelter", "abuse", "domestic_violence")
+
+#: Tag KEY prefixes that mean the feature is not currently a real place.
+DEAD_PREFIXES = ("disused:", "abandoned:", "was:", "demolished:", "razed:",
+                 "removed:", "construction:", "proposed:", "planned:")
+
+#: Tag key/value pairs that mean the same thing inline.
+DEAD_PAIRS = {
+    ("disused", "yes"), ("abandoned", "yes"), ("ruins", "yes"),
+    ("operational_status", "closed"), ("operational_status", "disused"),
+    ("operational_status", "abandoned"), ("opening_hours", "closed"),
+    ("access", "private"), ("access", "no"),
+}
+
+
+def is_excluded(tags: dict) -> str | None:
+    """Return the reason this element must not be published, or None to keep.
+
+    Returning the REASON rather than a bool is deliberate: the run prints a
+    tally per reason, so an exclusion that silently eats half a group is
+    visible instead of looking like missing data.
+    """
+    for key in SHELTER_KEYS:
+        if key in tags:
+            return "shelter"
+    for key, value in tags.items():
+        low_v = str(value).strip().lower()
+        if key == "amenity" and low_v in ("shelter", "refuge"):
+            return "shelter"
+        if any(marker in low_v for marker in SHELTER_VALUES) and key in (
+            "amenity", "building", "healthcare", "description"
+        ):
+            return "shelter"
+        if key.startswith(DEAD_PREFIXES):
+            return "disused"
+        if (key, low_v) in DEAD_PAIRS:
+            return "private_or_closed"
+    return None
+
+
+# --------------------------------------------------------------- fields
+#
+# Charlie's field whitelist: group, position, name or brand, and the ER mark.
+# Nothing else is carried. No phone numbers (`phone`, `contact:*`) and no
+# people's names (`operator` can be an individual for a rural fire station,
+# so it is not carried either).
+def place_name(tags: dict) -> str | None:
+    for key in ("name", "brand", "operator:brand"):
+        value = tags.get(key)
+        if value:
+            text = " ".join(str(value).split())
+            if text:
+                return text[:80]
+    return None
+
+
+def emergency_mark(group: str, tags: dict):
+    """True only when OSM explicitly says there is an emergency room.
+
+    Anything else is None, which the app renders as "emergency room not
+    listed". There is no inferring an ER from bed count, name or size -- a
+    wrong yes here sends somebody to a building that cannot treat them.
+    """
+    if group != "hospital":
+        return None
+    value = str(tags.get("emergency", "")).strip().lower()
+    if value == "yes":
+        return True
+    return None
+
+
+# ---------------------------------------------------------------- query
+def build_query(south: float, west: float, north: float, east: float) -> str:
+    """One tile, all seven groups, nodes + ways + relations with centres."""
+    parts = []
+    for selectors in GROUPS.values():
+        for key, value in selectors:
+            parts.append(
+                f'nwr["{key}"="{value}"]({south:.4f},{west:.4f},{north:.4f},{east:.4f});'
+            )
+    return (
+        f"[out:json][timeout:{cam.QUERY_TIMEOUT}];"
+        f"({''.join(parts)});"
+        f"out center tags qt;"
+    )
+
+
+def classify(tags: dict) -> str | None:
+    for group, selectors in GROUPS.items():
+        for key, value in selectors:
+            if str(tags.get(key, "")).strip().lower() == value:
+                return group
+    return None
+
+
+def query_tile(south: float, west: float, north: float, east: float) -> list:
+    """Try every endpoint in turn. Raises OverpassFailure only if all fail."""
+    query = build_query(south, west, north, east)
+    failures = []
+    ordered = cam.endpoints_in_preference_order()
+    for index, endpoint in enumerate(ordered):
+        try:
+            elements = cam.post_overpass(endpoint, query)
+        except cam.OverpassFailure as failure:
+            host = urllib.parse.urlparse(endpoint).netloc
+            failures.append(f"{host} {failure}")
+            if index < len(ordered) - 1:
+                time.sleep(cam.BACKOFF)
+            continue
+        return elements
+    raise cam.OverpassFailure("; ".join(failures))
+
+
+def cache_path(south: float, west: float, north: float, east: float) -> str:
+    name = f"{south:.4f}_{west:.4f}_{north:.4f}_{east:.4f}.json"
+    return os.path.join(CACHE_DIR, name)
+
+
+def free_gb() -> float:
+    return shutil.disk_usage(REPO_ROOT).free / (1024 ** 3)
+
+
+def check_disk() -> None:
+    free = free_gb()
+    if free < MIN_FREE_GB:
+        raise SystemExit(
+            f"REFUSED: only {free:.1f} GB free, need >= {MIN_FREE_GB} GB. "
+            f"Nothing written."
+        )
+
+
+def harvest_tile(south, west, north, east, depth, use_cache, stats) -> list:
+    """Query one tile, subdividing into quarters if Overpass cannot serve it.
+
+    The cache file IS the resume mechanism: a killed run re-reads every tile it
+    already fetched and only queries the remainder.
+    """
+    path = cache_path(south, west, north, east)
+    if use_cache and os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            elements = json.load(handle)
+        stats["cached"] += 1
+        return elements
+
+    try:
+        elements = query_tile(south, west, north, east)
+    except cam.OverpassFailure as failure:
+        if depth >= cam.MAX_DEPTH:
+            stats["failed"] += 1
+            stats["failed_tiles"].append(
+                {"bbox": [south, west, north, east], "error": str(failure)}
+            )
+            cam.log(f"  FAILED  [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] {failure}")
+            return []
+        cam.log(f"  split   [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] ({failure})")
+        mid_lat = (south + north) / 2.0
+        mid_lon = (west + east) / 2.0
+        merged = []
+        for quarter in (
+            (south, west, mid_lat, mid_lon),
+            (south, mid_lon, mid_lat, east),
+            (mid_lat, west, north, mid_lon),
+            (mid_lat, mid_lon, north, east),
+        ):
+            merged.extend(harvest_tile(*quarter, depth + 1, use_cache, stats))
+        return merged
+
+    stats["queried"] += 1
+    if use_cache:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(elements, handle)
+    cam.log(f"  ok      [{south:.2f},{west:.2f},{north:.2f},{east:.2f}] {len(elements)} elements")
+    if stats["queried"] % 25 == 0:
+        check_disk()
+    time.sleep(cam.SLEEP_BETWEEN)
+    return elements
+
+
+# --------------------------------------------------------------- dedupe
+#
+# Charlie's rule: the same place mapped BOTH as a point and as a building is
+# one place when it is within 100 m, same group and same name. The building
+# centroid wins, because a building's centre is where the place actually is
+# while the node may sit on an entrance or a label anchor.
+DEDUPE_METRES = 100.0
+
+
+def _norm_name(name: str | None) -> str:
+    if not name:
+        return ""
+    return "".join(ch for ch in name.lower() if ch.isalnum())
+
+
+def _metres_apart(a_lat, a_lon, b_lat, b_lon) -> float:
+    mean_lat = math.radians((a_lat + b_lat) / 2.0)
+    dx = (b_lon - a_lon) * 111_320.0 * math.cos(mean_lat)
+    dy = (b_lat - a_lat) * 110_540.0
+    return math.hypot(dx, dy)
+
+
+def dedupe(places: list, stats: dict) -> list:
+    """Drop point-vs-building duplicates. Keeps the building centroid."""
+    # Bucket by (group, normalised name) first so this is not O(n^2) overall.
+    # An unnamed place has no name to match on, so it is never deduped -- two
+    # unnamed drinking fountains 40 m apart are two fountains.
+    buckets: dict = {}
+    singles = []
+    for place in places:
+        key = (place["g"], _norm_name(place.get("n")))
+        if not key[1]:
+            singles.append(place)
+            continue
+        buckets.setdefault(key, []).append(place)
+
+    kept = list(singles)
+    for group_places in buckets.values():
+        # Prefer centroids (from ways/relations) over bare nodes.
+        group_places.sort(key=lambda p: 0 if p.pop("_area", False) else 1)
+        chosen: list = []
+        for place in group_places:
+            duplicate = False
+            for already in chosen:
+                if _metres_apart(place["lat"], place["lon"],
+                                 already["lat"], already["lon"]) <= DEDUPE_METRES:
+                    duplicate = True
+                    break
+            if duplicate:
+                stats["deduped"] += 1
+            else:
+                chosen.append(place)
+        kept.extend(chosen)
+    return kept
+
+
+# ----------------------------------------------------------------- main
+def to_place(element: dict) -> tuple | None:
+    tags = element.get("tags") or {}
+    if not tags:
+        return None
+    group = classify(tags)
+    if group is None:
+        return None
+    reason = is_excluded(tags)
+    if reason:
+        return None, reason
+
+    if element.get("type") == "node":
+        lat, lon, from_area = element.get("lat"), element.get("lon"), False
+    else:
+        centre = element.get("center") or {}
+        lat, lon, from_area = centre.get("lat"), centre.get("lon"), True
+    if lat is None or lon is None:
+        return None
+
+    place = {
+        "g": group,
+        "lat": round(float(lat), 5),
+        "lon": round(float(lon), 5),
+        "_area": from_area,
+    }
+    name = place_name(tags)
+    if name:
+        place["n"] = name
+    er = emergency_mark(group, tags)
+    if er is True:
+        place["er"] = 1
+    return place, None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--region", action="append", choices=sorted(cam.REGIONS),
+                        help="Harvest one region (repeatable).")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="Ignore the tile cache and re-query everything.")
+    parser.add_argument("--out", default=OUT_PATH)
+    args = parser.parse_args()
+
+    check_disk()
+    cam.log(f"disk: {free_gb():.1f} GB free (floor {MIN_FREE_GB} GB)")
+
+    regions = args.region or [r for r in cam.REGION_ORDER if r == "conus"] + [
+        r for r in cam.REGION_ORDER if r not in ("conus",)
+    ]
+    # The brief is the 50 states + DC, so the territories are not harvested by
+    # default; they are reachable with --region if that ever changes.
+    regions = [r for r in regions if r in ("conus", "alaska", "aleutians", "hawaii")]
+
+    cam.probe_endpoints()
+
+    stats = {"queried": 0, "cached": 0, "failed": 0, "failed_tiles": [],
+             "deduped": 0, "excluded": {}}
+    raw: list = []
+    for region in regions:
+        tiles = cam.tiles_for(cam.REGIONS[region])
+        cam.log(f"{region}: {len(tiles)} tiles")
+        for south, west, north, east in tiles:
+            for element in harvest_tile(south, west, north, east, 0,
+                                        not args.no_cache, stats):
+                converted = to_place(element)
+                if converted is None:
+                    continue
+                place, reason = converted
+                if reason:
+                    stats["excluded"][reason] = stats["excluded"].get(reason, 0) + 1
+                    continue
+                if place:
+                    raw.append(place)
+
+    cam.log(f"raw kept: {len(raw):,}")
+    places = dedupe(raw, stats)
+    for place in places:
+        place.pop("_area", None)
+    places.sort(key=lambda p: (p["g"], p["lat"], p["lon"]))
+
+    counts: dict = {}
+    for place in places:
+        counts[place["g"]] = counts.get(place["g"], 0) + 1
+
+    header = {
+        "tables": {"groups": GROUP_ORDER},
+        "date": time.strftime("%Y-%m-%d", time.gmtime()),
+        "counts": counts,
+        "source": "OpenStreetMap contributors, ODbL 1.0 "
+                  "(openstreetmap.org/copyright), via the Overpass API",
+    }
+    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        json.dump([header] + places, handle, separators=(",", ":"))
+
+    cam.log(f"wrote {args.out}: {len(places):,} places")
+    for group in GROUP_ORDER:
+        cam.log(f"  {group:<16} {counts.get(group, 0):,}")
+    cam.log(f"deduped: {stats['deduped']:,}")
+    for reason, number in sorted(stats["excluded"].items()):
+        cam.log(f"excluded {reason}: {number:,}")
+    if stats["failed"]:
+        cam.log(f"FAILED TILES: {stats['failed']} — rerun to resume")
+    return 1 if stats["failed"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
