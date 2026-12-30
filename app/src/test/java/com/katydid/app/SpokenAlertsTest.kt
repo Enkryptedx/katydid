@@ -52,19 +52,22 @@ class SpokenAlertsTest {
 
     @Test
     fun `every buzz has a line, and it is short`() {
-        for (pattern in BuzzPattern.entries) {
+        // The amber map alert is deliberately silent - it fires often.
+        assertNull(SpokenAlerts.lineFor(BuzzPattern.CAMERA_AHEAD))
+        assertEquals("Camera close by", SpokenAlerts.lineFor(BuzzPattern.CAMERA_CLOSE))
+        for (pattern in BuzzPattern.entries - BuzzPattern.CAMERA_AHEAD) {
             val line = SpokenAlerts.lineFor(pattern) ?: error(pattern.name + " has no line")
             assertTrue(pattern.name, line.length <= 40)
             assertTrue(pattern.name + ": " + line, !line.contains("clear", true))
-            // Everything hedges except the plain statement about the map.
-            if (pattern != BuzzPattern.MAPPED_CAMERA) {
+            // Map cameras are a plain statement; everything else hedges.
+            if (pattern != BuzzPattern.CAMERA_CLOSE) {
                 assertTrue(pattern.name + ": " + line, line.startsWith("Possible"))
             }
         }
         assertNull(SpokenAlerts.lineFor(null))
         assertEquals("Possible body camera nearby", SpokenAlerts.lineFor(BuzzPattern.BODY_CAMERA))
         assertEquals("Possible police vehicle nearby", SpokenAlerts.lineFor(BuzzPattern.SEVERAL_CLUES))
-        assertEquals("Possible tracker following you", SpokenAlerts.lineFor(BuzzPattern.TRACKER))
+        assertEquals("Possible tracker nearby", SpokenAlerts.lineFor(BuzzPattern.TRACKER))
     }
 
     @Test

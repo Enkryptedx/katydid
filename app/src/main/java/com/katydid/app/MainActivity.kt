@@ -1034,10 +1034,18 @@ fun KatydidScreen() {
             // only the more serious one plays - two buzzes at once is one
             // confusing buzz.
             if (locateTarget == null) {
-                val landing = radioAlerts.values.mapNotNull {
-                    BuzzPatterns.forCategory(it.match?.category)
-                } + BuzzPatterns.forCategory(device.match?.category)
-                val spoken = BuzzPatterns.mostSerious(landing)
+                // Only things heard within two seconds of this one count as
+                // landing with it. Reading every held alert meant a body
+                // camera found half a minute ago kept playing over whatever
+                // was found since.
+                val others = radioAlerts.values.mapNotNull { held ->
+                    BuzzPatterns.forCategory(held.match?.category)?.let { it to held.lastSeenElapsed }
+                }
+                val spoken = BuzzPatterns.playFor(
+                    justFound = BuzzPatterns.forCategory(device.match?.category),
+                    others = others,
+                    justFoundAtMs = device.lastSeenElapsed,
+                )
                 Haptics.play(vibrator, spoken)
                 val saidAt = SystemClock.elapsedRealtime()
                 if (SpokenAlerts.maySpeak(
@@ -1229,8 +1237,16 @@ fun KatydidScreen() {
         )
         if (verdict.buzz) {
             // Its own buzz, and only if nothing more serious is buzzing too.
-            val louder = alertSubjects.mapNotNull { BuzzPatterns.forCategory(it.match?.category) }
-            val chosen = BuzzPatterns.mostSerious(louder + BuzzPattern.SEVERAL_CLUES)
+            // Same two-second rule: something heard half a minute ago is not
+            // landing with this banner.
+            val louder = alertSubjects.mapNotNull { subject ->
+                BuzzPatterns.forCategory(subject.match?.category)?.let { it to subject.lastSeenElapsed }
+            }
+            val chosen = BuzzPatterns.playFor(
+                justFound = BuzzPattern.SEVERAL_CLUES,
+                others = louder,
+                justFoundAtMs = now,
+            )
             Haptics.play(vibrator, chosen)
             if (SpokenAlerts.maySpeak(
                     enabled = settings.speakAlerts,

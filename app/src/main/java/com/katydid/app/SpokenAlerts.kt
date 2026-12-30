@@ -48,8 +48,14 @@ object SpokenAlerts {
         BuzzPattern.CARD_SKIMMER -> "Possible card skimmer nearby"
         BuzzPattern.SEVERAL_CLUES -> "Possible police vehicle nearby"
         BuzzPattern.RECORDING_GLASSES -> "Possible recording glasses nearby"
-        BuzzPattern.TRACKER -> "Possible tracker following you"
-        BuzzPattern.MAPPED_CAMERA -> "Camera on the map nearby"
+        // A match is any tag within range. Whether it is travelling with
+        // you is a judgement Following makes over time, not something one
+        // advertisement can say.
+        BuzzPattern.TRACKER -> "Possible tracker nearby"
+        // Map cameras are spoken only on the red alert - the amber one fires
+        // often enough that speaking it would be chatter.
+        BuzzPattern.CAMERA_CLOSE -> "Camera close by"
+        BuzzPattern.CAMERA_AHEAD -> null
         null -> null
     }
 

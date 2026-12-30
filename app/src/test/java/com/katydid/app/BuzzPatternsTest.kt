@@ -10,15 +10,16 @@ class BuzzPatternsTest {
 
     @Test
     fun `there is a pattern for each thing that buzzes`() {
-        assertEquals(7, BuzzPattern.entries.size)
+        assertEquals(8, BuzzPattern.entries.size)
         val labels = BuzzPattern.entries.map { it.label }
         assertTrue(labels.contains("Body camera"))
         assertTrue(labels.contains("Gun holster sensor"))
-        assertTrue(labels.contains("Tracker following you"))
+        assertTrue(labels.contains("Tracker nearby"))
         assertTrue(labels.contains("Recording glasses"))
         assertTrue(labels.contains("Card skimmer"))
         assertTrue(labels.contains("Several clues together"))
-        assertTrue(labels.contains("Camera on the map"))
+        assertTrue(labels.contains("Camera ahead"))
+        assertTrue(labels.contains("Camera close"))
     }
 
     @Test
@@ -28,8 +29,13 @@ class BuzzPatternsTest {
                 pattern.label + " lasts " + pattern.durationMs + "ms",
                 pattern.durationMs <= BuzzPatterns.LONGEST_MS,
             )
-            // And long enough to feel at all.
-            assertTrue(pattern.label, pattern.durationMs >= 100)
+            // Long enough to feel - except the two map patterns, which are
+            // whatever the map already fires. Amber is a deliberately brief
+            // 60 ms tick because it repeats as you approach, and changing it
+            // would change the alert itself.
+            if (pattern != BuzzPattern.CAMERA_AHEAD && pattern != BuzzPattern.CAMERA_CLOSE) {
+                assertTrue(pattern.label, pattern.durationMs >= 100)
+            }
         }
     }
 
@@ -100,7 +106,7 @@ class BuzzPatternsTest {
         )
         assertEquals(
             BuzzPattern.CARD_SKIMMER,
-            BuzzPatterns.mostSerious(listOf(BuzzPattern.MAPPED_CAMERA, BuzzPattern.CARD_SKIMMER, null)),
+            BuzzPatterns.mostSerious(listOf(BuzzPattern.CAMERA_AHEAD, BuzzPattern.CARD_SKIMMER, null)),
         )
         assertNull(BuzzPatterns.mostSerious(listOf(null, null)))
         assertNull(BuzzPatterns.mostSerious(emptyList()))
@@ -110,12 +116,59 @@ class BuzzPatternsTest {
     fun `a body camera outranks everything and a mapped camera outranks nothing`() {
         val ranked = BuzzPatterns.inOrder
         assertEquals(BuzzPattern.BODY_CAMERA, ranked.first())
-        assertEquals(BuzzPattern.MAPPED_CAMERA, ranked.last())
+        assertEquals(BuzzPattern.CAMERA_AHEAD, ranked.last())
         assertEquals(BuzzPattern.entries.size, ranked.size)
         // Several clues sits below the strong single things and above the quietest.
         val several = ranked.indexOf(BuzzPattern.SEVERAL_CLUES)
         assertTrue(several > ranked.indexOf(BuzzPattern.BODY_CAMERA))
-        assertTrue(several < ranked.indexOf(BuzzPattern.MAPPED_CAMERA))
+        assertTrue(several < ranked.indexOf(BuzzPattern.CAMERA_AHEAD))
+    }
+
+    @Test
+    fun `the two map patterns are exactly what the map really fires`() {
+        // "Feel each one" must play the real thing, not an impression of it.
+        assertTrue(BuzzPattern.CAMERA_AHEAD.timings.contentEquals(Tuning.AMBER_PATTERN))
+        assertTrue(BuzzPattern.CAMERA_AHEAD.amplitudes.contentEquals(Tuning.AMBER_AMPLITUDES))
+        assertTrue(BuzzPattern.CAMERA_CLOSE.timings.contentEquals(Tuning.RED_PATTERN))
+        assertTrue(BuzzPattern.CAMERA_CLOSE.amplitudes.contentEquals(Tuning.RED_AMPLITUDES))
+    }
+
+    @Test
+    fun `only what lands within two seconds plays together`() {
+        val found = 1_000_000L
+        // A body camera found twenty seconds ago must not speak for a skimmer
+        // found now.
+        assertEquals(
+            BuzzPattern.CARD_SKIMMER,
+            BuzzPatterns.playFor(
+                justFound = BuzzPattern.CARD_SKIMMER,
+                others = listOf(BuzzPattern.BODY_CAMERA to found - 20_000),
+                justFoundAtMs = found,
+            ),
+        )
+        // Both within two seconds: only the more serious plays.
+        assertEquals(
+            BuzzPattern.BODY_CAMERA,
+            BuzzPatterns.playFor(
+                justFound = BuzzPattern.CARD_SKIMMER,
+                others = listOf(BuzzPattern.BODY_CAMERA to found - 1_500),
+                justFoundAtMs = found,
+            ),
+        )
+        // Exactly on the boundary still counts as together.
+        assertEquals(
+            BuzzPattern.BODY_CAMERA,
+            BuzzPatterns.playFor(
+                justFound = BuzzPattern.CARD_SKIMMER,
+                others = listOf(BuzzPattern.BODY_CAMERA to found - BuzzPatterns.TOGETHER_MS),
+                justFoundAtMs = found,
+            ),
+        )
+        // Nothing else around: whatever was just found.
+        assertEquals(
+            BuzzPattern.TRACKER,
+            BuzzPatterns.playFor(BuzzPattern.TRACKER, emptyList(), found),
+        )
     }
 
     @Test

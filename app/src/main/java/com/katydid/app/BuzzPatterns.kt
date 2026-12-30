@@ -68,28 +68,55 @@ enum class BuzzPattern(
         rank = 70,
     ),
 
-    /** One medium, one short. Two pulses, both shorter than the holster's. */
+    /**
+     * Two even medium pulses, sitting between the real red camera alert
+     * (410 ms) and the holster sensor (780 ms) with room either side.
+     *
+     * The first attempt was 440 ms, which is 30 ms from the red pattern the
+     * map alert actually fires - indistinguishable in a pocket.
+     */
     RECORDING_GLASSES(
         label = "Recording glasses",
-        timings = longArrayOf(0, 220, 130, 90),
-        amplitudes = intArrayOf(0, 220, 0, 180),
+        timings = longArrayOf(0, 230, 130, 230),
+        amplitudes = intArrayOf(0, 220, 0, 220),
         rank = 60,
     ),
 
-    /** Four light taps: the most pulses, the lightest touch. */
+    /**
+     * Four light taps: the most pulses, the lightest touch.
+     *
+     * Labelled "nearby", not "following you": a match is any tag within
+     * range, and whether it is travelling with you is a separate judgement
+     * that Following makes over time.
+     */
     TRACKER(
-        label = "Tracker following you",
+        label = "Tracker nearby",
         timings = longArrayOf(0, 70, 80, 70, 80, 70, 80, 70),
         amplitudes = intArrayOf(0, 170, 0, 170, 0, 170, 0, 170),
         rank = 50,
     ),
 
-    /** A single short tap. The quietest thing that buzzes at all. */
-    MAPPED_CAMERA(
-        label = "Camera on the map",
-        timings = longArrayOf(0, 120),
-        amplitudes = intArrayOf(0, 150),
-        rank = 10,
+    /**
+     * The map's own amber alert - a camera ahead.
+     *
+     * These two are not invented: they are the exact waveforms
+     * [Haptics.pulseFor] fires for AlertLevel.AMBER and AlertLevel.RED, so
+     * "Feel each one" plays what really happens rather than an impression
+     * of it. A test asserts they stay equal to Tuning.
+     */
+    CAMERA_AHEAD(
+        label = "Camera ahead",
+        timings = Tuning.AMBER_PATTERN,
+        amplitudes = Tuning.AMBER_AMPLITUDES,
+        rank = 20,
+    ),
+
+    /** The map's own red alert - a camera close by. */
+    CAMERA_CLOSE(
+        label = "Camera close",
+        timings = Tuning.RED_PATTERN,
+        amplitudes = Tuning.RED_AMPLITUDES,
+        rank = 30,
     ),
     ;
 
@@ -122,12 +149,37 @@ object BuzzPatterns {
         else -> null
     }
 
+    /** Things heard further apart than this did not land together. */
+    const val TOGETHER_MS = 2_000L
+
     /**
      * Which single pattern to play when more than one thing happens at once.
      * Only the most serious plays; the rest are on screen to be read.
      */
     fun mostSerious(patterns: List<BuzzPattern?>): BuzzPattern? =
         patterns.filterNotNull().maxByOrNull { it.rank }
+
+    /**
+     * What to play for something just found.
+     *
+     * Only things heard within [TOGETHER_MS] of it count as landing with it.
+     * Reading every held alert meant a body camera found half a minute ago
+     * kept playing its pattern over whatever was found since - so a skimmer
+     * twenty seconds later announced itself as a body camera.
+     *
+     * @param others pattern and the moment it was heard, for everything else
+     *   currently held.
+     */
+    fun playFor(
+        justFound: BuzzPattern?,
+        others: List<Pair<BuzzPattern, Long>>,
+        justFoundAtMs: Long,
+    ): BuzzPattern? {
+        val together = others
+            .filter { (_, seenAt) -> kotlin.math.abs(seenAt - justFoundAtMs) <= TOGETHER_MS }
+            .map { (pattern, _) -> pattern }
+        return mostSerious(together + justFound)
+    }
 
     /** Every pattern, most serious first, for the Settings list. */
     val inOrder: List<BuzzPattern> get() = BuzzPattern.entries.sortedByDescending { it.rank }
