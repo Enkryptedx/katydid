@@ -34,6 +34,13 @@ object SpokenAlerts {
 
     const val TEST_BUTTON = "Hear it"
 
+    /** Shown while the engine is still starting up. */
+    const val CHECKING = "Checking for a voice\u2026"
+
+    /** Said under the switch, so the limits are known before it is turned on. */
+    const val QUIET_WHEN =
+        "Stays quiet when the phone is on silent, vibrate or Do Not Disturb."
+
     /** Never speak twice inside this, whatever else happens. */
     const val FLOOR_BETWEEN_MS = 10_000L
 
@@ -61,6 +68,42 @@ object SpokenAlerts {
 
     /** What the test button says, so a person knows what to expect. */
     val testLine: String get() = lineFor(BuzzPattern.BODY_CAMERA)!!
+
+    /**
+     * What the platform knows about one installed voice, reduced to the
+     * three things that decide whether Katydid may use it.
+     */
+    data class VoiceChoice(
+        val name: String,
+        /** The voice's language tag, such as "en" or "en-US". */
+        val language: String,
+        /** True when speaking it would reach the network. */
+        val networkRequired: Boolean,
+        /** True when the platform lists it but has not downloaded it. */
+        val notInstalled: Boolean,
+    )
+
+    /**
+     * Picks a voice that can speak with no network at all.
+     *
+     * Knowing an offline voice exists is not the same as using one: the
+     * engine's default may well be a network voice, so one has to be chosen
+     * and set explicitly. Preference order is the user's exact language, then
+     * the same language in another region, then any offline voice at all -
+     * a voice in the wrong accent is better than silence.
+     *
+     * Returns null when every candidate needs the network or has not been
+     * downloaded, which is the case Settings reports rather than hides.
+     */
+    fun chooseVoice(candidates: List<VoiceChoice>, language: String): VoiceChoice? {
+        val usable = candidates.filter { !it.networkRequired && !it.notInstalled }
+        if (usable.isEmpty()) return null
+        val wanted = language.lowercase()
+        val base = wanted.substringBefore('-')
+        return usable.firstOrNull { it.language.lowercase() == wanted }
+            ?: usable.firstOrNull { it.language.lowercase().substringBefore('-') == base }
+            ?: usable.first()
+    }
 
     /**
      * @param buzzed whether this same event buzzed. Speech follows the buzz

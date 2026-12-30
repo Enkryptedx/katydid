@@ -85,18 +85,110 @@ class SpokenAlertsTest {
             assertTrue(text, !text.contains("clear", true))
         }
         val screen = File("src/main/java/com/katydid/app/SettingsScreen.kt").readText()
-        // The switch only exists where there is a voice to use.
-        assertTrue(screen.contains("val hasVoice = voice?.hasOfflineVoice == true"))
+        // Three states: looking, found, or none to be had.
+        assertTrue(screen.contains("when (voice?.status)"))
+        assertTrue(screen.contains("SpokenAlerts.CHECKING"))
         assertTrue(screen.contains("SpokenAlerts.NO_VOICE"))
+        assertTrue(screen.contains("SpokenAlerts.QUIET_WHEN"))
         assertTrue(screen.contains("voice?.say(SpokenAlerts.testLine)"))
+    }
+
+    @Test
+    fun `choosing a voice - network only, not installed, a mix, and none`() {
+        fun v(name: String, language: String, network: Boolean = false, missing: Boolean = false) =
+            SpokenAlerts.VoiceChoice(name, language, network, missing)
+
+        // Every voice needs the network: none may be used.
+        assertNull(
+            SpokenAlerts.chooseVoice(
+                listOf(v("net-a", "en-US", network = true), v("net-b", "en-GB", network = true)),
+                "en-US",
+            ),
+        )
+        // Every voice is listed but not downloaded: still none.
+        assertNull(
+            SpokenAlerts.chooseVoice(
+                listOf(v("miss-a", "en-US", missing = true), v("miss-b", "en-GB", missing = true)),
+                "en-US",
+            ),
+        )
+        // Nothing at all.
+        assertNull(SpokenAlerts.chooseVoice(emptyList(), "en-US"))
+        // A mix: the offline one in the right language wins.
+        assertEquals(
+            "local-us",
+            SpokenAlerts.chooseVoice(
+                listOf(
+                    v("net-us", "en-US", network = true),
+                    v("miss-us", "en-US", missing = true),
+                    v("local-us", "en-US"),
+                    v("local-gb", "en-GB"),
+                ),
+                "en-US",
+            )?.name,
+        )
+        // Right language unavailable offline: the same language elsewhere.
+        assertEquals(
+            "local-gb",
+            SpokenAlerts.chooseVoice(
+                listOf(v("net-us", "en-US", network = true), v("local-gb", "en-GB")),
+                "en-US",
+            )?.name,
+        )
+        // Not even the language: an offline voice in the wrong accent beats silence.
+        assertEquals(
+            "local-fr",
+            SpokenAlerts.chooseVoice(listOf(v("local-fr", "fr-FR")), "en-US")?.name,
+        )
+    }
+
+    @Test
+    fun `the engine is asked for only when something wants it`() {
+        val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
+        assertTrue(main.contains("if (settings.speakAlerts || view == MainView.SETTINGS) voice.start()"))
+        val source = File("src/main/java/com/katydid/app/SpokenVoice.kt").readText()
+        // Nothing starts in the constructor.
+        assertTrue(source.contains("fun start()"))
+        assertTrue(source.contains("if (engine != null) return"))
+        // Readiness is observable, because the answer arrives late.
+        assertTrue(source.contains("var status by mutableStateOf(Status.IDLE)"))
+        for (state in listOf("IDLE", "CHECKING", "READY", "NO_VOICE")) {
+            assertTrue(state, source.contains(state))
+        }
+    }
+
+    @Test
+    fun `a voice is actually chosen and checked, not merely found`() {
+        val source = File("src/main/java/com/katydid/app/SpokenVoice.kt").readText()
+        assertTrue(source.contains("SpokenAlerts.chooseVoice(candidates, language)"))
+        assertTrue(source.contains("tts.setVoice(match)"))
+        // And the result is checked rather than assumed.
+        assertTrue(source.contains("tts.voice?.name == wanted.name"))
+        assertTrue(source.contains("if (status != Status.READY) return"))
+        // Speech and focus share attributes, as navigation guidance.
+        assertTrue(source.contains("USAGE_ASSISTANCE_NAVIGATION_GUIDANCE"))
+        assertTrue(source.contains("tts.setAudioAttributes(attributes)"))
+        assertEquals(1, Regex("AudioAttributes\\.Builder\\(\\)").findAll(source).count())
+    }
+
+    @Test
+    fun `the manifest can see the engine, and asks for no new permission`() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android.intent.action.TTS_SERVICE"))
+        assertTrue(manifest.contains("<queries>"))
+        // The permission list is unchanged: twelve, same as vc85.
+        assertEquals(12, Regex("uses-permission").findAll(manifest).count())
+        assertTrue(!manifest.contains("RECORD_AUDIO"))
     }
 
     @Test
     fun `the voice is offline only, ducks, and is released`() {
         val source = File("src/main/java/com/katydid/app/SpokenVoice.kt").readText()
-        // Offline only: a voice needing the network is refused.
-        assertTrue(source.contains("!voice.isNetworkConnectionRequired"))
-        assertTrue(source.contains("KEY_FEATURE_NETWORK_SYNTHESIS !in voice.features"))
+        // Offline only: a voice needing the network is marked and then refused
+        // by chooseVoice, rather than merely counted as existing.
+        assertTrue(source.contains("voice.isNetworkConnectionRequired ||"))
+        assertTrue(source.contains("KEY_FEATURE_NETWORK_SYNTHESIS in voice.features"))
+        assertTrue(source.contains("KEY_FEATURE_NOT_INSTALLED in voice.features"))
         // Music drops rather than stops.
         assertTrue(source.contains("AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK"))
         assertTrue(source.contains("abandonAudioFocusRequest"))

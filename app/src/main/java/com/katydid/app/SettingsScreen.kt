@@ -170,19 +170,29 @@ fun SettingsScreen(
                 Note(SpokenAlerts.EXPLANATION)
                 Spacer(Modifier.height(8.dp))
                 Card {
-                    val hasVoice = voice?.hasOfflineVoice == true
-                    if (!hasVoice) {
-                        Text(
+                    // Three states, because the answer arrives after the
+                    // screen is drawn: looking, found, or none to be had.
+                    when (voice?.status) {
+                        null, SpokenVoice.Status.IDLE, SpokenVoice.Status.CHECKING -> Text(
+                            text = SpokenAlerts.CHECKING,
+                            color = KatydidColors.TextFaint,
+                            fontFamily = Inter,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+
+                        SpokenVoice.Status.NO_VOICE -> Text(
                             text = SpokenAlerts.NO_VOICE,
                             color = KatydidColors.TextFaint,
                             fontFamily = Inter,
                             fontSize = 11.5.sp,
                             lineHeight = 16.sp,
                         )
-                    } else {
+
+                        SpokenVoice.Status.READY -> {
                         SwitchRow(
                             title = SpokenAlerts.TITLE,
-                            line = "Said once, after the buzz, in the voice this phone already has.",
+                            line = SpokenAlerts.QUIET_WHEN,
                             checked = settings.speakAlerts,
                             onChange = { settings.updateSpeakAlerts(it) },
                         )
@@ -199,6 +209,7 @@ fun SettingsScreen(
                                 label = SpokenAlerts.TEST_BUTTON,
                                 onClick = { voice?.say(SpokenAlerts.testLine) },
                             )
+                        }
                         }
                     }
                 }

@@ -946,6 +946,14 @@ fun KatydidScreen() {
     val voice = remember { SpokenVoice(context) }
     var lastSpokenMs by remember { mutableStateOf<Long?>(null) }
     DisposableEffect(Unit) { onDispose { voice.release() } }
+
+    // Started only when something actually wants a voice: the switch being on,
+    // or Settings being open so the switch can be offered honestly. Spinning
+    // up a speech engine at every launch for a feature nobody turned on is
+    // work the phone should not be doing.
+    LaunchedEffect(settings.speakAlerts, view) {
+        if (settings.speakAlerts || view == MainView.SETTINGS) voice.start()
+    }
     val previousLevel = remember { mutableStateOf(AlertLevel.UNKNOWN) }
     LaunchedEffect(banner.level) {
         val before = previousLevel.value
