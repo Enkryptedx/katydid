@@ -355,6 +355,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", action="append", choices=sorted(cam.REGIONS),
                         help="Harvest one region (repeatable).")
+    parser.add_argument("--bbox", action="append", metavar="S,W,N,E",
+                        help="Harvest one bounding box (repeatable). Used for "
+                             "the per-state verification counts, and to prove "
+                             "the pipeline on a small area before committing "
+                             "to a national run.")
+    parser.add_argument("--step", type=float, default=None,
+                        help="Tile size in degrees for --bbox (default 1.0).")
     parser.add_argument("--no-cache", action="store_true",
                         help="Ignore the tile cache and re-query everything.")
     parser.add_argument("--out", default=OUT_PATH)
@@ -363,21 +370,29 @@ def main() -> int:
     check_disk()
     cam.log(f"disk: {free_gb():.1f} GB free (floor {MIN_FREE_GB} GB)")
 
-    regions = args.region or [r for r in cam.REGION_ORDER if r == "conus"] + [
-        r for r in cam.REGION_ORDER if r not in ("conus",)
-    ]
-    # The brief is the 50 states + DC, so the territories are not harvested by
-    # default; they are reachable with --region if that ever changes.
-    regions = [r for r in regions if r in ("conus", "alaska", "aleutians", "hawaii")]
+    # Build the tile list from either explicit boxes or the named regions.
+    work: list = []
+    if args.bbox:
+        step = args.step or 1.0
+        for raw_box in args.bbox:
+            south, west, north, east = (float(v) for v in raw_box.split(","))
+            work.append((raw_box, cam.tiles_for((south, west, north, east, step))))
+    else:
+        regions = args.region or list(cam.REGION_ORDER)
+        # The brief is the 50 states + DC, so the territories are not harvested
+        # by default; they stay reachable with --region if that ever changes.
+        regions = [r for r in regions
+                   if r in ("conus", "alaska", "aleutians", "hawaii")]
+        for region in regions:
+            work.append((region, cam.tiles_for(cam.REGIONS[region])))
 
     cam.probe_endpoints()
 
     stats = {"queried": 0, "cached": 0, "failed": 0, "failed_tiles": [],
              "deduped": 0, "excluded": {}}
     raw: list = []
-    for region in regions:
-        tiles = cam.tiles_for(cam.REGIONS[region])
-        cam.log(f"{region}: {len(tiles)} tiles")
+    for label, tiles in work:
+        cam.log(f"{label}: {len(tiles)} tiles")
         for south, west, north, east in tiles:
             for element in harvest_tile(south, west, north, east, 0,
                                         not args.no_cache, stats):
