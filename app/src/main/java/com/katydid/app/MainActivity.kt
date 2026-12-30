@@ -941,6 +941,11 @@ fun KatydidScreen() {
     // Haptics on escalation only. Effects do not subscribe to snapshot reads,
     // so holding the previous level in state here cannot loop recomposition.
     val vibrator = remember { Haptics.vibratorOf(context) }
+
+    // The phone's own voice. Created once, released when the screen goes.
+    val voice = remember { SpokenVoice(context) }
+    var lastSpokenMs by remember { mutableStateOf<Long?>(null) }
+    DisposableEffect(Unit) { onDispose { voice.release() } }
     val previousLevel = remember { mutableStateOf(AlertLevel.UNKNOWN) }
     LaunchedEffect(banner.level) {
         val before = previousLevel.value
@@ -1032,7 +1037,22 @@ fun KatydidScreen() {
                 val landing = radioAlerts.values.mapNotNull {
                     BuzzPatterns.forCategory(it.match?.category)
                 } + BuzzPatterns.forCategory(device.match?.category)
-                Haptics.play(vibrator, BuzzPatterns.mostSerious(landing))
+                val spoken = BuzzPatterns.mostSerious(landing)
+                Haptics.play(vibrator, spoken)
+                val saidAt = SystemClock.elapsedRealtime()
+                if (SpokenAlerts.maySpeak(
+                        enabled = settings.speakAlerts,
+                        hasOfflineVoice = voice.hasOfflineVoice,
+                        silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                        locateOpen = locateTarget != null,
+                        buzzed = true,
+                        nowMs = saidAt,
+                        lastSpokenMs = lastSpokenMs,
+                    )
+                ) {
+                    SpokenAlerts.lineFor(spoken)?.let { voice.say(it) }
+                    lastSpokenMs = saidAt
+                }
             }
             // The Map needs to say WHAT was found, not just vibrate - and
             // every active alert is kept, so a later one cannot evict an
@@ -1212,6 +1232,19 @@ fun KatydidScreen() {
             val louder = alertSubjects.mapNotNull { BuzzPatterns.forCategory(it.match?.category) }
             val chosen = BuzzPatterns.mostSerious(louder + BuzzPattern.SEVERAL_CLUES)
             Haptics.play(vibrator, chosen)
+            if (SpokenAlerts.maySpeak(
+                    enabled = settings.speakAlerts,
+                    hasOfflineVoice = voice.hasOfflineVoice,
+                    silentOrDoNotDisturb = voice.silentOrDoNotDisturb(),
+                    locateOpen = locateTarget != null,
+                    buzzed = true,
+                    nowMs = now,
+                    lastSpokenMs = lastSpokenMs,
+                )
+            ) {
+                SpokenAlerts.lineFor(chosen)?.let { voice.say(it) }
+                lastSpokenMs = now
+            }
         }
         clueMemory = verdict.memory
         policeVehicle = verdict
@@ -1927,6 +1960,7 @@ fun KatydidScreen() {
                 SettingsScreen(
                     settings = settings,
                     offlineFacts = offlineFacts,
+                    voice = voice,
                     onFix = { fix ->
                         when (fix) {
                             OfflineReady.Fix.UPDATE_CAMERAS -> dataset.ensureReady(scope, force = true)

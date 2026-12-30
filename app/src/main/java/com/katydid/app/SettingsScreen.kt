@@ -115,6 +115,8 @@ fun SettingsScreen(
     onOpenSettings: () -> Unit = {},
     /** Read from real files a moment ago; null while they are still being read. */
     offlineFacts: OfflineReady.Facts? = null,
+    /** The phone's own voice, for the switch and the test button. */
+    voice: SpokenVoice? = null,
     onFix: (OfflineReady.Fix) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -162,6 +164,47 @@ fun SettingsScreen(
                 .fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
+            // ---- Speak alerts ----
+            item {
+                SectionTitle(SpokenAlerts.TITLE)
+                Note(SpokenAlerts.EXPLANATION)
+                Spacer(Modifier.height(8.dp))
+                Card {
+                    val hasVoice = voice?.hasOfflineVoice == true
+                    if (!hasVoice) {
+                        Text(
+                            text = SpokenAlerts.NO_VOICE,
+                            color = KatydidColors.TextFaint,
+                            fontFamily = Inter,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                    } else {
+                        SwitchRow(
+                            title = SpokenAlerts.TITLE,
+                            line = "Said once, after the buzz, in the voice this phone already has.",
+                            checked = settings.speakAlerts,
+                            onChange = { settings.updateSpeakAlerts(it) },
+                        )
+                        Divider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = SpokenAlerts.testLine,
+                                color = KatydidColors.TextFaint,
+                                fontFamily = Inter,
+                                fontSize = 11.5.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            KatydidGhostButton(
+                                label = SpokenAlerts.TEST_BUTTON,
+                                onClick = { voice?.say(SpokenAlerts.testLine) },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+
             // ---- Feel each one ----
             item {
                 SectionTitle(BuzzPatterns.FEEL_TITLE)

@@ -45,6 +45,9 @@ object Settings {
     const val KEY_METRIC = "metric_units"
     const val KEY_HEADING_UP = "map_heading_up"
 
+    /** Whether Katydid may say alerts out loud. Off unless asked for. */
+    const val KEY_SPEAK_ALERTS = "speak_alerts"
+
     /** Whether the first-start state-map offer has ever been shown. */
     const val KEY_STATE_OFFER_ASKED = "state_offer_asked"
 
@@ -68,6 +71,7 @@ object Settings {
     fun mapStyleNew(context: Context): Boolean = prefs(context).getBoolean(KEY_MAP_STYLE_NEW, DEFAULT_MAP_STYLE_NEW)
     fun metric(context: Context): Boolean = prefs(context).getBoolean(KEY_METRIC, DEFAULT_METRIC)
     fun headingUp(context: Context): Boolean = prefs(context).getBoolean(KEY_HEADING_UP, DEFAULT_HEADING_UP)
+    fun speakAlerts(context: Context): Boolean = prefs(context).getBoolean(KEY_SPEAK_ALERTS, false)
     fun stateOfferAsked(context: Context): Boolean = prefs(context).getBoolean(KEY_STATE_OFFER_ASKED, false)
 
     fun set(context: Context, key: String, value: Boolean) {
@@ -148,6 +152,8 @@ class SettingsState internal constructor(private val context: Context) {
         private set
     var headingUp by mutableStateOf(Settings.headingUp(context))
         private set
+    var speakAlerts by mutableStateOf(Settings.speakAlerts(context))
+        private set
     var stateOfferAsked by mutableStateOf(Settings.stateOfferAsked(context))
         private set
 
@@ -156,6 +162,7 @@ class SettingsState internal constructor(private val context: Context) {
     fun updateMapStyleNew(v: Boolean) { mapStyleNew = v; Settings.set(context, Settings.KEY_MAP_STYLE_NEW, v) }
     fun updateMetric(v: Boolean) { metric = v; Settings.set(context, Settings.KEY_METRIC, v) }
     fun updateHeadingUp(v: Boolean) { headingUp = v; Settings.set(context, Settings.KEY_HEADING_UP, v) }
+    fun updateSpeakAlerts(v: Boolean) { speakAlerts = v; Settings.set(context, Settings.KEY_SPEAK_ALERTS, v) }
 
     /** Marked the moment the offer is shown, so "Not now" is never asked twice. */
     fun markStateOfferAsked() {
