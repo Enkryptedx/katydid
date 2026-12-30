@@ -1,206 +1,267 @@
 package com.katydid.app
 
 /**
- * Several weak clues that, together, suggest one police vehicle.
+ * Several clues that, together, suggest one police vehicle.
  *
  * A vehicle router on its own is a router: ambulances, buses, delivery vans
  * and stores run the same hardware. A public-safety radio on its own is a
- * radio, carried by utilities and cab fleets as well as police. But a router
- * AND a radio from two different makers, heard within a minute of each other,
- * is a different proposition - and saying so once is more useful than listing
- * two shrugs.
+ * radio, carried by utilities and cab fleets as well as police. Two of them
+ * together, from different companies, is a different proposition - and
+ * saying so once is more useful than listing two shrugs.
  *
- * Every rule lives here, with the clock passed in, so all of it is tested
+ * Every rule lives here with the clock passed in, so all of it is tested
  * without a phone, a radio or a scan.
  *
- * What this is careful about:
+ * ## What an episode is
  *
- *  * **One minute.** Clues further apart than that are two separate things.
- *  * **Two different sources.** The same device heard twice is one clue, and
- *    so is two devices from the same maker - a patrol car with two Sierra
- *    Wireless modems is not corroboration. Peplink and Pepwave are one maker.
- *  * **One buzz.** The phone vibrates once for an episode, never again while
- *    it lasts, and not at all if a body camera already buzzed - that warning
- *    is louder and has been given.
- *  * **Nothing that sits still.** Two weak clues parked outside a police
- *    station are the station, not a vehicle. After [STATIONARY_AFTER_MS] of
- *    the same pair, the banner stays and the buzzing stops.
- *  * **Only gear that means something.** A mapped camera, a home camera, a
- *    tracker or a drone is never a clue, however close it is.
+ * An episode is **everything around you**, not one pair of devices. The
+ * first version tied an episode to the exact pair that happened to be heard
+ * first; with four devices parked nearby the pair kept swapping and a
+ * twenty-minute simulation buzzed 222 times. An episode now ends only after
+ * [EPISODE_ENDS_AFTER_MS] with no valid combination at all, so devices
+ * joining and leaving - or a patchy signal dropping one for a few seconds -
+ * change the list on screen and nothing else.
+ *
+ * ## What counts as corroboration
+ *
+ * Only gear that actually says "police vehicle":
+ *
+ *  * a router and a radio;
+ *  * a router or a radio, with a body or in-car camera, a holster sensor, or
+ *    an ELSAG plate reader;
+ *  * a radio with speed radar.
+ *
+ * Deliberately **not** clues, because the obvious counter-example is
+ * ordinary: a bus has a router and bus video; a camera trailer has a router
+ * inside it; a bank has a fingerprint scanner and a router; a toll booth has
+ * a plate reader; a roadside speed sign is radar beside nothing. Speed radar
+ * with a router alone is therefore not enough - that is a speed sign on a
+ * pole with a modem in it.
  */
 object PoliceVehicleClues {
 
     const val HEADLINE = "Possible police vehicle nearby"
 
+    /** Said under the clue list, every time. */
+    const val COULD_ALSO_BE =
+        "Could also be an ambulance, a fire truck or a business using the same gear."
+
     /** Two clues further apart than this are two separate things. */
     const val WINDOW_MS = 60_000L
 
-    /** After this long on the same pair, the banner stays but the buzzing stops. */
-    const val STATIONARY_AFTER_MS = 5 * 60_000L
+    /** An episode ends only after this long with no valid combination at all. */
+    const val EPISODE_ENDS_AFTER_MS = 10 * 60_000L
+
+    /** Two buzzes that rest only on weak clues are at least this far apart. */
+    const val WEAK_BUZZ_GAP_MS = 30 * 60_000L
+
+    /** The maker of the only plate reader that corroborates a vehicle. */
+    const val ELSAG_MAKER = "Selex ES"
 
     /**
      * One thing heard, reduced to what the rules need.
      *
-     * @param deviceKey identifies the device itself, so one device heard
-     *   repeatedly is still one clue.
-     * @param maker the registered maker, already normalised by [sameMaker].
-     * @param weak true when this clue on its own would be listed, not alerted.
+     * @param maker the registered maker, carried on the match rather than
+     *   read out of its label - see [SignatureMatch.maker].
      */
     data class Clue(
         val deviceKey: String,
-        val maker: String,
+        val maker: String?,
         val category: SignatureCategory,
         val label: String,
         val seenAtMs: Long,
         val weak: Boolean,
     )
 
-    /** What the screen remembers between looks. */
+    /**
+     * What the screen remembers between looks.
+     *
+     * Kept through dropouts and across a rebuild of the screen: losing it is
+     * what let a patchy signal buzz again.
+     */
     data class Memory(
-        /** When this episode first buzzed, if it has. */
+        /** The last time a valid combination was present. */
+        val lastValidMs: Long? = null,
+        /** When the current episode buzzed, if it has. */
         val buzzedAtMs: Long? = null,
-        /** The pair that buzzed, so a different pair is a new episode. */
-        val pairKey: String? = null,
-        /** When the current pair was first seen, for the stationary rule. */
-        val pairSinceMs: Long? = null,
+        /** When a weak-only combination last buzzed, for [WEAK_BUZZ_GAP_MS]. */
+        val lastWeakBuzzMs: Long? = null,
     )
 
     data class Verdict(
         val show: Boolean,
         val headline: String = HEADLINE,
-        /** The clue labels, in the order they were heard. */
+        /** Clue labels, strongest first - never in the order they were heard. */
         val clues: List<String> = emptyList(),
+        val alsoCouldBe: String = COULD_ALSO_BE,
         val buzz: Boolean = false,
         val memory: Memory = Memory(),
     )
 
-    /**
-     * Families that can corroborate a vehicle. A mapped camera, a home
-     * camera, a tracker and a drone are deliberately absent: none of them
-     * says anything about a vehicle, and a tracker beside a router would
-     * otherwise read as police when it is a set of keys.
-     */
-    private val CLUE_FAMILIES = setOf(
-        SignatureCategory.VEHICLE_ROUTER,
-        SignatureCategory.PUBLIC_SAFETY,
-        SignatureCategory.BODY_CAMERA,
-        SignatureCategory.HOLSTER_SENSOR,
-        SignatureCategory.SPEED_RADAR,
-        SignatureCategory.PLATE_READER,
-        SignatureCategory.GUNSHOT_SENSOR,
-        SignatureCategory.SURVEILLANCE_TRAILER,
-        SignatureCategory.FINGERPRINT_SCANNER,
-        SignatureCategory.FLEET_VIDEO,
-    )
-
-    /** One of these must be present: they are what says "vehicle". */
+    /** What says "vehicle" on its own. */
     private val ANCHORS = setOf(
         SignatureCategory.VEHICLE_ROUTER,
         SignatureCategory.PUBLIC_SAFETY,
     )
 
-    /** Never a clue, whatever else is heard with it. */
+    /** Corroborates either anchor. */
+    private val CORROBORATES_ANY_ANCHOR = setOf(
+        SignatureCategory.BODY_CAMERA,
+        SignatureCategory.HOLSTER_SENSOR,
+    )
+
+    /**
+     * Families that never corroborate anything, listed so the reason is
+     * readable rather than implied by absence.
+     */
     val NEVER_A_CLUE = setOf(
         SignatureCategory.HOME_CAMERA,
         SignatureCategory.TRACKER,
         SignatureCategory.DRONE_MAKER,
         SignatureCategory.DRONE_REMOTE_ID,
+        // A bus has router and video. A trailer has a router inside it. A
+        // bank has a fingerprint scanner and a router. None is a police car.
+        SignatureCategory.FLEET_VIDEO,
+        SignatureCategory.GUNSHOT_SENSOR,
+        SignatureCategory.SURVEILLANCE_TRAILER,
+        SignatureCategory.FINGERPRINT_SCANNER,
     )
 
-    /**
-     * Whether two makers are really the same company.
-     *
-     * Peplink sells its routers as Pepwave, and registered blocks under both
-     * names; two of its boxes are one maker, not corroboration.
-     */
-    fun sameMaker(a: String, b: String): Boolean = normaliseMaker(a) == normaliseMaker(b)
+    /** Peplink sells its routers as Pepwave; two of its boxes are one maker. */
+    fun sameMaker(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return false
+        return normaliseMaker(a) == normaliseMaker(b)
+    }
 
     private fun normaliseMaker(maker: String): String {
         val lower = maker.lowercase().trim()
+        return if (lower.startsWith("peplink") || lower.startsWith("pepwave")) "peplink" else lower
+    }
+
+    /** An ELSAG reader is the one plate reader that corroborates. */
+    private fun isElsag(clue: Clue): Boolean =
+        clue.category == SignatureCategory.PLATE_READER &&
+            clue.maker?.contains(ELSAG_MAKER, ignoreCase = true) == true
+
+    /** Could this clue ever take part? */
+    private fun eligible(clue: Clue): Boolean = when {
+        clue.category in NEVER_A_CLUE -> false
+        clue.category in ANCHORS -> true
+        clue.category in CORROBORATES_ANY_ANCHOR -> true
+        clue.category == SignatureCategory.SPEED_RADAR -> true
+        isElsag(clue) -> true
+        else -> false
+    }
+
+    /** Does this pair actually say "police vehicle"? */
+    private fun validPair(a: Clue, b: Clue): Boolean {
+        val categories = setOf(a.category, b.category)
+        val hasRouter = SignatureCategory.VEHICLE_ROUTER in categories
+        val hasRadio = SignatureCategory.PUBLIC_SAFETY in categories
+        val elsag = isElsag(a) || isElsag(b)
         return when {
-            lower.startsWith("peplink") || lower.startsWith("pepwave") -> "peplink"
-            else -> lower
+            hasRouter && hasRadio -> true
+            // Radar beside a radio is a patrol car; radar beside a router
+            // alone is a speed sign with a modem in it.
+            SignatureCategory.SPEED_RADAR in categories -> hasRadio
+            (hasRouter || hasRadio) && categories.any { it in CORROBORATES_ANY_ANCHOR } -> true
+            (hasRouter || hasRadio) && elsag -> true
+            else -> false
         }
     }
 
-    /**
-     * The maker out of a card label: "Possible vehicle router (Sierra
-     * Wireless)" is Sierra Wireless.
-     *
-     * Labels without a maker in brackets fall back to the whole label, which
-     * still de-duplicates a device against itself.
-     */
-    fun makerOf(label: String): String {
-        val open = label.lastIndexOf('(')
-        val close = label.lastIndexOf(')')
-        return if (open in 0 until close) label.substring(open + 1, close).trim() else label.trim()
+    /** Strongest first: families that alert, then by tier, then by name. */
+    private fun strength(clue: Clue): Int {
+        var score = 0
+        if (clue.category.alerts) score += 100
+        if (!clue.weak) score += 10
+        if (isElsag(clue)) score += 5
+        return score
     }
 
-    /**
-     * @param heard every clue-worthy thing heard recently, in any order.
-     * @param nowMs the clock, passed in.
-     * @param bodyCameraBuzzed true when a body camera has already buzzed for
-     *   this episode: the banner still updates, but nothing buzzes again.
-     * @param memory what the last call returned.
-     */
     fun evaluate(
         heard: List<Clue>,
         nowMs: Long,
         bodyCameraBuzzed: Boolean,
         memory: Memory = Memory(),
     ): Verdict {
-        // Only gear that means something, and only while it is still recent.
-        val eligible = heard
-            .filter { it.category in CLUE_FAMILIES && it.category !in NEVER_A_CLUE }
-            .filter { nowMs - it.seenAtMs in 0..WINDOW_MS }
-            .sortedBy { it.seenAtMs }
+        // Still-recent clues that could take part at all.
+        val recent = heard
+            .filter { eligible(it) && nowMs - it.seenAtMs in 0..WINDOW_MS }
+            .sortedByDescending { strength(it) }
 
-        // One device is one clue, and one maker is one clue.
+        // One device is one clue, and one maker is one clue. Strongest first,
+        // so the survivor of a duplicate is the stronger one.
         val distinct = mutableListOf<Clue>()
-        for (clue in eligible) {
+        for (clue in recent) {
             val duplicate = distinct.any {
                 it.deviceKey == clue.deviceKey || sameMaker(it.maker, clue.maker)
             }
             if (!duplicate) distinct.add(clue)
         }
 
-        val anchor = distinct.firstOrNull { it.category in ANCHORS }
-            ?: return Verdict(show = false, memory = Memory())
-        val other = distinct.firstOrNull { it.category != anchor.category }
-            ?: return Verdict(show = false, memory = Memory())
-
-        // Both within a minute of EACH OTHER, not merely both recent.
-        if (kotlin.math.abs(anchor.seenAtMs - other.seenAtMs) > WINDOW_MS) {
-            return Verdict(show = false, memory = Memory())
+        // Any valid pair at all, preferring the strongest.
+        var pair: Pair<Clue, Clue>? = null
+        outer@ for (i in distinct.indices) {
+            for (j in i + 1 until distinct.size) {
+                val a = distinct[i]
+                val b = distinct[j]
+                if (kotlin.math.abs(a.seenAtMs - b.seenAtMs) > WINDOW_MS) continue
+                if (validPair(a, b)) {
+                    pair = a to b
+                    break@outer
+                }
+            }
         }
 
-        val pair = listOf(anchor, other).sortedBy { it.deviceKey }
-        val pairKey = pair.joinToString("|") { it.deviceKey }
-        val sincePair = if (memory.pairKey == pairKey) memory.pairSinceMs ?: nowMs else nowMs
-        val sameEpisode = memory.pairKey == pairKey
-
-        val stationary = sameEpisode && nowMs - sincePair >= STATIONARY_AFTER_MS
-        val bothWeak = pair.all { it.weak }
-
-        val buzz = when {
-            // The louder warning has already been given.
-            bodyCameraBuzzed -> false
-            // Already buzzed for this pair.
-            sameEpisode && memory.buzzedAtMs != null -> false
-            // Two weak clues that have not moved are furniture, not a vehicle.
-            stationary && bothWeak -> false
-            else -> true
+        if (pair == null) {
+            // Nothing valid right now. The episode is NOT forgotten: a patchy
+            // signal must not be able to buzz again, so memory is kept until
+            // the episode times out.
+            val expired = memory.lastValidMs == null ||
+                nowMs - memory.lastValidMs > EPISODE_ENDS_AFTER_MS
+            return Verdict(
+                show = false,
+                memory = if (expired) {
+                    Memory(lastValidMs = null, buzzedAtMs = null, lastWeakBuzzMs = memory.lastWeakBuzzMs)
+                } else {
+                    memory
+                },
+            )
         }
+
+        val sameEpisode = memory.lastValidMs != null &&
+            nowMs - memory.lastValidMs <= EPISODE_ENDS_AFTER_MS
+        val buzzedThisEpisode = sameEpisode && memory.buzzedAtMs != null
+
+        // Everything on screen, not only the pair that justified it.
+        val shown = distinct.filter { clue ->
+            clue.category in ANCHORS ||
+                clue.category in CORROBORATES_ANY_ANCHOR ||
+                isElsag(clue) ||
+                (clue.category == SignatureCategory.SPEED_RADAR &&
+                    distinct.any { it.category == SignatureCategory.PUBLIC_SAFETY })
+        }
+        val weakOnly = shown.all { it.weak }
+        val weakGateOpen = !weakOnly || memory.lastWeakBuzzMs == null ||
+            nowMs - memory.lastWeakBuzzMs >= WEAK_BUZZ_GAP_MS
+
+        val buzz = !bodyCameraBuzzed && !buzzedThisEpisode && weakGateOpen
 
         return Verdict(
             show = true,
             headline = HEADLINE,
-            clues = pair.sortedBy { it.seenAtMs }.map { it.label },
+            clues = shown.map { it.label },
+            alsoCouldBe = COULD_ALSO_BE,
             buzz = buzz,
             memory = Memory(
-                buzzedAtMs = if (buzz) nowMs else memory.buzzedAtMs.takeIf { sameEpisode },
-                pairKey = pairKey,
-                pairSinceMs = sincePair,
+                lastValidMs = nowMs,
+                buzzedAtMs = when {
+                    buzz -> nowMs
+                    sameEpisode -> memory.buzzedAtMs
+                    else -> null
+                },
+                lastWeakBuzzMs = if (buzz && weakOnly) nowMs else memory.lastWeakBuzzMs,
             ),
         )
     }

@@ -116,6 +116,16 @@ data class SignatureMatch(
      * knows what the match actually rests on.
      */
     val tier: ConfidenceTier = ConfidenceTier.MODERATE,
+    /**
+     * The registered maker, carried rather than read back out of [label].
+     *
+     * Several labels have no maker in them: Motorola Solutions and Harris
+     * WiFi gear both read "Public-safety vendor gear". Parsing the brackets
+     * gave those two different companies the same name, which let them
+     * corroborate each other. Null where no one company owns the match, such
+     * as a name typed by whoever set the device up.
+     */
+    val maker: String? = null,
 ) {
     /**
      * Whether this match may raise the radio alert.

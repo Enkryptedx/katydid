@@ -184,6 +184,7 @@ object Signatures {
                     surveillance = true,
                     category = SignatureCategory.BODY_CAMERA,
                     tier = ConfidenceTier.STRONG,
+                    maker = registrant,
                 ),
             )
         }
@@ -206,6 +207,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.HOLSTER_SENSOR,
                     tier = ConfidenceTier.STRONG,
+                    maker = registrant,
                 ),
             )
         }
@@ -226,6 +228,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.PUBLIC_SAFETY,
                     tier = ConfidenceTier.WEAK,
+                    maker = registrant,
                 ),
             )
         }
@@ -244,6 +247,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.PUBLIC_SAFETY,
                     tier = ConfidenceTier.WEAK,
+                    maker = registrant,
                 ),
             )
         }
@@ -260,6 +264,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.MOBILE_PRINTER,
                     tier = ConfidenceTier.WEAK,
+                    maker = registrant,
                 ),
             )
         }
@@ -276,6 +281,7 @@ object Signatures {
                     surveillance = true,
                     category = SignatureCategory.RECORDING_GLASSES,
                     tier = ConfidenceTier.STRONG,
+                    maker = registrant,
                 ),
             )
         }
@@ -290,6 +296,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.RECORDING_GLASSES,
                     tier = ConfidenceTier.MODERATE,
+                    maker = registrant,
                 ),
             )
         }
@@ -304,6 +311,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.RECORDING_GLASSES,
                     tier = ConfidenceTier.MODERATE,
+                    maker = registrant,
                 ),
             )
         }
@@ -321,6 +329,7 @@ object Signatures {
                     bestEffort = true,
                     category = SignatureCategory.HOME_CAMERA,
                     tier = ConfidenceTier.WEAK,
+                    maker = registrant,
                 ),
             )
         }
@@ -500,6 +509,7 @@ object Signatures {
                 bestEffort = true,
                 category = SignatureCategory.PLATE_READER,
                 tier = ConfidenceTier.WEAK,
+                maker = "Flock Safety",
             )
         }
         if (record != null) {
@@ -915,6 +925,7 @@ object Signatures {
                         bestEffort = true,
                         category = category,
                         tier = tier,
+                        maker = vendor,
                     ),
                 )
             }
@@ -1245,6 +1256,7 @@ object Signatures {
                 bestEffort = true,
                 category = SignatureCategory.PLATE_READER,
                 tier = ConfidenceTier.WEAK,
+                maker = "Flock Safety",
             )
         }
 

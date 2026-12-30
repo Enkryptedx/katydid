@@ -145,7 +145,7 @@ internal fun policeVehicleClues(
     if (device.isTest) return@mapNotNull null
     PoliceVehicleClues.Clue(
         deviceKey = device.key,
-        maker = PoliceVehicleClues.makerOf(match.label),
+        maker = match.maker,
         category = category,
         label = match.label,
         seenAtMs = device.lastSeenElapsed,
