@@ -61,7 +61,7 @@ class PoliceVehicleHookupTest {
 
         val clues = candidates(listOf(router, radio))
         assertEquals(2, clues.size)
-        val verdict = PoliceVehicleClues.evaluate(clues, now, bodyCameraBuzzed = false)
+        val verdict = PoliceVehicleClues.evaluate(clues, now, strongClueBuzzed = false)
         assertTrue("the banner must appear", verdict.show)
         assertTrue(verdict.buzz)
         assertEquals(2, verdict.clues.size)
@@ -71,7 +71,7 @@ class PoliceVehicleHookupTest {
     fun `a router on its own shows nothing and buzzes nothing`() {
         val clues = candidates(listOf(wifiDevice("r", sierra)))
         assertEquals(1, clues.size)
-        val verdict = PoliceVehicleClues.evaluate(clues, now, bodyCameraBuzzed = false)
+        val verdict = PoliceVehicleClues.evaluate(clues, now, strongClueBuzzed = false)
         assertFalse(verdict.show)
         assertFalse(verdict.buzz)
         assertTrue(verdict.clues.isEmpty())
@@ -81,7 +81,7 @@ class PoliceVehicleHookupTest {
     fun `a router and bus video is not a police car`() {
         val clues = candidates(listOf(wifiDevice("r", sierra), wifiDevice("v", safetyVision)))
         assertEquals(2, clues.size)
-        assertFalse(PoliceVehicleClues.evaluate(clues, now, bodyCameraBuzzed = false).show)
+        assertFalse(PoliceVehicleClues.evaluate(clues, now, strongClueBuzzed = false).show)
     }
 
     @Test
@@ -145,7 +145,7 @@ class PoliceVehicleHookupTest {
         )
         // While the camera is here it buzzes, and this one does not.
         val withCamera = PoliceVehicleClues.evaluate(
-            candidates(listOf(router, radio, camera)), now, bodyCameraBuzzed = true,
+            candidates(listOf(router, radio, camera)), now, strongClueBuzzed = true,
         )
         assertTrue(withCamera.show)
         assertFalse("the camera's own warning is the louder one", withCamera.buzz)
@@ -153,23 +153,62 @@ class PoliceVehicleHookupTest {
         val after = now + 8_000
         val afterCamera = PoliceVehicleClues.evaluate(
             candidates(listOf(wifiDevice("r", sierra, after), wifiDevice("p", motorola, after))),
-            after, bodyCameraBuzzed = false, memory = withCamera.memory,
+            after, strongClueBuzzed = false, memory = withCamera.memory,
         )
         assertTrue(afterCamera.show)
         assertFalse("must not buzz when the camera leaves", afterCamera.buzz)
     }
 
     @Test
+    fun `a holster sensor buzzing for itself silences this episode too`() {
+        val router = wifiDevice("r", sierra)
+        val radio = wifiDevice("p", motorola)
+        val holster = DetectedDevice(
+            key = "h", kind = RadioKind.BLUETOOTH, shortId = "holster", name = null,
+            rssi = -58, channel = null,
+            match = SignatureMatch(
+                label = SignatureCategory.HOLSTER_SENSOR.label,
+                evidence = "Bluetooth company ID 0x025F",
+                surveillance = true,
+                category = SignatureCategory.HOLSTER_SENSOR,
+                tier = ConfidenceTier.STRONG,
+                maker = "Yardarm Technologies",
+            ),
+            lastSeenElapsed = now,
+        )
+        // The holster sensor is a family that buzzes for itself.
+        assertTrue(SignatureCategory.HOLSTER_SENSOR in PoliceVehicleClues.STRONG_CLUE_FAMILIES)
+        assertTrue(holster.match!!.mayAlert)
+
+        // It has just buzzed; the banner updates but must not buzz seconds later.
+        val withHolster = PoliceVehicleClues.evaluate(
+            candidates(listOf(router, radio, holster)), now, strongClueBuzzed = true,
+        )
+        assertTrue(withHolster.show)
+        assertFalse("two warnings for one thing", withHolster.buzz)
+
+        // And when the holster goes out of range, the router and radio left
+        // behind must not buzz either.
+        val after = now + 9_000
+        val afterHolster = PoliceVehicleClues.evaluate(
+            candidates(listOf(wifiDevice("r", sierra, after), wifiDevice("p", motorola, after))),
+            after, strongClueBuzzed = false, memory = withHolster.memory,
+        )
+        assertTrue(afterHolster.show)
+        assertFalse("must not buzz when the holster sensor leaves", afterHolster.buzz)
+    }
+
+    @Test
     fun `nothing buzzes while Locate is open`() {
         val clues = candidates(listOf(wifiDevice("r", sierra), wifiDevice("p", motorola)))
-        val open = PoliceVehicleClues.evaluate(clues, now, bodyCameraBuzzed = false, locateOpen = true)
+        val open = PoliceVehicleClues.evaluate(clues, now, strongClueBuzzed = false, locateOpen = true)
         assertTrue(open.show)
         assertFalse(open.buzz)
         // And closing Locate does not produce a late surprise.
         val after = now + 4_000
         val closed = PoliceVehicleClues.evaluate(
             candidates(listOf(wifiDevice("r", sierra, after), wifiDevice("p", motorola, after))),
-            after, bodyCameraBuzzed = false, memory = open.memory, locateOpen = false,
+            after, strongClueBuzzed = false, memory = open.memory, locateOpen = false,
         )
         assertTrue(closed.show)
         assertFalse(closed.buzz)

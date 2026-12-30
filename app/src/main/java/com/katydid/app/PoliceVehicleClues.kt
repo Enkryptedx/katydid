@@ -104,6 +104,18 @@ object PoliceVehicleClues {
         SignatureCategory.PUBLIC_SAFETY,
     )
 
+    /**
+     * Clue families loud enough to buzz for themselves.
+     *
+     * If one of these has already buzzed, this episode counts as buzzed: a
+     * holster sensor buzzing and then the several-clues banner buzzing
+     * seconds later is two warnings for one thing.
+     */
+    val STRONG_CLUE_FAMILIES = setOf(
+        SignatureCategory.BODY_CAMERA,
+        SignatureCategory.HOLSTER_SENSOR,
+    )
+
     /** Corroborates either anchor. */
     private val CORROBORATES_ANY_ANCHOR = setOf(
         SignatureCategory.BODY_CAMERA,
@@ -182,7 +194,11 @@ object PoliceVehicleClues {
     fun evaluate(
         heard: List<Clue>,
         nowMs: Long,
-        bodyCameraBuzzed: Boolean,
+        /**
+         * True when a clue that buzzes for itself - a body camera or a
+         * holster sensor - has already warned about this episode.
+         */
+        strongClueBuzzed: Boolean,
         memory: Memory = Memory(),
         /**
          * True while the Locate screen is open. No alert buzzes there, so
@@ -252,7 +268,7 @@ object PoliceVehicleClues {
         val weakGateOpen = !weakOnly || memory.lastWeakBuzzMs == null ||
             nowMs - memory.lastWeakBuzzMs >= WEAK_BUZZ_GAP_MS
 
-        val silenced = bodyCameraBuzzed || locateOpen
+        val silenced = strongClueBuzzed || locateOpen
         val buzz = !silenced && !buzzedThisEpisode && weakGateOpen
 
         return Verdict(
@@ -265,10 +281,11 @@ object PoliceVehicleClues {
                 lastValidMs = nowMs,
                 buzzedAtMs = when {
                     buzz -> nowMs
-                    // A body camera buzzing, or Locate being open, counts as
-                    // this episode having had its buzz. Without this the
-                    // phone buzzed again the moment the camera went out of
-                    // range and only the router and radio were left.
+                    // A strong clue buzzing for itself, or Locate being
+                    // open, counts as this episode having had its buzz.
+                    // Without this the phone buzzed again seconds after a
+                    // holster sensor, and again when a body camera went out
+                    // of range leaving only the router and radio.
                     silenced -> memory.buzzedAtMs ?: nowMs
                     sameEpisode -> memory.buzzedAtMs
                     else -> null

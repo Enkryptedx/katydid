@@ -1187,11 +1187,13 @@ fun KatydidScreen() {
         val verdict = PoliceVehicleClues.evaluate(
             heard = clueCandidates,
             nowMs = now,
-            // A body camera has its own, louder warning. If one is alerting,
-            // the banner still updates, nothing buzzes again, and the episode
-            // counts as buzzed so the camera leaving cannot buzz a second time.
-            bodyCameraBuzzed = alertSubjects.any {
-                it.match?.category == SignatureCategory.BODY_CAMERA
+            // A body camera or a holster sensor has its own, louder warning.
+            // While one is alerting the banner still updates, nothing buzzes
+            // again, and the episode counts as buzzed - so neither a holster
+            // sensor seconds earlier nor a camera going out of range can
+            // produce a second warning for the same thing.
+            strongClueBuzzed = alertSubjects.any {
+                it.match?.category in PoliceVehicleClues.STRONG_CLUE_FAMILIES
             },
             // No alert buzzes while Locate is open; nor does this one.
             locateOpen = locateTarget != null,
