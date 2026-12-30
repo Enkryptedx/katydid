@@ -1025,7 +1025,15 @@ fun KatydidScreen() {
         // detection itself is unaffected - the device is still flagged and
         // still listed, it just does not buzz over the hunt in progress.
         onSurveillanceDetected = { device ->
-            if (locateTarget == null) Haptics.pulseRadioDetection(vibrator)
+            // Each family has a buzz of its own, and when two land together
+            // only the more serious one plays - two buzzes at once is one
+            // confusing buzz.
+            if (locateTarget == null) {
+                val landing = radioAlerts.values.mapNotNull {
+                    BuzzPatterns.forCategory(it.match?.category)
+                } + BuzzPatterns.forCategory(device.match?.category)
+                Haptics.play(vibrator, BuzzPatterns.mostSerious(landing))
+            }
             // The Map needs to say WHAT was found, not just vibrate - and
             // every active alert is kept, so a later one cannot evict an
             // earlier, more serious one.
@@ -1199,7 +1207,12 @@ fun KatydidScreen() {
             locateOpen = locateTarget != null,
             memory = clueMemory,
         )
-        if (verdict.buzz) Haptics.pulseRadioDetection(vibrator)
+        if (verdict.buzz) {
+            // Its own buzz, and only if nothing more serious is buzzing too.
+            val louder = alertSubjects.mapNotNull { BuzzPatterns.forCategory(it.match?.category) }
+            val chosen = BuzzPatterns.mostSerious(louder + BuzzPattern.SEVERAL_CLUES)
+            Haptics.play(vibrator, chosen)
+        }
         clueMemory = verdict.memory
         policeVehicle = verdict
     }

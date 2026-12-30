@@ -118,6 +118,8 @@ fun SettingsScreen(
     onFix: (OfflineReady.Fix) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val buzzContext = androidx.compose.ui.platform.LocalContext.current
+    val buzzVibrator = androidx.compose.runtime.remember { Haptics.vibratorOf(buzzContext) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -160,6 +162,44 @@ fun SettingsScreen(
                 .fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
+            // ---- Feel each one ----
+            item {
+                SectionTitle(BuzzPatterns.FEEL_TITLE)
+                Note(BuzzPatterns.FEEL_SUBTITLE)
+                Spacer(Modifier.height(8.dp))
+                Card {
+                    BuzzPatterns.inOrder.forEachIndexed { index, pattern ->
+                        if (index > 0) Divider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = pattern.label,
+                                    color = KatydidColors.TextPrimary,
+                                    fontFamily = Inter,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                )
+                                Text(
+                                    text = pattern.pulseCount.toString() +
+                                        (if (pattern.pulseCount == 1) " buzz" else " buzzes"),
+                                    color = KatydidColors.TextFaint,
+                                    fontFamily = Inter,
+                                    fontSize = 11.5.sp,
+                                )
+                            }
+                            KatydidGhostButton(
+                                label = "Play",
+                                onClick = { Haptics.play(buzzVibrator, pattern) },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+
             // ---- Offline ready ----
             offlineFacts?.let { facts ->
                 item {

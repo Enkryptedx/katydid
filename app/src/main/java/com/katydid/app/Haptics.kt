@@ -65,6 +65,19 @@ object Haptics {
      * buzzing at every passing phone and pair of earbuds would train the user
      * to ignore the buzz that matters.
      */
+    /**
+     * Plays one [BuzzPattern], or nothing at all when there is none.
+     *
+     * Null means a family that is listed silently; passing it here is the
+     * normal case for weak gear, not an error.
+     */
+    fun play(vibrator: Vibrator?, pattern: BuzzPattern?) {
+        val device = vibrator ?: return
+        val shape = pattern ?: return
+        if (!device.hasVibrator()) return
+        fire(device, shape.timings, shape.amplitudes)
+    }
+
     fun pulseRadioDetection(vibrator: Vibrator?) {
         val device = vibrator ?: return
         if (!device.hasVibrator()) return
