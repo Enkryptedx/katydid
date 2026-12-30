@@ -1126,6 +1126,20 @@ fun KatydidScreen() {
         )
     }
 
+    // Clues come from EVERY matched device on both radios, not from the
+    // alert list: every anchor a valid combination needs has alerts = false,
+    // so reading the alert list meant no router or radio could ever get in
+    // and the banner could never appear.
+    val clueCandidates = remember(radio.bluetooth, radio.wifi, enabledCategories, myDevices.revision) {
+        policeVehicleCandidates(
+            bluetooth = radio.bluetooth,
+            wifi = radio.wifi,
+            enabledCategories = enabledCategories,
+            suppressed = { key -> myDevices.isSuppressed(key) },
+        )
+    }
+
+
     // One second, so "heard 4s ago" is true when it says it. The 5 s clock the
     // stale-fix check uses is too coarse for a 30 s banner, and this one only
     // runs while an alert is actually being held.
@@ -1134,8 +1148,10 @@ fun KatydidScreen() {
     // heard without ever having buzzed leaves radioAlerts empty, and keying
     // on that map left the age line frozen and the banner unable to expire.
     var radioAlertTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(alertSubjects.isNotEmpty()) {
-        if (alertSubjects.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(alertSubjects.isNotEmpty() || clueCandidates.isNotEmpty()) {
+        // Quiet gear keeps this running too: the several-clues banner has to
+        // update and expire even when nothing in range may alert.
+        if (alertSubjects.isEmpty() && clueCandidates.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(1_000L)
             radioAlertTick++
@@ -1166,16 +1182,19 @@ fun KatydidScreen() {
     }
 
     // One buzz per episode, decided entirely by PoliceVehicleClues.
-    LaunchedEffect(alertSubjects, radioAlertTick) {
+    LaunchedEffect(clueCandidates, alertSubjects, radioAlertTick) {
         val now = SystemClock.elapsedRealtime()
         val verdict = PoliceVehicleClues.evaluate(
-            heard = policeVehicleClues(alertSubjects, now),
+            heard = clueCandidates,
             nowMs = now,
             // A body camera has its own, louder warning. If one is alerting,
-            // the banner still updates but nothing buzzes again.
+            // the banner still updates, nothing buzzes again, and the episode
+            // counts as buzzed so the camera leaving cannot buzz a second time.
             bodyCameraBuzzed = alertSubjects.any {
                 it.match?.category == SignatureCategory.BODY_CAMERA
             },
+            // No alert buzzes while Locate is open; nor does this one.
+            locateOpen = locateTarget != null,
             memory = clueMemory,
         )
         if (verdict.buzz) Haptics.pulseRadioDetection(vibrator)

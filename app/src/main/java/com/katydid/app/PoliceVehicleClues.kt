@@ -184,6 +184,12 @@ object PoliceVehicleClues {
         nowMs: Long,
         bodyCameraBuzzed: Boolean,
         memory: Memory = Memory(),
+        /**
+         * True while the Locate screen is open. No alert buzzes there, so
+         * neither does this one - and the episode counts as buzzed, so
+         * closing Locate does not produce a late surprise.
+         */
+        locateOpen: Boolean = false,
     ): Verdict {
         // Still-recent clues that could take part at all.
         val recent = heard
@@ -246,7 +252,8 @@ object PoliceVehicleClues {
         val weakGateOpen = !weakOnly || memory.lastWeakBuzzMs == null ||
             nowMs - memory.lastWeakBuzzMs >= WEAK_BUZZ_GAP_MS
 
-        val buzz = !bodyCameraBuzzed && !buzzedThisEpisode && weakGateOpen
+        val silenced = bodyCameraBuzzed || locateOpen
+        val buzz = !silenced && !buzzedThisEpisode && weakGateOpen
 
         return Verdict(
             show = true,
@@ -258,6 +265,11 @@ object PoliceVehicleClues {
                 lastValidMs = nowMs,
                 buzzedAtMs = when {
                     buzz -> nowMs
+                    // A body camera buzzing, or Locate being open, counts as
+                    // this episode having had its buzz. Without this the
+                    // phone buzzed again the moment the camera went out of
+                    // range and only the router and radio were left.
+                    silenced -> memory.buzzedAtMs ?: nowMs
                     sameEpisode -> memory.buzzedAtMs
                     else -> null
                 },
