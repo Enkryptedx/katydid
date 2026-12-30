@@ -25,29 +25,66 @@ object DatasetWording {
         else -> Use.BUILT_IN
     }
 
+    /**
+     * "2026-12-29" said as "Dec 29", for when a file arrived rather than when
+     * the data was gathered.
+     */
+    fun shortDate(iso: String?): String? {
+        val parts = iso?.split("-") ?: return null
+        if (parts.size != 3) return null
+        val month = MONTHS.getOrNull(parts[1].toIntOrNull()?.minus(1) ?: -1) ?: return null
+        val day = parts[2].toIntOrNull() ?: return null
+        return month + " " + day
+    }
+
+    private val MONTHS = listOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    )
+
+    /** When the list was last fetched, said as its own fact. */
+    fun checkedSuffix(ageDays: Long?): String = when {
+        ageDays == null -> ""
+        ageDays <= 0L -> " \u00b7 checked today"
+        ageDays == 1L -> " \u00b7 checked yesterday"
+        else -> " \u00b7 checked " + ageDays + " days ago"
+    }
+
     /** What goes after the camera count in the alert banner. */
-    fun ageSuffix(ageDays: Long?, usingBuiltIn: Boolean, date: String?): String = when {
+    fun ageSuffix(
+        ageDays: Long?,
+        usingBuiltIn: Boolean,
+        date: String?,
+        downloadedOn: String? = null,
+    ): String = when {
         usingBuiltIn && date != null -> " \u00b7 built in, $date"
+        // A dated list says what the data is, and when it was last fetched.
+        date != null -> " \u00b7 " + date + checkedSuffix(ageDays)
+        // An undated download knows only the day it arrived, and says so
+        // rather than passing that off as the date of the data.
+        downloadedOn != null -> " \u00b7 downloaded " + shortDate(downloadedOn)
         ageDays == null -> ""
         ageDays <= 0L -> " \u00b7 updated today"
         ageDays == 1L -> " \u00b7 1 day old"
         else -> " \u00b7 $ageDays days old"
     }
 
-    /** The Settings line: the real date, always, and where it came from. */
-    fun settingsLine(ageDays: Long?, usingBuiltIn: Boolean, date: String?): String = when {
-        date == null && ageDays == null -> "Camera list: none yet"
+    /**
+     * The Settings line: what the data is, and when it was last fetched, kept
+     * as two separate facts.
+     */
+    fun settingsLine(
+        ageDays: Long?,
+        usingBuiltIn: Boolean,
+        date: String?,
+        downloadedOn: String? = null,
+    ): String = when {
         usingBuiltIn && date != null -> "Camera list: $date (built in)"
-        date != null -> "Camera list: $date" + when {
-            ageDays == null -> ""
-            ageDays <= 0L -> " (updated today)"
-            ageDays == 1L -> " (1 day old)"
-            else -> " ($ageDays days old)"
-        }
-        ageDays == null -> "Camera list: none yet"
-        ageDays <= 0L -> "Camera list: updated today"
-        ageDays == 1L -> "Camera list: 1 day old"
-        else -> "Camera list: $ageDays days old"
+        date != null -> "Camera list: " + date + checkedSuffix(ageDays)
+        // No date in the file at all: say when it arrived and claim nothing
+        // about when the data was gathered.
+        downloadedOn != null -> "Camera list: downloaded " + shortDate(downloadedOn)
+        else -> "Camera list: none yet"
     }
 
     /** Said when a downloaded list was damaged and the built-in copy took over. */

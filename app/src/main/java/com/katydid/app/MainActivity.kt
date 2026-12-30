@@ -934,6 +934,7 @@ fun KatydidScreen() {
             ageDays = ageDays,
             usingBuiltIn = dataset.usingBuiltIn,
             dataDate = dataset.dataDate,
+            downloadedOn = dataset.downloadedOn,
             fixAgeMs = fixAgeMs,
         )
     }
@@ -1394,6 +1395,7 @@ fun KatydidScreen() {
                 datasetAgeDays = ageDays,
                 datasetBuiltIn = dataset.usingBuiltIn,
                 datasetDate = dataset.dataDate,
+                datasetDownloadedOn = dataset.downloadedOn,
                 datasetUpdating = dataset.isWorking,
                 datasetHasDetails = index?.hasDetails == true,
                 // force = true, so "Update" means update rather than
@@ -3171,6 +3173,7 @@ private fun MapTopChrome(
     datasetAgeDays: Long?,
     datasetBuiltIn: Boolean = false,
     datasetDate: String? = null,
+    datasetDownloadedOn: String? = null,
     /** True while a refresh is in flight, so the button can say so. */
     datasetUpdating: Boolean,
     /** Whether the loaded file predates the direction/maker fields. */
@@ -3256,7 +3259,7 @@ private fun MapTopChrome(
         Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = DatasetWording.settingsLine(datasetAgeDays, datasetBuiltIn, datasetDate),
+                text = DatasetWording.settingsLine(datasetAgeDays, datasetBuiltIn, datasetDate, datasetDownloadedOn),
                 color = KatydidColors.TextMuted,
                 fontSize = 11.sp,
                 modifier = Modifier.weight(1f),

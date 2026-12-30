@@ -3,6 +3,7 @@ package com.katydid.app
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -63,18 +64,32 @@ class BuiltInCamerasTest {
         assertEquals(" \u00b7 built in, 2026-12-28", DatasetWording.ageSuffix(3L, true, "2026-12-28"))
         assertFalse(DatasetWording.ageSuffix(0L, true, "2026-12-28").contains("updated today"))
         assertFalse(DatasetWording.settingsLine(0L, true, "2026-12-28").contains("updated today"))
-        // A downloaded list keeps the relative wording people expect.
-        assertEquals(" \u00b7 updated today", DatasetWording.ageSuffix(0L, false, "2026-12-29"))
-        assertEquals(" \u00b7 1 day old", DatasetWording.ageSuffix(1L, false, "2026-12-28"))
-        assertEquals(" \u00b7 3 days old", DatasetWording.ageSuffix(3L, false, "2026-12-26"))
+        // A dated list says what the data IS, and when it was last fetched,
+        // as two separate facts.
+        assertEquals(" \u00b7 2026-12-29 \u00b7 checked today", DatasetWording.ageSuffix(0L, false, "2026-12-29"))
+        assertEquals(" \u00b7 2026-12-28 \u00b7 checked yesterday", DatasetWording.ageSuffix(1L, false, "2026-12-28"))
+        assertEquals(" \u00b7 2026-12-26 \u00b7 checked 3 days ago", DatasetWording.ageSuffix(3L, false, "2026-12-26"))
+        // A download with no date of its own claims none.
+        assertEquals(
+            " \u00b7 downloaded Dec 29",
+            DatasetWording.ageSuffix(0L, false, null, downloadedOn = "2026-12-29"),
+        )
         assertEquals("", DatasetWording.ageSuffix(null, false, null))
     }
 
     @Test
     fun `settings always shows the real date`() {
         assertEquals("Camera list: 2026-12-28 (built in)", DatasetWording.settingsLine(1L, true, "2026-12-28"))
-        assertEquals("Camera list: 2026-12-29 (updated today)", DatasetWording.settingsLine(0L, false, "2026-12-29"))
-        assertEquals("Camera list: 2026-12-26 (3 days old)", DatasetWording.settingsLine(3L, false, "2026-12-26"))
+        assertEquals("Camera list: 2026-12-29 \u00b7 checked today", DatasetWording.settingsLine(0L, false, "2026-12-29"))
+        assertEquals("Camera list: 2026-12-26 \u00b7 checked 3 days ago", DatasetWording.settingsLine(3L, false, "2026-12-26"))
+        // No date in the file: say when it arrived, claim nothing about the data.
+        assertEquals(
+            "Camera list: downloaded Dec 29",
+            DatasetWording.settingsLine(0L, false, null, downloadedOn = "2026-12-29"),
+        )
+        assertEquals("Dec 29", DatasetWording.shortDate("2026-12-29"))
+        assertEquals("Jan 1", DatasetWording.shortDate("2027-01-01"))
+        assertNull(DatasetWording.shortDate(null))
         assertEquals("Camera list: none yet", DatasetWording.settingsLine(null, false, null))
     }
 

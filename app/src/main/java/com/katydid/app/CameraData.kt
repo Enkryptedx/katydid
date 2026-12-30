@@ -351,6 +351,14 @@ class CameraIndex(
      * header and absence must never be mistaken for knowledge.
      */
     val hasDetails: Boolean = false,
+    /**
+     * The date the DATA was harvested, read from the file's own header.
+     *
+     * Null for a file that predates the field. That is the honest answer for
+     * an older download: it knows the day it arrived and nothing more, and
+     * the day it arrived is not the day the data was gathered.
+     */
+    val dataDate: String? = null,
 ) {
     val size: Int get() = lats.size
 
@@ -666,6 +674,7 @@ class CameraIndex(
             // Set by the header object, which is how we know this file is
             // new enough to carry directions and makers at all.
             var sawDetailsHeader = false
+            var headerDate: String? = null
 
             run {
                 JsonReader(source).use { reader ->
@@ -712,6 +721,11 @@ class CameraIndex(
                                     reader.endObject()
                                 }
 
+                                // The harvest date, beside the tables in the
+                                // same header object. Older files have none.
+                                "date" -> headerDate = runCatching { reader.nextString() }
+                                    .getOrElse { reader.skipValue(); null }
+
                                 else -> reader.skipValue()
                             }
                         }
@@ -749,6 +763,7 @@ class CameraIndex(
                 dirs.copyOf(count),
                 makers,
                 sawDetailsHeader,
+                headerDate,
             )
         }
     }
@@ -784,8 +799,17 @@ class CameraDatasetRepository(private val context: Context) {
     var usingBuiltIn by mutableStateOf(false)
         private set
 
-    /** The real date of the list in use, "2026-12-28". */
+    /**
+     * The date the DATA was harvested, read from the file itself.
+     *
+     * Null for a downloaded list old enough to predate the header field: it
+     * genuinely does not know, and the day it arrived is not an answer.
+     */
     var dataDate by mutableStateOf<String?>(null)
+        private set
+
+    /** The day a downloaded list arrived, which is a different fact. */
+    var downloadedOn by mutableStateOf<String?>(null)
         private set
 
     /** Set when a damaged download was replaced by the built-in copy. */
@@ -880,6 +904,31 @@ class CameraDatasetRepository(private val context: Context) {
         val file = cacheFile
         val haveDownload = file.exists() && file.length() >= Tuning.DATASET_MIN_BYTES
         val downloadedAt = if (haveDownload) file.lastModified() else 0L
+        // When both carry a harvest date, that is what decides - not which
+        // file was written to disk more recently.
+        val downloadDate = if (haveDownload) {
+            runCatching { CameraIndex.parse(file).dataDate }.getOrNull()
+        } else {
+            null
+        }
+        if (haveDownload && builtIn != null && downloadDate != null) {
+            val useDownload = downloadDate > builtIn.date
+            if (useDownload) {
+                val parsed = runCatching { CameraIndex.parse(file) }.getOrNull()
+                if (parsed != null) {
+                    index = parsed
+                    updatedAt = downloadedAt
+                    dataDate = parsed.dataDate
+                    downloadedOn = isoDate(downloadedAt)
+                    usingBuiltIn = false
+                    fellBackToBuiltIn = false
+                    lastError = null
+                    return@withContext
+                }
+            } else {
+                if (loadBuiltIn(builtIn)) return@withContext
+            }
+        }
         val downloadIsNewer = DatasetWording.pick(
             builtInEpochMs = builtIn?.epochMs,
             downloadEpochMs = if (haveDownload) downloadedAt else null,
@@ -890,7 +939,9 @@ class CameraDatasetRepository(private val context: Context) {
             if (parsed != null) {
                 index = parsed
                 updatedAt = downloadedAt
-                dataDate = isoDate(downloadedAt)
+                // From the file's own header, never from the day it arrived.
+                dataDate = parsed.dataDate
+                downloadedOn = isoDate(downloadedAt)
                 usingBuiltIn = false
                 fellBackToBuiltIn = false
                 lastError = null
@@ -915,7 +966,8 @@ class CameraDatasetRepository(private val context: Context) {
                 .onSuccess {
                     index = it
                     updatedAt = downloadedAt
-                    dataDate = isoDate(downloadedAt)
+                    dataDate = it.dataDate
+                    downloadedOn = isoDate(downloadedAt)
                     usingBuiltIn = false
                     lastError = null
                 }
@@ -933,6 +985,7 @@ class CameraDatasetRepository(private val context: Context) {
         index = parsed
         updatedAt = meta.epochMs
         dataDate = meta.date
+        downloadedOn = null
         usingBuiltIn = true
         return true
     }
@@ -960,7 +1013,8 @@ class CameraDatasetRepository(private val context: Context) {
         }.onSuccess { parsed ->
             index = parsed
             updatedAt = target.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
-            dataDate = isoDate(updatedAt)
+            dataDate = parsed.dataDate
+            downloadedOn = isoDate(updatedAt)
             usingBuiltIn = false
             fellBackToBuiltIn = false
             lastError = null

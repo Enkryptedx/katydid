@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import datetime, timezone
 import os
 import re
 import ssl
@@ -581,7 +582,12 @@ def main() -> int:
     # coordinates and skips unknown keys, so the header is invisible to the
     # version already on people's phones. The file stays a flat JSON array and
     # an old build reads exactly the same cameras out of it.
-    payload = [{"tables": {"mf": mf_table}}] + cameras
+    # The date the data was harvested, beside the tables in the same header.
+    # Without it a downloaded list knows only the day it arrived, which the app
+    # was then showing as though it were the date of the data itself. Older app
+    # versions skip header keys they do not know, so adding this is safe.
+    harvested = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    payload = [{"tables": {"mf": mf_table}, "date": harvested}] + cameras
 
     # BUILD-FAILING GUARD: no position may lose its ALPR or gunshot label.
     #
