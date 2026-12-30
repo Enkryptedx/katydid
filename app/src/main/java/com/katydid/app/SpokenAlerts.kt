@@ -96,14 +96,21 @@ object SpokenAlerts {
      * downloaded, which is the case Settings reports rather than hides.
      */
     fun chooseVoice(candidates: List<VoiceChoice>, language: String): VoiceChoice? {
-        val usable = candidates.filter { !it.networkRequired && !it.notInstalled }
+        // The lines are written in English, so the voice has to be English.
+        // A French voice reading "Possible body camera nearby" is worse than
+        // saying nothing at all.
+        val usable = candidates
+            .filter { !it.networkRequired && !it.notInstalled }
+            .filter { it.language.lowercase().startsWith(ENGLISH) }
         if (usable.isEmpty()) return null
         val wanted = language.lowercase()
-        val base = wanted.substringBefore('-')
         return usable.firstOrNull { it.language.lowercase() == wanted }
-            ?: usable.firstOrNull { it.language.lowercase().substringBefore('-') == base }
+            ?: usable.firstOrNull { it.language.lowercase().startsWith(US_ENGLISH) }
             ?: usable.first()
     }
+
+    private const val ENGLISH = "en"
+    private const val US_ENGLISH = "en-us"
 
     /**
      * @param buzzed whether this same event buzzed. Speech follows the buzz

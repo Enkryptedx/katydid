@@ -135,10 +135,33 @@ class SpokenAlertsTest {
                 "en-US",
             )?.name,
         )
-        // Not even the language: an offline voice in the wrong accent beats silence.
+        // The lines are English, so a French voice is no voice at all.
+        assertNull(SpokenAlerts.chooseVoice(listOf(v("local-fr", "fr-FR")), "en-US"))
+        assertNull(SpokenAlerts.chooseVoice(listOf(v("local-de", "de-DE"), v("local-es", "es-ES")), "de-DE"))
+        // A phone set to French with an English voice installed still speaks.
         assertEquals(
-            "local-fr",
-            SpokenAlerts.chooseVoice(listOf(v("local-fr", "fr-FR")), "en-US")?.name,
+            "local-gb",
+            SpokenAlerts.chooseVoice(listOf(v("local-fr", "fr-FR"), v("local-gb", "en-GB")), "fr-FR")?.name,
+        )
+        // The phone's own region wins when it is English.
+        assertEquals(
+            "local-au",
+            SpokenAlerts.chooseVoice(
+                listOf(v("local-us", "en-US"), v("local-au", "en-AU")),
+                "en-AU",
+            )?.name,
+        )
+        // Otherwise US English, then any English at all.
+        assertEquals(
+            "local-us",
+            SpokenAlerts.chooseVoice(
+                listOf(v("local-in", "en-IN"), v("local-us", "en-US")),
+                "en-CA",
+            )?.name,
+        )
+        assertEquals(
+            "local-in",
+            SpokenAlerts.chooseVoice(listOf(v("local-in", "en-IN")), "en-CA")?.name,
         )
     }
 
@@ -169,6 +192,35 @@ class SpokenAlertsTest {
         assertTrue(source.contains("USAGE_ASSISTANCE_NAVIGATION_GUIDANCE"))
         assertTrue(source.contains("tts.setAudioAttributes(attributes)"))
         assertEquals(1, Regex("AudioAttributes\\.Builder\\(\\)").findAll(source).count())
+    }
+
+    @Test
+    fun `the red map alert really is spoken, from the level effect`() {
+        val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
+        val effect = main.substringAfter("LaunchedEffect(banner.level)").substringBefore("\n    }")
+        // The words existed before but nothing called them.
+        assertTrue("red is not spoken at all", effect.contains("SpokenAlerts.lineFor(BuzzPattern.CAMERA_CLOSE)"))
+        assertTrue(effect.contains("voice.say(it)"))
+        // Only on the way up to red, never on amber.
+        assertTrue(effect.contains("banner.level == AlertLevel.RED"))
+        // Through the same rules and the same floor as every other line.
+        assertTrue(effect.contains("SpokenAlerts.maySpeak("))
+        assertTrue(effect.contains("lastSpokenMs = lastSpokenMs"))
+        // And a more serious alert within two seconds wins instead.
+        assertTrue(effect.contains("BuzzPatterns.playFor(BuzzPattern.CAMERA_CLOSE"))
+        assertTrue(effect.contains("winner == BuzzPattern.CAMERA_CLOSE"))
+        // Three places speak now: radio alert, several clues, red map alert.
+        assertEquals(3, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
+    }
+
+    @Test
+    fun `both buzz sites compare against when an alert first fired`() {
+        val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
+        // Stored on purpose, once, when the alert first fires.
+        assertTrue(main.contains("radioAlertFirstFired.getOrPut(device.key)"))
+        assertTrue(main.contains("val radioAlertFirstFired = remember { mutableStateMapOf<String, Long>() }"))
+        // And read at every site that decides which buzz plays.
+        assertEquals(3, Regex("radioAlertFirstFired\\[").findAll(main).count())
     }
 
     @Test
@@ -206,11 +258,13 @@ class SpokenAlertsTest {
     }
 
     @Test
-    fun `speaking is gated at both buzz sites`() {
+    fun `speaking is gated at every site that speaks`() {
         val main = File("src/main/java/com/katydid/app/MainActivity.kt").readText()
-        assertEquals(2, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
-        // Three gates now: the two speech checks and the clue rules themselves.
-        assertEquals(3, Regex("locateOpen = locateTarget != null").findAll(main).count())
+        // Three now: the radio alert, the several-clues banner, and the red
+        // map alert that was being described as spoken without being spoken.
+        assertEquals(3, Regex("SpokenAlerts\\.maySpeak\\(").findAll(main).count())
+        // Four gates: the three speech checks and the clue rules themselves.
+        assertEquals(4, Regex("locateOpen = locateTarget != null").findAll(main).count())
         assertTrue(main.contains("enabled = settings.speakAlerts"))
         assertTrue(main.contains("silentOrDoNotDisturb = voice.silentOrDoNotDisturb()"))
     }

@@ -172,6 +172,32 @@ class BuzzPatternsTest {
     }
 
     @Test
+    fun `a skimmer heard all minute does not outrank what just arrived`() {
+        // The skimmer first fired a minute ago and has been heard every
+        // second since. Comparing against when it was last HEARD made it look
+        // as though it had just landed, so it stole the several-clues buzz.
+        val firstFired = 1_000_000L
+        val now = firstFired + 60_000
+        assertEquals(
+            BuzzPattern.SEVERAL_CLUES,
+            BuzzPatterns.playFor(
+                justFound = BuzzPattern.SEVERAL_CLUES,
+                others = listOf(BuzzPattern.CARD_SKIMMER to firstFired),
+                justFoundAtMs = now,
+            ),
+        )
+        // Had it genuinely just fired, it would win.
+        assertEquals(
+            BuzzPattern.CARD_SKIMMER,
+            BuzzPatterns.playFor(
+                justFound = BuzzPattern.SEVERAL_CLUES,
+                others = listOf(BuzzPattern.CARD_SKIMMER to now - 500),
+                justFoundAtMs = now,
+            ),
+        )
+    }
+
+    @Test
     fun `the Settings wording is plain and never says clear`() {
         assertEquals("Feel each one", BuzzPatterns.FEEL_TITLE)
         assertTrue(BuzzPatterns.FEEL_SUBTITLE.contains("tell them apart"))
