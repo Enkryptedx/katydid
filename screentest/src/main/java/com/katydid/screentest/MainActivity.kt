@@ -16,10 +16,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -88,6 +92,9 @@ private fun Screen(onAsk: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(Back)
+            // Without this the title is drawn under the status bar and the
+            // clock sits on top of the first word.
+            .windowInsetsPadding(WindowInsets.systemBars)
             .verticalScroll(rememberScrollState())
             .padding(18.dp),
     ) {
@@ -208,16 +215,16 @@ private fun Results(run: RunResults?) {
     Spacer(Modifier.height(8.dp))
 
     Row(modifier = Modifier.fillMaxWidth()) {
-        HeadCell("Step", 0.34f)
-        HeadCell("Heard", 0.15f)
-        HeadCell("Yours", 0.15f)
-        HeadCell("Devices", 0.18f)
-        HeadCell("Gap s", 0.18f)
+        HeadCell("Step", 34f)
+        HeadCell("Heard", 16f)
+        HeadCell("Yours", 14f)
+        HeadCell("Devices", 19f)
+        HeadCell("Gap s", 17f)
     }
     Spacer(Modifier.height(4.dp))
     run.steps.forEach { step ->
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-            Column(modifier = Modifier.fillMaxWidth(0.34f)) {
+            Column(modifier = Modifier.weight(34f)) {
                 Text("${step.number}. ${step.title}", color = Ink, fontSize = 12.sp)
                 val tag = when (step.outcome) {
                     StepOutcome.COMPLETED -> if (step.heardNothing) "heard nothing" else null
@@ -233,10 +240,10 @@ private fun Results(run: RunResults?) {
                     )
                 }
             }
-            Cell(if (step.heardNothing) "none" else "${step.results}", 0.15f)
-            Cell("${step.trackerResults}", 0.15f)
-            Cell("${step.distinctDevices}", 0.18f)
-            Cell("${step.longestSilentGapSeconds}", 0.18f)
+            Cell(if (step.heardNothing) "none" else "${step.results}", 16f)
+            Cell("${step.trackerResults}", 14f)
+            Cell("${step.distinctDevices}", 19f)
+            Cell("${step.longestSilentGapSeconds}", 17f)
         }
     }
     val notes = run.steps.mapNotNull { s -> s.note?.let { "${s.number}. $it" } }
@@ -250,19 +257,20 @@ private fun Results(run: RunResults?) {
 }
 
 @Composable
-private fun HeadCell(text: String, width: Float) {
+private fun RowScope.HeadCell(text: String, share: Float) {
     Text(
         text,
         color = Faint,
-        fontSize = 11.5.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.fillMaxWidth(width),
+        maxLines = 1,
+        modifier = Modifier.weight(share),
     )
 }
 
 @Composable
-private fun Cell(text: String, width: Float) {
-    Text(text, color = Ink, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(width))
+private fun RowScope.Cell(text: String, share: Float) {
+    Text(text, color = Ink, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(share))
 }
 
 private fun isCharging(context: Context): Boolean {
