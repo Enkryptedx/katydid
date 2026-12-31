@@ -299,4 +299,71 @@ class PlacesIndexTest {
         println("MEASURE retainedMb=%.1f places=%d".format(retainedMb, PlacesIndex.size))
         assertTrue("slowest lookup ${worstMs}ms at $worstWhere", worstMs < 500.0)
     }
+
+    @Test
+    fun `measure load time`() {
+        PlacesIndex.resetForTest()
+        PlacesIndex.loadFromGzip(assetBytes)          // warm the JIT
+        var best = Double.MAX_VALUE
+        repeat(5) {
+            PlacesIndex.resetForTest()
+            val t0 = System.nanoTime()
+            PlacesIndex.loadFromGzip(assetBytes)
+            val ms = (System.nanoTime() - t0) / 1_000_000.0
+            if (ms < best) best = ms
+        }
+        println("MEASURE loadMs=%.0f places=%d".format(best, PlacesIndex.size))
+        assertTrue(PlacesIndex.size > 300_000)
+    }
+
+    // ------------------------------------------------- inBounds centre bias
+    @Test
+    fun `a crowded box keeps the middle, not the southern edge`() {
+        // Records are stored sorted by latitude, so taking the first `limit`
+        // hits and stopping filled a busy map from the SOUTH EDGE and left the
+        // rest of the screen empty. Downtown Indianapolis has far more than 20
+        // fuel stations, so a capped query must straddle the centre latitude.
+        val south = 39.70; val north = 39.84
+        val centre = (south + north) / 2.0
+        val capped = PlacesIndex.inBounds("fuel", south, -86.25, north, -86.05,
+            limit = 20)
+        assertEquals(20, capped.size)
+        val below = capped.count { it.lat < centre }
+        val above = capped.count { it.lat >= centre }
+        assertTrue("all 20 sat below the centre: south-edge bias is back",
+            below > 0 && above > 0)
+        // And every one must still be inside the box.
+        for (p in capped) {
+            assertTrue(p.lat in south..north)
+            assertTrue(p.lon in -86.25..-86.05)
+        }
+    }
+
+    @Test
+    fun `a capped box returns places nearer the centre than the ones it drops`() {
+        val south = 39.70; val north = 39.84
+        val west = -86.25; val east = -86.05
+        val cLat = (south + north) / 2.0
+        val cLon = (west + east) / 2.0
+        val all = PlacesIndex.inBounds("fuel", south, west, north, east,
+            limit = Int.MAX_VALUE)
+        val capped = PlacesIndex.inBounds("fuel", south, west, north, east,
+            limit = 20)
+        assertTrue("box is not crowded enough to test the cap", all.size > 20)
+        val keptIds = capped.map { it.lat to it.lon }.toSet()
+        val dropped = all.filter { (it.lat to it.lon) !in keptIds }
+        val worstKept = capped.maxOf { PlacesIndex.metresBetween(cLat, cLon, it.lat, it.lon) }
+        val bestDropped = dropped.minOf { PlacesIndex.metresBetween(cLat, cLon, it.lat, it.lon) }
+        assertTrue("a dropped place was nearer the centre than a kept one",
+            bestDropped >= worstKept - 0.001)
+    }
+
+    @Test
+    fun `an uncrowded box still returns everything inside it`() {
+        val all = PlacesIndex.inBounds("hospital", 39.70, -86.25, 39.84, -86.05,
+            limit = Int.MAX_VALUE)
+        val same = PlacesIndex.inBounds("hospital", 39.70, -86.25, 39.84, -86.05,
+            limit = all.size + 50)
+        assertEquals(all.size, same.size)
+    }
 }
