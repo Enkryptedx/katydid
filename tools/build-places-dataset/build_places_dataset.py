@@ -624,10 +624,38 @@ def main() -> int:
                 per_state[iso][place["g"]] = per_state[iso].get(place["g"], 0) + 1
             raw.extend(kept)
 
-        done = len([s for s in STATES if os.path.exists(area_cache_path(s))])
-        cam.log(f"states cached: {done}/51")
-        if done < 51:
-            cam.log("INCOMPLETE — not writing the national file yet; re-run to continue")
+        done = [s for s in STATES if os.path.exists(area_cache_path(s))]
+        cam.log(f"states cached: {len(done)}/51")
+        if len(done) < 51:
+            missing = [s for s in STATES if s not in done]
+            cam.log(f"INCOMPLETE — missing {' '.join(missing)}; re-run to continue")
+            return 1
+
+        # Assemble the national file from EVERY cached state, never from just
+        # the states this run happened to fetch.
+        #
+        # This is a bug fix, and the bug is worth stating because it is the
+        # same class the strict-remark guard exists for. With --only US-NY the
+        # loop filtered `todo`, so `raw` held one state, while the gate above
+        # only counted cache FILES and passed -- and the run wrote a 13,100
+        # place "national" file against 254,720 places sitting in the caches.
+        # A partial output that looks complete is exactly what must never
+        # happen, so the output is now derived from the caches on disk and is
+        # independent of which states any single run touched.
+        raw = []
+        per_state = {}
+        empty_states = []
+        for iso in STATES:
+            with open(area_cache_path(iso), "r", encoding="utf-8") as handle:
+                kept = json.load(handle)
+            if not kept:
+                empty_states.append(iso)
+            per_state[iso] = {}
+            for place in kept:
+                per_state[iso][place["g"]] = per_state[iso].get(place["g"], 0) + 1
+            raw.extend(kept)
+        if empty_states:
+            cam.log(f"EMPTY STATES: {' '.join(empty_states)} — refusing to write")
             return 1
         cam.log(f"raw across {len(per_state)} jurisdictions: {len(raw):,}")
         places = dedupe(raw, stats)
