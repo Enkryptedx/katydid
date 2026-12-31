@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -137,7 +138,10 @@ object PlacesWording {
         val coords = "%.5f,%.5f".format(java.util.Locale.US, lat, lon)
         val label = name?.trim().orEmpty()
         if (label.isEmpty()) return "geo:$coords?q=$coords"
-        val encoded = URLEncoder.encode(label, "UTF-8")
+        // URLEncoder is form-encoding: it turns a space into "+", which a map
+        // app shows literally -- "Times+Pharmacy". Percent-encoding is what a
+        // URI path/query label wants, so the plus signs are converted back.
+        val encoded = URLEncoder.encode(label, "UTF-8").replace("+", "%20")
         return "geo:$coords?q=$coords($encoded)"
     }
 
@@ -146,6 +150,7 @@ object PlacesWording {
     const val FROM_MAP_CENTRE = "From the middle of the map"
     const val DAMAGED = "The places list could not be read."
     const val LOADING = "Loading places"
+    const val WAITING_FOR_LOCATION = "Waiting for your location"
     const val OPENS_MAP_APP = "Opens your map app, which may use the internet."
     const val NO_MAP_APP = "No map app found"
 
@@ -168,17 +173,24 @@ object PlacesWording {
 
 private const val MIN_TAP_DP = 48
 
+/** How far the person must move before the list is searched again. */
+private const val RESEARCH_METRES = 50.0
+
+/** One view at a time: the list replaces the choices, the card replaces the list. */
+private enum class PlacesView { CHOICES, LIST, CARD }
+
 /**
- * The panel. Picks a kind, then lists the ten nearest.
+ * The Places list: seven kinds, then the ten nearest of the one picked.
  *
- * [fromPhone] false means [lat]/[lon] is the map's middle rather than the
- * person's position, and the panel says so instead of implying a fix it does
- * not have.
+ * [lat]/[lon] may be null while the first fix is still coming, and the panel
+ * says "Waiting for your location" rather than guessing at a position.
+ * [fromPhone] false means the position is the map's middle, and the panel says
+ * that too instead of implying a fix it does not have.
  */
 @Composable
 fun PlacesPanel(
-    lat: Double,
-    lon: Double,
+    lat: Double?,
+    lon: Double?,
     fromPhone: Boolean,
     onShowOnMap: (PlacesIndex.Place) -> Unit,
     onDirections: (PlacesIndex.Place) -> Unit,
@@ -189,11 +201,18 @@ fun PlacesPanel(
     var ready by remember { mutableStateOf(false) }
     var damaged by remember { mutableStateOf(false) }
     var dataDate by remember { mutableStateOf<String?>(null) }
+    var view by remember { mutableStateOf(PlacesView.CHOICES) }
     var chosen by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<PlacesIndex.Place?>(null) }
 
-    // Off the main thread: a ~3 MB gzip inflate on the UI thread is a visible
-    // stall, and the panel says "Loading places" until it is done.
+    // The last answer stays on screen while a new one is being found, so the
+    // list does not blink empty every time the person takes a step.
+    var hits by remember { mutableStateOf<List<PlacesIndex.Near>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var searchedLat by remember { mutableStateOf<Double?>(null) }
+    var searchedLon by remember { mutableStateOf<Double?>(null) }
+    var searchedGroup by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             PlacesIndex.ensureLoaded(context)
@@ -201,6 +220,37 @@ fun PlacesPanel(
         }
         damaged = PlacesIndex.isDamaged || PlacesIndex.size == 0
         ready = true
+    }
+
+    // WHY THIS IS NOT DONE WHILE DRAWING. nearest() scans a whole group --
+    // ~129k rows for fuel -- and running it inside composition blocks the frame
+    // and runs again on every recomposition. It moves to Dispatchers.IO, and
+    // repeats only when the KIND changes or the person has moved more than
+    // RESEARCH_METRES, so walking down a street does not re-scan continuously.
+    LaunchedEffect(ready, damaged, chosen, lat, lon) {
+        val group = chosen
+        if (!ready || damaged || group == null || lat == null || lon == null) return@LaunchedEffect
+        val movedFar = searchedLat == null || searchedLon == null ||
+            PlacesIndex.metresBetween(searchedLat!!, searchedLon!!, lat, lon) > RESEARCH_METRES
+        if (group == searchedGroup && !movedFar) return@LaunchedEffect
+        searching = true
+        val found = withContext(Dispatchers.IO) {
+            PlacesIndex.nearest(group, lat, lon, limit = 10)
+        }
+        hits = found
+        searchedLat = lat
+        searchedLon = lon
+        searchedGroup = group
+        searching = false
+    }
+
+    // Card goes back to the list, list back to the choices, choices close.
+    BackHandler(enabled = true) {
+        when (view) {
+            PlacesView.CARD -> { selected = null; view = PlacesView.LIST }
+            PlacesView.LIST -> { chosen = null; view = PlacesView.CHOICES }
+            PlacesView.CHOICES -> onClose()
+        }
     }
 
     Column(
@@ -212,83 +262,94 @@ fun PlacesPanel(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val kind = chosen?.let { PlacesWording.kindFor(it) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SectionLabel("Places", modifier = Modifier.weight(1f))
-            KatydidGhostButton(
-                label = "Close",
-                fillWidth = false,
-                onClick = onClose,
-                modifier = Modifier.semantics { contentDescription = "Close places" },
-            )
+            if (view == PlacesView.CHOICES) {
+                SectionLabel("Places", modifier = Modifier.weight(1f))
+                KatydidGhostButton(
+                    label = "Close",
+                    fillWidth = false,
+                    onClick = onClose,
+                    modifier = Modifier.semantics { contentDescription = "Close places" },
+                )
+            } else {
+                KatydidGhostButton(
+                    label = "Back",
+                    fillWidth = false,
+                    onClick = {
+                        if (view == PlacesView.CARD) {
+                            selected = null; view = PlacesView.LIST
+                        } else {
+                            chosen = null; view = PlacesView.CHOICES
+                        }
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Back" },
+                )
+                SectionLabel(
+                    kind?.label ?: "Places",
+                    modifier = Modifier.weight(1f).padding(start = 10.dp),
+                )
+            }
         }
 
-        if (!fromPhone) {
-            PanelNote(PlacesWording.FROM_MAP_CENTRE)
-        }
+        if (!fromPhone && view != PlacesView.CARD) PanelNote(PlacesWording.FROM_MAP_CENTRE)
 
         when {
             !ready -> PanelNote(PlacesWording.LOADING)
             damaged -> PanelNote(PlacesWording.DAMAGED)
-            else -> {
-                // The seven choices.
-                for (kind in PlacesWording.KINDS) {
-                    val isChosen = chosen == kind.group
+            lat == null || lon == null -> PanelNote(PlacesWording.WAITING_FOR_LOCATION)
+
+            view == PlacesView.CHOICES -> {
+                for (k in PlacesWording.KINDS) {
                     Box(
                         contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = MIN_TAP_DP.dp)
-                            .background(
-                                if (isChosen) KatydidColors.GreenGlow
-                                else KatydidColors.BackgroundBase,
-                                RoundedCornerShape(12.dp),
-                            )
+                            .background(KatydidColors.BackgroundBase, RoundedCornerShape(12.dp))
                             .clickable {
-                                chosen = if (isChosen) null else kind.group
+                                chosen = k.group
                                 selected = null
+                                view = PlacesView.LIST
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .semantics { contentDescription = kind.label },
+                            .semantics { contentDescription = k.label },
                     ) {
-                        PanelText(
-                            kind.label,
-                            colour = if (isChosen) KatydidColors.Green
-                            else KatydidColors.TextPrimary,
-                            weight = FontWeight.SemiBold,
-                        )
+                        PanelText(k.label, weight = FontWeight.SemiBold)
                     }
                 }
+            }
 
-                val group = chosen
-                if (group != null) {
-                    val hits = remember(group, lat, lon) {
-                        PlacesIndex.nearest(group, lat, lon, limit = 10)
-                    }
-                    if (hits.isEmpty()) {
-                        PanelNote("Nothing of this kind nearby.")
-                    }
-                    for (hit in hits) {
-                        PlaceRow(hit) { selected = hit.place }
-                    }
+            view == PlacesView.LIST -> {
+                if (hits.isEmpty()) {
+                    PanelNote(if (searching) PlacesWording.LOADING else "Nothing of this kind nearby.")
+                }
+                for (hit in hits) {
+                    PlaceRow(hit) { selected = hit.place; view = PlacesView.CARD }
+                }
+                PanelNote(PlacesWording.SAFETY_LINE)
+                PlacesWording.dataDateLine(dataDate)?.let { PanelNote(it) }
+            }
+
+            view == PlacesView.CARD -> {
+                val place = selected
+                if (place == null) {
+                    view = PlacesView.LIST
+                } else {
+                    PlaceCard(
+                        place = place,
+                        fromLat = lat,
+                        fromLon = lon,
+                        onShowOnMap = { onShowOnMap(place) },
+                        onDirections = { onDirections(place) },
+                    )
                     PanelNote(PlacesWording.SAFETY_LINE)
-                    PlacesWording.dataDateLine(dataDate)?.let { PanelNote(it) }
                 }
             }
         }
-    }
-
-    selected?.let { place ->
-        PlaceCard(
-            place = place,
-            fromLat = lat,
-            fromLon = lon,
-            onShowOnMap = { onShowOnMap(place); selected = null },
-            onDirections = { onDirections(place) },
-            onDismiss = { selected = null },
-        )
     }
 }
 
@@ -303,7 +364,6 @@ private fun PlaceRow(hit: PlacesIndex.Near, onClick: () -> Unit) {
             .defaultMinSize(minHeight = MIN_TAP_DP.dp)
             .clickable { onClick() }
             .padding(vertical = 10.dp, horizontal = 4.dp)
-            // One spoken phrase for the row, rather than two unlabelled lines.
             .clearAndSetSemantics {
                 contentDescription = PlacesWording.rowDescription(
                     hit.place.group, hit.place.name, hit.metres, hit.bearingDegrees,
@@ -324,7 +384,6 @@ private fun PlaceCard(
     fromLon: Double,
     onShowOnMap: () -> Unit,
     onDirections: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val kind = PlacesWording.kindFor(place.group)?.singular.orEmpty()
     val meters = PlacesIndex.metresBetween(fromLat, fromLon, place.lat, place.lon)
@@ -335,7 +394,6 @@ private fun PlaceCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp)
             .background(KatydidColors.BackgroundBase, RoundedCornerShape(16.dp))
             .border(1.dp, KatydidColors.CardBorder, RoundedCornerShape(16.dp))
             .padding(16.dp),
@@ -349,7 +407,6 @@ private fun PlaceCard(
         PanelText(kind, colour = KatydidColors.TextMuted, size = 13)
         PanelText(
             PlacesWording.distanceAndDirection(meters, bearing),
-            colour = KatydidColors.TextPrimary,
             size = 14,
         )
         for (note in notes) {
@@ -358,7 +415,6 @@ private fun PlaceCard(
         KatydidPrimaryButton(label = "Show on map", onClick = onShowOnMap)
         KatydidGhostButton(label = "Get directions", onClick = onDirections)
         PanelNote(PlacesWording.OPENS_MAP_APP)
-        KatydidGhostButton(label = "Back", onClick = onDismiss)
     }
 }
 
@@ -370,9 +426,8 @@ private fun PanelNote(text: String) {
 /**
  * Text that wraps instead of clipping.
  *
- * No `maxLines` and no `TextOverflow.Ellipsis`: at a large font scale these
- * strings must grow downwards, and a truncated safety line is worse than a
- * tall one.
+ * No `maxLines` and no ellipsis: at a large font scale these strings must grow
+ * downwards, and a truncated safety line is worse than a tall one.
  */
 @Composable
 private fun PanelText(

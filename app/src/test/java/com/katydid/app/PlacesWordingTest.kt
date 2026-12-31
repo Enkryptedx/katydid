@@ -222,6 +222,25 @@ class PlacesWordingTest {
         assertEquals(null, PlacesWording.dataDateLine("   "))
     }
 
+
+    @Test
+    fun `a space becomes percent-20, never a plus`() {
+        // URLEncoder form-encodes, so a space arrives as "+" and a map app
+        // shows it literally. Charlie's real-data case:
+        val uri = PlacesWording.geoUri(
+            39.76838, -86.15806, "Times Pharmacy (Good Neighbor Pharmacy)")
+        assertFalse("a raw + would display as a plus sign: $uri", uri.contains("+"))
+        assertTrue(uri, uri.contains("Times%20Pharmacy%20"))
+        assertTrue(uri, uri.contains("Good%20Neighbor%20Pharmacy"))
+    }
+
+    @Test
+    fun `the brackets around the label survive`() {
+        val uri = PlacesWording.geoUri(1.0, 2.0, "Times Pharmacy (Good Neighbor Pharmacy)")
+        assertTrue(uri, uri.endsWith(")"))
+        assertTrue(uri, uri.contains("?q=1.00000,2.00000("))
+    }
+
     // -------------------------------------------------------- TalkBack row
     @Test
     fun `a row is read as one phrase`() {
