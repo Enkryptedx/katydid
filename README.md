@@ -1,136 +1,76 @@
 # Katydid
 
-Android app. **V1, Stage 2** — map + foreground location.
+An Android app that listens for tracking and surveillance gear near you, and shows mapped cameras on an offline map. No account. No root.
 
-## What this is right now
+**Early test build: 0.9.52 (build 86).** It is signed with a test key, is not in any app store, and has not been independently audited. Most alerts have been tested only with simulated signals, not real equipment.
 
-One screen: the green **Clear** banner as a top band, with a full-screen
-OpenStreetMap below it centered on your current location.
+## What it does
 
-Deliberately *not* here yet (Stage 3): camera data, proximity alerts,
-background location.
+- **Camera map:** 199,517 cameras, plate readers and gunshot detectors from OpenStreetMap, dated 2026-12-28, with alerts as you get close.
+- **Offline maps:** download any state or DC once and keep it until you delete it. The map follows you and can turn as you drive.
+- **Scan:** listens to Bluetooth and WiFi for trackers, body cameras, recording glasses, holster sensors, drones, and gear from makers of police radios, radar, plate readers and vehicle routers.
+- **Deep scan:** looks for Bluetooth parts often used in card skimmers.
+- **Alerts:** a different buzz for each kind, a "possible police vehicle" notice when several clues appear together, and optional speech if the phone has an offline English voice.
+- **Following:** an encrypted, code-locked record of tags that keep showing up near you.
+- **Locate:** helps you walk toward a device.
 
-## Privacy posture
+Every match is a possibility, not proof.
 
-- **Foreground location only.** `ACCESS_BACKGROUND_LOCATION` is deliberately
-  not declared. Location is read only while the app is in the foreground.
-- **Zero retention.** No analytics, no telemetry, no crash reporting, no
-  accounts. Nothing is written off-device.
-- The only network traffic is **OpenStreetMap tile fetches** by osmdroid.
-  Tiles are cached in app-private storage (`cacheDir`), so no external
-  storage permission is needed.
-- Standard permissions only — **no root required**, runs on stock phones.
+## What it cannot do
+
+- Hear anything that is wired, switched off or not transmitting.
+- See a camera that is already connected to a WiFi network.
+- Hear police radar, police radio or cell signals.
+- Hear most Flock cameras, which no longer send a signal a phone can pick up. Use the map for those.
+- Listen while the screen is off or another app is open.
+- Show a camera nobody has added to OpenStreetMap.
+
+Finding nothing does not mean nothing is there.
+
+## Offline
+
+The camera list is inside the app. State maps are files on your phone. GPS comes from satellites. Once your state is downloaded, the map, camera alerts and scanning need no internet.
+
+## Privacy
+
+Your location, the devices it hears and your records stay on your phone. There are no analytics, ads or accounts. If the app crashes, a short note stays on the phone and is never sent.
+
+Only three things use the internet, and one switch blocks them all:
+
+1. **The camera list** updates from GitHub by itself when the copy on the phone is more than seven days old. You can turn this off.
+2. **State maps** download from GitHub when you tap.
+3. **Save this area** downloads street images from the OpenStreetMap France map server when you tap.
+
+Those servers can see your internet address and what was downloaded. A Following report leaves the phone only if you share it.
+
+## Permissions
 
 | Permission | Why |
 | --- | --- |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | fetch map tiles |
-| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | show your position on the map |
+| Internet, network state | The three downloads above |
+| Precise and approximate location | Your spot on the map, camera alerts, and WiFi scan results |
+| Vibrate | Alert buzzes |
+| Bluetooth scan (older Android: Bluetooth, Bluetooth admin) | Listening for Bluetooth devices |
+| Nearby WiFi devices, WiFi state, change WiFi state | Listening for WiFi devices |
 
-## Stack
+Android's build tools add one internal permission that gives the app no extra access. Katydid does not ask for background location.
 
-- Kotlin 2.0.21 · Jetpack Compose (BOM 2024.10.01) · Material 3
-- osmdroid 6.1.20 (OpenStreetMap, no API key, no account)
-- Android Gradle Plugin 8.7.3 · Gradle wrapper
-- `compileSdk` / `targetSdk` 35, `minSdk` 26
+## Get the test build
 
-## Licensing
+[katydid-0.9.52-vc86-debug.apk](https://github.com/Enkryptedx/katydid/blob/more-gear-apk/dist/katydid-0.9.52-vc86-debug.apk). Needs Android 8 or newer. Uninstalling Katydid erases its maps and records.
 
-Project code: **Apache-2.0** (see `LICENSE`).
+## Build it yourself
 
-All dependencies are permissive and GPL-free:
+Needs the Android SDK and JDK 17.
 
-| Dependency | License |
-| --- | --- |
-| osmdroid-android | Apache-2.0 |
-| AndroidX (core-ktx, lifecycle, activity-compose, compose, material3) | Apache-2.0 |
-| Kotlin stdlib / compiler plugin | Apache-2.0 |
-| Android Gradle Plugin | Apache-2.0 |
-| Gradle | Apache-2.0 |
+    ./gradlew :app:assembleDebug
+    ./gradlew :app:test
 
-## Build
+## Credits
 
-```sh
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-./gradlew assembleDebug
-```
-
-Output: `app/build/outputs/apk/debug/app-debug.apk`
-
-Requires `local.properties` with `sdk.dir` pointing at the Android SDK
-(git-ignored; machine-specific).
-
-## Install on a device
-
-```sh
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-The debug APK is signed with the local auto-generated debug keystore, so
-sideloading needs "install from unknown sources" for whichever app delivers it.
-
-## Prebuilt sideload APKs
-
-Tracked in [`dist/`](dist/) for direct download.
-
-**`dist/katydid-debug.apk` is always the current build** — the filename does
-not change between versions, so the same link always serves the latest APK.
-Check `versionName` with `aapt dump badging` if you need to know which build
-you are holding.
-
-| Build | File |
-| --- | --- |
-| **Current (0.7.3 — calmer radio alerts)** | **`dist/katydid-debug.apk`** |
-| Stage 1 — green banner only | `dist/katydid-stage1-debug.apk` |
-| Stage 2 — map + foreground location | `dist/katydid-stage2-debug.apk` |
-| Stage 3 — camera proximity alerts | `dist/katydid-stage3-debug.apk` |
-| Stage 4 — on-device matching | `dist/katydid-stage4-debug.apk` |
-
-## Offline map imagery
-
-**The map never fetches a tile while you use it.** Live tile fetching was the
-last way the app could leak your location: a stream of tile requests is a
-stream of coordinates, at street resolution, without the app ever "sending a
-location". So background imagery comes from two layers, neither of which
-touches the network while you pan or zoom:
-
-1. **A coarse base bundled in the APK** — the whole world at overview zoom and
-   the continental US to z8, rendered at build time from public-domain
-   [Natural Earth](https://www.naturalearthdata.com/) data by
-   [`tools/build-base-tiles/`](tools/build-base-tiles/). About 15 MB, always
-   present, identical in every install.
-2. **Areas you explicitly saved** — street-level tiles downloaded only when you
-   tap **Save this area for offline use**, stored in app-private storage.
-
-The map's tile provider is assembled with **no downloader module at all**
-([`OfflineTileProvider.kt`](app/src/main/java/com/katydid/app/OfflineTileProvider.kt)),
-so there is no code path from a map gesture to a socket. The only tile download
-path is
-[`SaveAreaDownloader.kt`](app/src/main/java/com/katydid/app/SaveAreaDownloader.kt),
-reachable from that one button.
-
-Zoom into somewhere you have not saved and the map upscales the coarse base and
-offers to save the area — it never quietly fetches instead.
-
-The tile source is one swappable constant, `MapTiles.TILE_URL_TEMPLATE`. See
-the notes in [`MapTiles.kt`](app/src/main/java/com/katydid/app/MapTiles.kt) for
-which sources were measured and why the current one was picked.
-
-## Attribution
-
-Map data © OpenStreetMap contributors — displayed in-app over the map, as the
-[OSM attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines)
-require. The bundled coarse base is rendered from Natural Earth, which is
-public domain; it is credited in the same on-map strip.
-
-### Offline state maps
-
-The same text is on every release of the state archives
-(`state-maps-<build>`) and in `tools/build-state-maps/README.md`:
-
-Map data © OpenStreetMap contributors, available under the Open Database License (ODbL):
-<https://www.openstreetmap.org/copyright> · <https://opendatacommons.org/licenses/odbl/1-0/>
-
-Tiles built with [Protomaps](https://protomaps.com/) (basemap build, planetiler).
-State and DC boundaries: **US Census Bureau** `cb_2023_us_state_500k` cartographic
-boundary files (public domain).
-
+- Code: Apache-2.0. See [LICENSE](LICENSE).
+- Camera and map data: © OpenStreetMap contributors, ODbL 1.0, [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright)
+- State maps: Protomaps builds, with US Census Bureau state boundaries
+- Older map: Natural Earth (public domain) and OpenStreetMap France tiles
+- Map display: MapLibre Native (BSD-2-Clause), osmdroid (Apache-2.0)
+- Fonts: Inter, Space Grotesk, Noto Sans (SIL Open Font License 1.1)
