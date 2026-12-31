@@ -18,6 +18,7 @@ local.properties
 # One line per harvester: these rules are path-specific, so a new tool whose
 # cache is not listed here gets its scratch committed.
 tools/build-camera-dataset/.cache/
+tools/build-places-dataset/.cache/
 tools/build-enforcement-dataset/.cache/
 tools/build-traffic-camera-dataset/.cache/
 tools/build-signature-tables/.cache/
