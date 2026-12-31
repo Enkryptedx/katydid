@@ -45,6 +45,27 @@ STATE_PATH = os.path.join(HERE, ".cache", "_progress.json")
 #: Charlie's rule: keep at least this much room free on the Mac.
 MIN_FREE_GB = 20
 
+#: The 50 states + DC, as ISO3166-2 codes. This is the whole brief's scope.
+#
+# Harvested one jurisdiction at a time rather than with square tiles, because
+# a square over the lower 48 also covers chunks of Canada and Mexico, and a
+# boundary filter removes that problem at the source instead of needing a
+# clip afterwards. It also yields per-state counts for free, which is what the
+# verification step needs.
+STATES = [
+    "US-AL", "US-AK", "US-AZ", "US-AR", "US-CA", "US-CO", "US-CT", "US-DE",
+    "US-DC", "US-FL", "US-GA", "US-HI", "US-ID", "US-IL", "US-IN", "US-IA",
+    "US-KS", "US-KY", "US-LA", "US-ME", "US-MD", "US-MA", "US-MI", "US-MN",
+    "US-MS", "US-MO", "US-MT", "US-NE", "US-NV", "US-NH", "US-NJ", "US-NM",
+    "US-NY", "US-NC", "US-ND", "US-OH", "US-OK", "US-OR", "US-PA", "US-RI",
+    "US-SC", "US-SD", "US-TN", "US-TX", "US-UT", "US-VT", "US-VA", "US-WA",
+    "US-WV", "US-WI", "US-WY",
+]
+
+
+def area_cache_path(iso: str) -> str:
+    return os.path.join(CACHE_DIR, f"area_{iso}.json")
+
 # ---------------------------------------------------------------- groups
 #
 # Seven groups, each pinned to the OSM tag that actually carries it. The query
@@ -405,6 +426,13 @@ def main() -> int:
                         help="Harvest one jurisdiction by boundary, e.g. "
                              "US-DC or US-IN (repeatable). This is what the "
                              "verification counts must use.")
+    parser.add_argument("--all-states", action="store_true",
+                        help="Harvest all 50 states + DC by boundary. "
+                             "Resumable per state: a killed or failed run "
+                             "re-reads the states already cached and queries "
+                             "only the gap.")
+    parser.add_argument("--skip", action="append", metavar="ISO",
+                        help="Skip a jurisdiction (repeatable).")
     parser.add_argument("--step", type=float, default=None,
                         help="Tile size in degrees for --bbox (default 1.0).")
     parser.add_argument("--no-cache", action="store_true",
@@ -414,6 +442,83 @@ def main() -> int:
 
     check_disk()
     cam.log(f"disk: {free_gb():.1f} GB free (floor {MIN_FREE_GB} GB)")
+
+    # Whole-country path: every jurisdiction in turn, resumable per state.
+    if args.all_states:
+        cam.probe_endpoints()
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        stats = {"queried": 0, "cached": 0, "failed": 0, "failed_tiles": [],
+                 "deduped": 0, "excluded": {}}
+        per_state: dict = {}
+        raw: list = []
+        todo = [s for s in STATES if s not in (args.skip or [])]
+        for index, iso in enumerate(todo, 1):
+            path = area_cache_path(iso)
+            if os.path.exists(path) and not args.no_cache:
+                with open(path, "r", encoding="utf-8") as handle:
+                    kept = json.load(handle)
+                stats["cached"] += 1
+                cam.log(f"[{index}/{len(todo)}] {iso} cached {len(kept)}")
+            else:
+                check_disk()
+                try:
+                    elements = query_area(iso)
+                except cam.OverpassFailure as failure:
+                    # Record and carry on. A state that failed is simply not in
+                    # the cache, so re-running picks up exactly the gap.
+                    stats["failed"] += 1
+                    stats["failed_tiles"].append({"area": iso, "error": str(failure)})
+                    cam.log(f"[{index}/{len(todo)}] {iso} FAILED {failure}")
+                    continue
+                kept = []
+                for element in elements:
+                    converted = to_place(element)
+                    if converted is None:
+                        continue
+                    place, reason = converted
+                    if reason:
+                        stats["excluded"][reason] = stats["excluded"].get(reason, 0) + 1
+                        continue
+                    if place:
+                        kept.append(place)
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump(kept, handle, separators=(",", ":"))
+                stats["queried"] += 1
+                cam.log(f"[{index}/{len(todo)}] {iso} {len(elements)} elements -> {len(kept)} kept")
+                time.sleep(cam.SLEEP_BETWEEN)
+            per_state[iso] = {}
+            for place in kept:
+                per_state[iso][place["g"]] = per_state[iso].get(place["g"], 0) + 1
+            raw.extend(kept)
+
+        cam.log(f"raw across {len(per_state)} jurisdictions: {len(raw):,}")
+        places = dedupe(raw, stats)
+        for place in places:
+            place.pop("_area", None)
+        places.sort(key=lambda p: (p["g"], p["lat"], p["lon"]))
+        counts: dict = {}
+        for place in places:
+            counts[place["g"]] = counts.get(place["g"], 0) + 1
+        header = {
+            "tables": {"groups": GROUP_ORDER},
+            "date": time.strftime("%Y-%m-%d", time.gmtime()),
+            "counts": counts,
+            "per_state": per_state,
+            "source": "OpenStreetMap contributors, ODbL 1.0 "
+                      "(openstreetmap.org/copyright), via the Overpass API",
+        }
+        os.makedirs(os.path.dirname(args.out), exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as handle:
+            json.dump([header] + places, handle, separators=(",", ":"))
+        cam.log(f"wrote {args.out}: {len(places):,} places")
+        for group in GROUP_ORDER:
+            cam.log(f"  {group:<16} {counts.get(group, 0):,}")
+        cam.log(f"deduped: {stats['deduped']:,}")
+        for reason, number in sorted(stats["excluded"].items()):
+            cam.log(f"excluded {reason}: {number:,}")
+        if stats["failed"]:
+            cam.log(f"FAILED: {[f['area'] for f in stats['failed_tiles']]} — rerun to resume")
+        return 1 if stats["failed"] else 0
 
     # Boundary-scoped path: one query per jurisdiction, no tiling.
     if args.area:
