@@ -1,0 +1,402 @@
+package com.katydid.app
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.katydid.app.design.KatydidColors
+import com.katydid.app.design.KatydidGhostButton
+import com.katydid.app.design.KatydidPrimaryButton
+import com.katydid.app.design.SectionLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URLEncoder
+
+/**
+ * The Places list: seven kinds of important place, and the ten nearest of
+ * whichever the person picks.
+ *
+ * Everything here reads the bundled list. **No network, and nothing the person
+ * looks up is written or logged** — there is no store, no preference and no
+ * log line in this file, by design rather than by accident.
+ *
+ * The plain functions below carry every rule that can be stated without a
+ * screen, so they can be tested on the JVM. Nothing in [PlacesWording] touches
+ * Compose or Android.
+ */
+object PlacesWording {
+
+    /** A kind of place: the group key, the plural tab label, and the singular
+     *  shown when a place has no name of its own. */
+    data class Kind(val group: String, val label: String, val singular: String)
+
+    /** The seven, in the order the panel offers them. */
+    val KINDS: List<Kind> = listOf(
+        Kind("hospital", "Hospitals", "Hospital"),
+        Kind("pharmacy", "Pharmacies", "Pharmacy"),
+        Kind("fuel", "Gas stations", "Gas station"),
+        Kind("supermarket", "Supermarkets", "Supermarket"),
+        Kind("drinking_water", "Drinking water", "Drinking water"),
+        Kind("fire_station", "Fire stations", "Fire station"),
+        Kind("police", "Police", "Police station"),
+    )
+
+    fun kindFor(group: String): Kind? = KINDS.firstOrNull { it.group == group }
+
+    /** What to show as a name. A place with none shows its kind instead, so a
+     *  row is never blank: "Gas station" tells the person what they are
+     *  looking at where an empty line would not. */
+    fun displayName(group: String, name: String?): String {
+        val trimmed = name?.trim().orEmpty()
+        if (trimmed.isNotEmpty()) return trimmed
+        return kindFor(group)?.singular ?: "Place"
+    }
+
+    /** "northeast", not "NE": the list is read aloud by TalkBack and spoken
+     *  initials are worse than words. */
+    private val WORDS = mapOf(
+        "N" to "north", "NE" to "northeast", "E" to "east", "SE" to "southeast",
+        "S" to "south", "SW" to "southwest", "W" to "west", "NW" to "northwest",
+    )
+
+    fun directionWord(bearingDegrees: Double): String {
+        val point = compassPoint(bearingDegrees.toInt())
+        return WORDS[point] ?: point
+    }
+
+    /**
+     * "2.3 mi, northeast".
+     *
+     * Distance comes from [Units.distance], which already switches to feet
+     * below 1000 ft — about 0.19 mi — so the "under 0.2 mi, show feet" rule is
+     * the shared helper's rule rather than a second one invented here.
+     */
+    fun distanceAndDirection(
+        metres: Double,
+        bearingDegrees: Double,
+        metric: Boolean = Units.metric,
+    ): String = "${Units.distance(metres, metric)}, ${directionWord(bearingDegrees)}"
+
+    /** The notes a card shows, in the order they are shown. Empty when none
+     *  apply, which is the common case for most kinds. */
+    fun cardNotes(
+        group: String,
+        hasEmergencyRoom: Boolean,
+        isSpecialty: Boolean,
+        mayBeClosed: Boolean,
+    ): List<String> {
+        val notes = mutableListOf<String>()
+        if (group == "hospital") {
+            // Said either way round, because "no mark" is a FACT about the
+            // record rather than a fact about the hospital: silence would read
+            // as "no emergency room", which is not what the data says.
+            notes += if (hasEmergencyRoom) "Emergency room"
+            else "Emergency room not listed"
+            if (isSpecialty) notes += "Specialty hospital. May not take emergencies."
+        }
+        if (mayBeClosed) notes += "May be closed"
+        return notes
+    }
+
+    /**
+     * A `geo:` link for the person's own map app.
+     *
+     * **Carries the PLACE only — never the person's position.** A directions
+     * intent that embedded a start point would hand the user's location to
+     * whichever app answers, which is exactly what this app exists not to do.
+     * The destination alone is enough; every map app fills in "from here"
+     * itself, locally.
+     */
+    fun geoUri(lat: Double, lon: Double, name: String?): String {
+        val coords = "%.5f,%.5f".format(java.util.Locale.US, lat, lon)
+        val label = name?.trim().orEmpty()
+        if (label.isEmpty()) return "geo:$coords?q=$coords"
+        val encoded = URLEncoder.encode(label, "UTF-8")
+        return "geo:$coords?q=$coords($encoded)"
+    }
+
+    const val SAFETY_LINE =
+        "Places can be missing, moved or closed. In an emergency, call 911."
+    const val FROM_MAP_CENTRE = "From the middle of the map"
+    const val DAMAGED = "The places list could not be read."
+    const val LOADING = "Loading places"
+    const val OPENS_MAP_APP = "Opens your map app, which may use the internet."
+    const val NO_MAP_APP = "No map app found"
+
+    /** "Data from 2026-12-31", or nothing when the date is unknown. */
+    fun dataDateLine(date: String?): String? =
+        date?.trim()?.takeIf { it.isNotEmpty() }?.let { "Places data from $it" }
+
+    /** What TalkBack reads for one row. */
+    fun rowDescription(
+        group: String,
+        name: String?,
+        metres: Double,
+        bearingDegrees: Double,
+        metric: Boolean = Units.metric,
+    ): String = "${displayName(group, name)}, " +
+        distanceAndDirection(metres, bearingDegrees, metric)
+}
+
+// ---------------------------------------------------------------- screen
+
+private const val MIN_TAP_DP = 48
+
+/**
+ * The panel. Picks a kind, then lists the ten nearest.
+ *
+ * [fromPhone] false means [lat]/[lon] is the map's middle rather than the
+ * person's position, and the panel says so instead of implying a fix it does
+ * not have.
+ */
+@Composable
+fun PlacesPanel(
+    lat: Double,
+    lon: Double,
+    fromPhone: Boolean,
+    onShowOnMap: (PlacesIndex.Place) -> Unit,
+    onDirections: (PlacesIndex.Place) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var ready by remember { mutableStateOf(false) }
+    var damaged by remember { mutableStateOf(false) }
+    var dataDate by remember { mutableStateOf<String?>(null) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf<PlacesIndex.Place?>(null) }
+
+    // Off the main thread: a ~3 MB gzip inflate on the UI thread is a visible
+    // stall, and the panel says "Loading places" until it is done.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            PlacesIndex.ensureLoaded(context)
+            dataDate = readDataDate(context)
+        }
+        damaged = PlacesIndex.isDamaged || PlacesIndex.size == 0
+        ready = true
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(KatydidColors.CardSurface, RoundedCornerShape(18.dp))
+            .border(1.dp, KatydidColors.CardBorder, RoundedCornerShape(18.dp))
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionLabel("Places", modifier = Modifier.weight(1f))
+            KatydidGhostButton(
+                label = "Close",
+                fillWidth = false,
+                onClick = onClose,
+                modifier = Modifier.semantics { contentDescription = "Close places" },
+            )
+        }
+
+        if (!fromPhone) {
+            PanelNote(PlacesWording.FROM_MAP_CENTRE)
+        }
+
+        when {
+            !ready -> PanelNote(PlacesWording.LOADING)
+            damaged -> PanelNote(PlacesWording.DAMAGED)
+            else -> {
+                // The seven choices.
+                for (kind in PlacesWording.KINDS) {
+                    val isChosen = chosen == kind.group
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = MIN_TAP_DP.dp)
+                            .background(
+                                if (isChosen) KatydidColors.GreenGlow
+                                else KatydidColors.BackgroundBase,
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable {
+                                chosen = if (isChosen) null else kind.group
+                                selected = null
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .semantics { contentDescription = kind.label },
+                    ) {
+                        PanelText(
+                            kind.label,
+                            colour = if (isChosen) KatydidColors.Green
+                            else KatydidColors.TextPrimary,
+                            weight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                val group = chosen
+                if (group != null) {
+                    val hits = remember(group, lat, lon) {
+                        PlacesIndex.nearest(group, lat, lon, limit = 10)
+                    }
+                    if (hits.isEmpty()) {
+                        PanelNote("Nothing of this kind nearby.")
+                    }
+                    for (hit in hits) {
+                        PlaceRow(hit) { selected = hit.place }
+                    }
+                    PanelNote(PlacesWording.SAFETY_LINE)
+                    PlacesWording.dataDateLine(dataDate)?.let { PanelNote(it) }
+                }
+            }
+        }
+    }
+
+    selected?.let { place ->
+        PlaceCard(
+            place = place,
+            fromLat = lat,
+            fromLon = lon,
+            onShowOnMap = { onShowOnMap(place); selected = null },
+            onDirections = { onDirections(place) },
+            onDismiss = { selected = null },
+        )
+    }
+}
+
+/** One row: name, then distance and direction. */
+@Composable
+private fun PlaceRow(hit: PlacesIndex.Near, onClick: () -> Unit) {
+    val name = PlacesWording.displayName(hit.place.group, hit.place.name)
+    val line = PlacesWording.distanceAndDirection(hit.metres, hit.bearingDegrees)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = MIN_TAP_DP.dp)
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp)
+            // One spoken phrase for the row, rather than two unlabelled lines.
+            .clearAndSetSemantics {
+                contentDescription = PlacesWording.rowDescription(
+                    hit.place.group, hit.place.name, hit.metres, hit.bearingDegrees,
+                )
+            },
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        PanelText(name, weight = FontWeight.SemiBold)
+        PanelText(line, colour = KatydidColors.TextMuted, size = 13)
+    }
+}
+
+/** The card for one place. */
+@Composable
+private fun PlaceCard(
+    place: PlacesIndex.Place,
+    fromLat: Double,
+    fromLon: Double,
+    onShowOnMap: () -> Unit,
+    onDirections: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val kind = PlacesWording.kindFor(place.group)?.singular.orEmpty()
+    val metres = PlacesIndex.metresBetween(fromLat, fromLon, place.lat, place.lon)
+    val bearing = PlacesIndex.bearing(fromLat, fromLon, place.lat, place.lon)
+    val notes = PlacesWording.cardNotes(
+        place.group, place.hasEmergencyRoom, place.isSpecialty, place.mayBeClosed,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .background(KatydidColors.BackgroundBase, RoundedCornerShape(16.dp))
+            .border(1.dp, KatydidColors.CardBorder, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PanelText(
+            PlacesWording.displayName(place.group, place.name),
+            weight = FontWeight.Bold,
+            size = 17,
+        )
+        PanelText(kind, colour = KatydidColors.TextMuted, size = 13)
+        PanelText(
+            PlacesWording.distanceAndDirection(metres, bearing),
+            colour = KatydidColors.TextPrimary,
+            size = 14,
+        )
+        for (note in notes) {
+            PanelText(note, colour = KatydidColors.TextMuted, size = 13)
+        }
+        KatydidPrimaryButton(label = "Show on map", onClick = onShowOnMap)
+        KatydidGhostButton(label = "Get directions", onClick = onDirections)
+        PanelNote(PlacesWording.OPENS_MAP_APP)
+        KatydidGhostButton(label = "Back", onClick = onDismiss)
+    }
+}
+
+@Composable
+private fun PanelNote(text: String) {
+    PanelText(text, colour = KatydidColors.TextDimmer, size = 12)
+}
+
+/**
+ * Text that wraps instead of clipping.
+ *
+ * No `maxLines` and no `TextOverflow.Ellipsis`: at a large font scale these
+ * strings must grow downwards, and a truncated safety line is worse than a
+ * tall one.
+ */
+@Composable
+private fun PanelText(
+    text: String,
+    colour: androidx.compose.ui.graphics.Color = KatydidColors.TextPrimary,
+    size: Int = 15,
+    weight: FontWeight = FontWeight.Normal,
+) {
+    androidx.compose.material3.Text(
+        text = text,
+        color = colour,
+        fontSize = size.sp,
+        fontWeight = weight,
+        textAlign = TextAlign.Start,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** The bundled list's data date, or null when it cannot be read. */
+private fun readDataDate(context: Context): String? = try {
+    context.applicationContext.assets.open("places-us.meta.json").use { stream ->
+        val text = stream.readBytes().decodeToString()
+        Regex("\"dataDate\"\\s*:\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+    }
+} catch (t: Throwable) {
+    null
+}
