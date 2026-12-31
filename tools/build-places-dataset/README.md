@@ -81,6 +81,44 @@ centroid wins: a building's centre is where the place is, while the node may
 sit on an entrance or a label anchor. Unnamed places are never deduped — two
 unnamed drinking fountains 40 m apart are two fountains.
 
+
+## Sources and licenses
+
+Three sources. Each licence page was read directly from the publisher before
+any data was used — not from a search result or a summary.
+
+### 1. OpenStreetMap (all seven groups)
+
+- **Licence:** ODbL 1.0 — <https://openstreetmap.org/copyright>
+- Accessed through the Overpass API.
+- Attribution required: **© OpenStreetMap contributors**.
+
+### 2. USGS National Structures Dataset (hospitals, fire/EMS, police)
+
+- **Licence page read:**
+  <https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits>
+- **Verbatim:** "USGS-authored or produced data and information are considered
+  to be in the U.S. Public Domain."
+- **Verdict: U.S. Public Domain.** Clears the public-domain requirement.
+- USGS asks that credit be given; the citation form they give is
+  `Credit: U.S. Geological Survey`. Carried beside the data and in About.
+- **Prisons are deliberately not taken from this source.**
+
+### 3. All The Places (US chains: pharmacies, fuel, supermarkets)
+
+- **Licence page read:** <https://alltheplaces.xyz/>
+- **Verbatim:** "The downloads provided above and the data contained therein
+  are released under Creative Commons' CC-0 waiver. The spider software that
+  produces this data is licensed under the MIT license."
+- **Verdict: data CC0**, software MIT. Clears the CC0 requirement. Only the
+  data is used; none of their spider code is vendored.
+- Downloads are gzipped ndjson, one GeoJSON feature per line, refreshed
+  weekly. Only the specific brand files needed are fetched, never the full
+  45M-record dump.
+
+**Neither added source is copyleft and neither is GPL**, so the no-GPL rule
+holds for data as well as code.
+
 ## Attribution
 
 Place data: **© OpenStreetMap contributors, ODbL 1.0**
