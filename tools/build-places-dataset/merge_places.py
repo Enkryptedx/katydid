@@ -61,6 +61,8 @@ RADIUS_NO_NAME = 75.0
 RADIUS_STATION = 300.0
 #: Rule 4, fuel: one forecourt, even under two different brands.
 RADIUS_FUEL = 30.0
+#: Rule 3, across two sources: one building, whatever the signs say.
+RADIUS_SAME_BUILDING = 30.0
 #: Rule 5, inside one ATP file.
 RADIUS_INTRA_ATP = 50.0
 #: Rule 9, how far to look before calling an OSM store possibly closed.
@@ -83,8 +85,57 @@ def norm(text) -> str:
     return "".join(ch for ch in str(text or "").lower() if ch.isalnum())
 
 
+#: Words that say what KIND of place it is, not WHICH place it is. Matching on
+#: these joined unrelated businesses: "CVS Pharmacy" matched other drugstores
+#: because both names contain "pharmacy".
+STOPWORDS = frozenset("""
+pharmacy pharmacies drug drugs drugstore store stores market markets
+food foods grocery groceries supermarket medical center centre
+hospital health healthcare gas station stations mart shop shoppe
+fuel service travel plaza express company co inc llc the and
+""".split())
+
+
 def tokens(text) -> set:
-    return {t for t in re.split(r"[^a-z0-9]+", str(text or "").lower()) if len(t) > 2}
+    """Distinctive words only. A shared stopword is not evidence."""
+    raw = {t for t in re.split(r"[^a-z0-9]+", str(text or "").lower())
+           if len(t) > 2}
+    return raw - STOPWORDS
+
+
+#: Brand spellings that mean the same chain. Compared after norm(), so case
+#: and punctuation are already gone.
+BRAND_ALIASES = {
+    "caseysgeneralstore": "caseys",
+    "caseysgeneral": "caseys",
+    "circlek": "circlek",
+    "exxonmobil": "exxon",
+    "phillips66": "phillips66",
+    "conocophillips": "conoco",
+    "kwikstar": "kwiktrip",
+    "samsclub": "samsclub",
+    "pilottravelcenter": "pilot",
+    "flyingjtravelcenter": "flyingj",
+    "loves": "loves",
+    "lovestravelstop": "loves",
+    "murphyexpress": "murphyusa",
+    "walmartsupercenter": "walmart",
+    "walmartneighborhoodmarket": "walmart",
+}
+
+
+def canon_brand(value) -> str:
+    """Fold a brand to a comparable key. "BP"/"bp" and "Casey's"/"Casey's
+    General Store" are the same chain and must compare equal."""
+    key = norm(value)
+    if not key:
+        return ""
+    if key in BRAND_ALIASES:
+        return BRAND_ALIASES[key]
+    for alias, target in BRAND_ALIASES.items():
+        if key.startswith(alias) or alias.startswith(key):
+            return target
+    return key
 
 
 def identity(place) -> str:
@@ -99,9 +150,18 @@ def names_match(a, b) -> bool:
     the other, or they share a distinctive word. A looser test merges an
     Exxon into a Shell because both names end in "gas station".
     """
-    a_brand, b_brand = norm(a.get("b")), norm(b.get("b"))
+    a_brand, b_brand = canon_brand(a.get("b")), canon_brand(b.get("b"))
     if a_brand and b_brand:
         if a_brand == b_brand or a_brand in b_brand or b_brand in a_brand:
+            return True
+    # One side often has only a brand (All The Places) and the other only a
+    # name (OpenStreetMap), so compare across the two fields as well.
+    for brand, other in ((a_brand, b), (b_brand, a)):
+        if not brand:
+            continue
+        other_name = canon_brand(other.get("n")) or norm(other.get("n"))
+        if other_name and (brand == other_name or brand in other_name
+                           or other_name in brand):
             return True
     a_id, b_id = norm(identity(a)), norm(identity(b))
     if not a_id or not b_id:
@@ -133,36 +193,87 @@ def different_station(a, b) -> bool:
     return False
 
 
-def may_match(a, b, group: str) -> bool:
-    """Is this pair the same place? Distance is checked by the caller."""
-    if group == "fuel":
-        # Rule 4: one forecourt. Brands may differ -- a site rebrands and the
-        # two sources disagree about which sign is up.
-        return True
-    if group in ("fire_station", "police"):
-        # Rule 3: same place unless positively different.
-        return not different_station(a, b)
-    if not identity(a) or not identity(b):
-        # Rule 2: "if one of them has no name or brand, 75 metres is enough".
-        # There is nothing to compare, so POSITION decides alone -- and
-        # radius_for() has already tightened the distance to 75 m for exactly
-        # this case. names_match() returns False on a missing identity, so
-        # without this branch the 75 m rule was unreachable dead code: an
-        # unnamed OSM row 60 m from an Aldi never joined.
-        return True
-    return names_match(a, b)
+#: Rule 6. Good Neighbor Pharmacy is a BANNER over independent drugstores that
+#: keep their own names, so its rows pair with a local chemist, never with a
+#: national chain. "Target Pharmacy" and "Schnucks Pharmacy" are CVS-operated
+#: counters, so those may join CVS.
+BIG_CHAINS = ("cvs", "walgreens", "walgreen", "duanereade", "riteaid",
+              "kroger", "safeway", "albertsons", "costco", "samsclub",
+              "walmart", "publix", "meijer", "heb", "hyvee", "wegmans",
+              "giantEagle", "aldi", "lidl", "target", "schnucks")
+CVS_COUNTERS = ("targetpharmacy", "schnuckspharmacy")
 
 
-def radius_for(a, b, group: str) -> float:
+def is_good_neighbor(place) -> bool:
+    return "goodneighbor" in canon_brand(place.get("b")) or \
+        "goodneighbor" in norm(place.get("n"))
+
+
+def is_big_chain(place) -> bool:
+    key = canon_brand(place.get("b")) or norm(place.get("n"))
+    if not key:
+        return False
+    if any(c in key for c in CVS_COUNTERS):
+        return True
+    return any(key.startswith(c.lower()) or c.lower() in key
+               for c in (x.lower() for x in BIG_CHAINS))
+
+
+def both_say_police_and_sheriff(a, b) -> bool:
+    """Rule 3's exception: a police department and a sheriff's office sharing
+    one building stay as two places, but ONLY when both names clearly say so.
+    One ambiguous name is not enough to split a single building in two."""
+    a_n, b_n = norm(a.get("n")), norm(b.get("n"))
+    if not a_n or not b_n:
+        return False
+    a_pol, a_sher = "police" in a_n, "sheriff" in a_n
+    b_pol, b_sher = "police" in b_n, "sheriff" in b_n
+    return (a_pol and b_sher and not a_sher and not b_pol) or \
+           (a_sher and b_pol and not a_pol and not b_sher)
+
+
+def pair_matches(a, b, group: str, distance: float) -> bool:
+    """Is this pair the same place, at this distance?
+
+    Distance is an argument rather than a separate radius lookup because rule
+    2 for gas is a set of ALTERNATIVES -- 30 m with any brand, 150 m with the
+    same brand, 75 m when one side is unnamed -- and a single radius cannot
+    express that.
+    """
+    unnamed = not identity(a) or not identity(b)
+
     if group == "fuel":
-        return RADIUS_FUEL
+        if distance <= RADIUS_FUEL:
+            return True                      # one forecourt, any brand
+        if distance <= RADIUS_NO_NAME and unnamed:
+            return True                      # nothing to compare on
+        if distance <= RADIUS and names_match(a, b):
+            return True                      # same brand, a little further
+        return False
+
     if group in ("fire_station", "police"):
-        return RADIUS_STATION
-    if not identity(a) or not identity(b):
-        return RADIUS_NO_NAME
+        if distance <= RADIUS_SAME_BUILDING:
+            # One building. Names and station numbers may disagree between
+            # sources; that does not make it two buildings. The one exception
+            # is a police department and a sheriff's office sharing a roof.
+            return not both_say_police_and_sheriff(a, b)
+        if distance <= RADIUS_STATION:
+            return not different_station(a, b)
+        return False
+
+    if group == "pharmacy":
+        # Rule 6.
+        if is_good_neighbor(a) or is_good_neighbor(b):
+            other = b if is_good_neighbor(a) else a
+            if is_big_chain(other):
+                return False                 # never a national chain
+            return distance <= RADIUS_NO_NAME
+
+    if unnamed:
+        return distance <= RADIUS_NO_NAME
     if group == "hospital":
-        return RADIUS_HOSPITAL
-    return RADIUS
+        return distance <= RADIUS_HOSPITAL and names_match(a, b)
+    return distance <= RADIUS and names_match(a, b)
 
 
 # ------------------------------------------------------------------ load
@@ -242,9 +353,7 @@ def merge_group(rows: list, group: str, radius_cap: float) -> tuple:
             if place["s"] == other["s"]:
                 continue          # same source: handled by rule 5 separately
             d = metres(place["lat"], place["lon"], other["lat"], other["lon"])
-            if d > radius_for(place, other, group):
-                continue
-            if not may_match(place, other, group):
+            if not pair_matches(place, other, group, d):
                 continue
             pairs.append((d, idx, jdx))
     pairs.sort()
@@ -307,6 +416,63 @@ def join_intra_atp(rows: list) -> tuple:
     return out, joins
 
 
+#: Rule 4. Groups where a second pass runs. Drinking water is excluded: two
+#: unnamed fountains 40 m apart in one park are two fountains, and a
+#: name-blind pass would silently halve them.
+SECOND_PASS_GROUPS = ("hospital", "fire_station", "police", "fuel",
+                      "pharmacy", "supermarket")
+RADIUS_SECOND_PASS = 50.0
+
+
+def second_pass(rows: list, group: str) -> tuple:
+    """Catch doubles the first match could not.
+
+    Two kinds of leftover exist after the main pass. Doubles INSIDE one source
+    -- OpenStreetMap carries the same firehouse twice -- are never considered
+    by merge_group(), which skips same-source pairs. And a row can be stranded
+    beside a pair that already joined, because rule 1 lets each place match
+    once: "Painter Volunteer Fire Department" sitting next to an
+    already-joined Painter station.
+
+    Only joins when the names match or one side has no name. NEVER two
+    different names, so a police department and a separate sheriff's office
+    50 m apart stay two places.
+    """
+    if group not in SECOND_PASS_GROUPS:
+        return rows, 0
+    cell = RADIUS_SECOND_PASS / 111320.0 * 1.6
+    buckets: dict = {}
+    for idx, place in enumerate(rows):
+        buckets.setdefault(grid_key(place, cell), []).append(idx)
+    pairs = []
+    for idx, place in enumerate(rows):
+        for jdx in neighbours(buckets, place, cell):
+            if jdx <= idx:
+                continue
+            other = rows[jdx]
+            d = metres(place["lat"], place["lon"], other["lat"], other["lon"])
+            if d > RADIUS_SECOND_PASS:
+                continue
+            a_id, b_id = identity(place), identity(other)
+            if a_id and b_id:
+                if not names_match(place, other):
+                    continue          # two different names: keep both
+            pairs.append((d, idx, jdx))
+    pairs.sort()
+    taken = [False] * len(rows)
+    out, joins = [], 0
+    for _d, idx, jdx in pairs:
+        if taken[idx] or taken[jdx]:
+            continue
+        taken[idx] = taken[jdx] = True
+        out.append(join_pair(rows[idx], rows[jdx]))
+        joins += 1
+    for idx, place in enumerate(rows):
+        if not taken[idx]:
+            out.append(place)
+    return out, joins
+
+
 def brand_first_name(place) -> dict:
     """Rule 7. "Asheville" for an Ingles, "TX0326" for a Valero: if the name
     does not show the brand, put the brand first and keep the old name after
@@ -357,11 +523,14 @@ def main() -> int:
 
     merged: list = []
     joins_by_group: dict = {}
+    second_pass_joins: dict = {}
     for group, rows in by_group.items():
         cap = max(RADIUS_STATION, RADIUS_HOSPITAL) if group in (
             "fire_station", "police", "hospital") else RADIUS
         out, joins = merge_group(rows, group, cap)
-        joins_by_group[group] = joins
+        out, extra = second_pass(out, group)
+        joins_by_group[group] = joins + extra
+        second_pass_joins[group] = extra
         merged.extend(out)
 
     # Rule 9: an OSM CVS or Walgreens with no ATP pharmacy within 300 m.
@@ -411,6 +580,7 @@ def main() -> int:
         "counts_indiana": ind,
         "joined": joins_by_group,
         "joined_within_atp": intra_joins,
+        "joined_second_pass": second_pass_joins,
         "maybe_closed": maybe_closed,
         "dropped_not_full_grocery": dropped_rule8,
         "source_dates": {
@@ -445,6 +615,7 @@ def main() -> int:
               f"{joins_by_group.get(group,0):>9,}{dc.get(group,0):>7,}"
               f"{ind.get(group,0):>8,}")
     print(f"joined inside ATP files: {intra_joins:,}")
+    print(f"second-pass joins: {sum(second_pass_joins.values()):,}")
     print(f"may be closed (c=1): {maybe_closed:,}")
     print(f"dropped, not full grocery: {dropped_rule8}")
     return 0

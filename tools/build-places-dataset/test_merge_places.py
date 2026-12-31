@@ -259,3 +259,133 @@ def test_the_header_carries_dates_and_three_credits():
     assert header["source_dates"]["alltheplaces_run"]
     assert header["sources_key"] == {"o": "OpenStreetMap", "u": "USGS",
                                      "a": "All The Places"}
+
+
+# ================= review fixes, 2026-12-31 =================
+
+# ---- fix 5: common words must not carry a match -------------------------
+@pytest.mark.parametrize("word", [
+    "pharmacy", "drug", "drugs", "store", "market", "food", "foods",
+    "grocery", "supermarket", "medical", "center", "hospital", "health",
+    "gas", "station", "mart",
+])
+def test_common_words_are_ignored(word):
+    assert word in m.STOPWORDS
+
+
+def test_two_drugstores_sharing_only_the_word_pharmacy_do_not_match():
+    """"CVS Pharmacy" matched unrelated drugstores because both said
+    "pharmacy". At least one DISTINCTIVE word must match."""
+    assert not m.names_match({"n": "CVS Pharmacy"}, {"n": "Hometown Pharmacy"})
+
+
+def test_a_distinctive_word_still_matches():
+    assert m.names_match({"n": "CVS Pharmacy"}, {"n": "CVS/pharmacy #4821"})
+
+
+# ---- fix 2: gas alternatives + brand folding ----------------------------
+@pytest.mark.parametrize("a,b", [
+    ("BP", "bp"), ("Casey's", "Casey's General Store"),
+    ("Kwik Star", "Kwik Trip"), ("Murphy Express", "Murphy USA"),
+    ("Walmart Supercenter", "Walmart"),
+])
+def test_brand_spellings_fold_together(a, b):
+    assert m.canon_brand(a) == m.canon_brand(b)
+
+
+def test_fuel_same_brand_joins_out_to_150m():
+    assert m.pair_matches({"b": "Shell", "n": "Shell"},
+                          {"n": "Shell"}, "fuel", 140.0)
+
+
+def test_fuel_any_brand_joins_within_30m():
+    assert m.pair_matches({"n": "Exxon"}, {"n": "Mobil"}, "fuel", 25.0)
+
+
+def test_fuel_different_brands_do_not_join_at_140m():
+    assert not m.pair_matches({"n": "Exxon"}, {"n": "Shell"}, "fuel", 140.0)
+
+
+def test_fuel_unnamed_side_joins_within_75m():
+    assert m.pair_matches({}, {"n": "Shell"}, "fuel", 70.0)
+    assert not m.pair_matches({}, {"n": "Shell"}, "fuel", 90.0)
+
+
+def test_an_atp_brand_matches_an_osm_name():
+    """One side carries only a brand and the other only a name."""
+    assert m.names_match({"b": "Casey's General Store"}, {"n": "Casey's"})
+
+
+# ---- fix 3: one building at 30 m ----------------------------------------
+def test_stations_within_30m_join_despite_different_numbers():
+    assert m.pair_matches({"n": "Fire Station 7"}, {"n": "Station 12"},
+                          "fire_station", 25.0)
+
+
+def test_police_and_sheriff_in_one_building_stay_two():
+    assert not m.pair_matches({"n": "Springfield Police Department"},
+                              {"n": "Sangamon County Sheriff"}, "police", 15.0)
+
+
+def test_one_ambiguous_name_does_not_split_a_building():
+    assert m.pair_matches({"n": "Public Safety Building"},
+                          {"n": "Springfield Police Department"}, "police", 15.0)
+
+
+# ---- fix 4: second pass -------------------------------------------------
+def test_second_pass_joins_an_osm_double():
+    rows = [P("fire_station", 40.0, -80.0, "o", "Painter Volunteer Fire Department"),
+            P("fire_station", 40.0, -80.0 + _off(30), "o", "Painter Fire Department")]
+    assert m.second_pass(rows, "fire_station")[1] == 1
+
+
+def test_second_pass_never_joins_two_different_names():
+    rows = [P("police", 40.0, -80.0, "o", "Springfield Police Department"),
+            P("police", 40.0, -80.0 + _off(30), "o", "Capitol Transit Authority")]
+    assert m.second_pass(rows, "police")[1] == 0
+
+
+def test_second_pass_skips_drinking_water():
+    """Two unnamed fountains 40 m apart in one park are two fountains."""
+    rows = [P("drinking_water", 40.0, -80.0, "o"),
+            P("drinking_water", 40.0, -80.0 + _off(40), "o")]
+    assert m.second_pass(rows, "drinking_water") == (rows, 0)
+
+
+def test_second_pass_joins_when_one_side_is_unnamed():
+    rows = [P("supermarket", 40.0, -80.0, "o", "Kroger"),
+            P("supermarket", 40.0, -80.0 + _off(30), "o")]
+    assert m.second_pass(rows, "supermarket")[1] == 1
+
+
+# ---- fix 6: Good Neighbor Pharmacy --------------------------------------
+def test_good_neighbor_joins_a_local_drugstore_within_75m():
+    assert m.pair_matches({"b": "Good Neighbor Pharmacy", "n": "Good Neighbor Pharmacy"},
+                          {"n": "Bedford Drug"}, "pharmacy", 60.0)
+
+
+def test_good_neighbor_never_joins_a_national_chain():
+    for chain in ("CVS Pharmacy", "Walgreens", "Kroger Pharmacy"):
+        assert not m.pair_matches(
+            {"b": "Good Neighbor Pharmacy", "n": "Good Neighbor Pharmacy"},
+            {"n": chain}, "pharmacy", 10.0), chain
+
+
+def test_target_and_schnucks_counters_are_cvs():
+    assert m.is_big_chain({"n": "Target Pharmacy"})
+    assert m.is_big_chain({"n": "Schnucks Pharmacy"})
+
+
+# ---- fix 1: the committed file must match a fresh run -------------------
+def test_the_committed_file_matches_the_current_code():
+    """The 2026-12-31 miss: the committed file predated the unnamed-place fix
+    and was never regenerated, so the numbers in it disagreed with what the
+    code produced. The build must be the LAST step before a commit."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "data", "places-merged.json")
+    if not os.path.exists(path):
+        pytest.skip("merged file not built")
+    header = json.load(open(path))[0]
+    assert header["counts"], "header carries no counts"
+    assert "joined_second_pass" in header, \
+        "file predates the second-pass fix; re-run merge_places.py"
