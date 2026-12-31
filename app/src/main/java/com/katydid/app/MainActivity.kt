@@ -263,6 +263,12 @@ internal data class MapBounds(
 internal class MapZoomControls {
     internal var zoomIn: (() -> Unit)? = null
     internal var zoomOut: (() -> Unit)? = null
+
+    /**
+     * Stop following and go to a place: latitude, longitude. Inert until a
+     * map exists, like the zoom pair above.
+     */
+    internal var moveTo: ((Double, Double) -> Unit)? = null
 }
 
 /**
@@ -628,6 +634,11 @@ fun KatydidScreen() {
         mutableStateOf(SignatureCategory.DEFAULT_ENABLED)
     }
     var filtersOpen by remember { mutableStateOf(false) }
+
+    // The Places panel, and the one thing it can fail at: no app on the phone
+    // answers a geo: link. Neither is saved - see PlacesPanel.
+    var placesOpen by remember { mutableStateOf(false) }
+    var placesNotice by remember { mutableStateOf<String?>(null) }
 
     // Which of the three areas is showing, and a counter bumped on each
     // radio-permission result so availability is re-read after a grant.
@@ -1625,7 +1636,9 @@ fun KatydidScreen() {
             // north-up (following unchanged), the next back to the way you
             // are going; the choice is the Map direction setting. Flat while
             // north-up was chosen, so the way back is one tap.
+            val compassRect = controls.compass
             if (view == MainView.MAP && newMapEnabled && userLocation != null &&
+                compassRect != null && !placesOpen &&
                 (DriveCamera.compassVisible(mapHeading) || !settings.headingUp)
             ) {
                 CompassButton(
@@ -1640,8 +1653,8 @@ fun KatydidScreen() {
                         }
                     },
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 8.dp, top = 8.dp)
+                        .align(Alignment.BottomStart)
+                        .padding(start = compassRect.left.dp, bottom = compassRect.bottom.dp)
                         .zIndex(2f),
                 )
             }
@@ -1702,7 +1715,7 @@ fun KatydidScreen() {
                         active = enabledKinds.size < CameraKind.entries.size,
                         onClick = {
                             filtersOpen = !filtersOpen
-                            if (filtersOpen) offlineOpen = false
+                            if (filtersOpen) { offlineOpen = false; placesOpen = false }
                         },
                     )
                 }
@@ -1711,7 +1724,7 @@ fun KatydidScreen() {
                         busy = offline.saving,
                         onClick = {
                             offlineOpen = !offlineOpen
-                            if (offlineOpen) filtersOpen = false
+                            if (offlineOpen) { filtersOpen = false; placesOpen = false }
                         },
                     )
                 }
@@ -1796,7 +1809,7 @@ fun KatydidScreen() {
             // the stacking, but these controls do nothing useful while a panel
             // is open anyway, and a destructive control must not share space
             // with anything. So they come off the screen entirely.
-            val panelOpen = offlineOpen || filtersOpen
+            val panelOpen = offlineOpen || filtersOpen || placesOpen
             if (!panelOpen) {
                 // Every button is placed from its OWN rectangle - end inset and
                 // bottom inset both derived - rather than from a per-control
@@ -1845,6 +1858,44 @@ fun KatydidScreen() {
                         modifier = place(rect),
                     )
                 }
+                // Top left, above the compass. From its own rectangle like
+                // every other button, so the overlap sweep can see it.
+                controls.places?.let { rect ->
+                    PlacesButton(
+                        onClick = {
+                            placesNotice = null
+                            selectedCamera = null
+                            placesOpen = true
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = rect.left.dp, bottom = rect.bottom.dp),
+                    )
+                }
+            }
+
+            // zIndex 5f like the filter and offline panels, and composed after
+            // them, so an open Places panel covers those two buttons as well.
+            if (placesOpen && locateTarget == null) {
+                val fix = userLocation
+                PlacesPanel(
+                    lat = fix?.latitude ?: centerLatitude,
+                    lon = fix?.longitude ?: centerLongitude,
+                    fromPhone = fix != null,
+                    onShowOnMap = { spot ->
+                        placesOpen = false
+                        zoomControls.moveTo?.invoke(spot.lat, spot.lon)
+                    },
+                    onDirections = { spot ->
+                        placesNotice = if (openInMapApp(context, spot)) null else PlacesWording.NO_MAP_APP
+                    },
+                    onClose = { placesOpen = false },
+                    notice = placesNotice,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .zIndex(5f)
+                        .padding(8.dp),
+                )
             }
 
             // Replaces the silent network fetch an online map would do here.
@@ -2539,6 +2590,58 @@ private fun FilterButton(active: Boolean, onClick: () -> Unit, modifier: Modifie
     }
 }
 
+/** Opens the Places panel. Same disc and colours as the other map controls. */
+@Composable
+private fun PlacesButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val night = LocalNightMode.current.enabled
+    val glyph = if (night) NightPalette.CONTROL_GLYPH_NIGHT else Color(0xFF1B6FB8)
+    val fill = if (night) NightPalette.CONTROL_FILL_NIGHT else Color.White
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = fill,
+        contentColor = glyph,
+        modifier = modifier.semantics { contentDescription = "Places" },
+    ) {
+        // A map pin: a round head running down to a point, with a hole in it.
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val midX = size.width / 2f
+            val r = size.width * 0.32f
+            val headY = size.height * 0.38f
+            val point = Path().apply {
+                moveTo(midX - r * 0.92f, headY + r * 0.40f)
+                lineTo(midX + r * 0.92f, headY + r * 0.40f)
+                lineTo(midX, size.height * 0.96f)
+                close()
+            }
+            drawPath(point, color = glyph)
+            drawCircle(color = glyph, radius = r, center = Offset(midX, headY))
+            drawCircle(color = fill, radius = r * 0.42f, center = Offset(midX, headY))
+        }
+    }
+}
+
+/**
+ * Hand one place to the person's own map app. False when no app answers.
+ *
+ * The link holds the PLACE only - see [PlacesWording.geoUri]. Started and
+ * caught rather than asked about first: asking needs a package query
+ * declaration in the manifest, and catching gives the same answer.
+ */
+private fun openInMapApp(context: Context, place: PlacesIndex.Place): Boolean = try {
+    val name = PlacesWording.displayName(place.group, place.name)
+    context.startActivity(
+        android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse(PlacesWording.geoUri(place.lat, place.lon, name)),
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+    true
+} catch (e: android.content.ActivityNotFoundException) {
+    false
+} catch (e: SecurityException) {
+    false
+}
+
 /**
  * Opens the offline-map sheet.
  *
@@ -3003,9 +3106,16 @@ private fun OsmMap(
     DisposableEffect(mapView, zoomControls) {
         zoomControls.zoomIn = { mapView.controller.zoomIn() }
         zoomControls.zoomOut = { mapView.controller.zoomOut() }
+        zoomControls.moveTo = { latitude, longitude ->
+            // Or the next fix would pull the map straight back off the place.
+            locationOverlay.disableFollowLocation()
+            smoothRecenter(mapView, latitude, longitude)
+            settleBounds(mapView, reportBounds)
+        }
         onDispose {
             zoomControls.zoomIn = null
             zoomControls.zoomOut = null
+            zoomControls.moveTo = null
         }
     }
 

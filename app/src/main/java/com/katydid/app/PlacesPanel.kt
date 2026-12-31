@@ -196,6 +196,8 @@ fun PlacesPanel(
     onDirections: (PlacesIndex.Place) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Shown on the card, for "No map app found". Null shows nothing. */
+    notice: String? = null,
 ) {
     val context = LocalContext.current
     var ready by remember { mutableStateOf(false) }
@@ -311,6 +313,14 @@ fun PlacesPanel(
                             .defaultMinSize(minHeight = MIN_TAP_DP.dp)
                             .background(KatydidColors.BackgroundBase, RoundedCornerShape(12.dp))
                             .clickable {
+                                // A different kind must not show the last
+                                // kind's places under its own heading while
+                                // the new search runs.
+                                if (k.group != searchedGroup) {
+                                    hits = emptyList()
+                                    searchedGroup = null
+                                    searching = true
+                                }
                                 chosen = k.group
                                 selected = null
                                 view = PlacesView.LIST
@@ -346,6 +356,7 @@ fun PlacesPanel(
                         onShowOnMap = { onShowOnMap(place) },
                         onDirections = { onDirections(place) },
                     )
+                    notice?.let { PanelText(it, weight = FontWeight.SemiBold) }
                     PanelNote(PlacesWording.SAFETY_LINE)
                 }
             }

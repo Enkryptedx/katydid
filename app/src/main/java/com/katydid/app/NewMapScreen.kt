@@ -1270,12 +1270,25 @@ internal fun NewMapScreen(
                 intendedZoom = z
                 map.animateCamera(CameraUpdateFactory.zoomTo(z))
             }
+            // "Show on map" from the Places panel. Following stops first, and
+            // the first-fix centring counts as done, so the next fix cannot
+            // pull the map back off the place.
+            zoomControls.moveTo = { latitude, longitude ->
+                onFollowChange(DriveCamera.onUserMoved(followNow))
+                startState = startState.copy(centredOnce = true, locatePending = false)
+                val density = context.resources.displayMetrics.density
+                val z = DriveCamera.firstZoom(density)
+                intendedZoom = z
+                map.setPadding(0, 0, (MapControlLayout.CONTROL_COLUMN_DP * density).toInt(), 0)
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), z))
+            }
         }
         onDispose {
             // Cleared so a stale lambda cannot drive a destroyed map after a
             // switch back to osmdroid.
             zoomControls.zoomIn = null
             zoomControls.zoomOut = null
+            zoomControls.moveTo = null
         }
     }
 
