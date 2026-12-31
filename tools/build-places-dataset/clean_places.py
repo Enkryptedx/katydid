@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Clean the harvested places file: things that would send someone wrong.
+
+Runs as a SEPARATE step after the harvest, against `data/places-us.json`, so
+nothing ever has to be downloaded again to re-clean. Every rule reports a
+count and prints examples, because a cleanup rule that is too strict is worse
+than no rule -- it deletes real places silently.
+
+Specialty hospitals are MARKED, never deleted: they get `"t": "specialty"` so
+the app can keep them out of the main hospital list while still being able to
+show them.
+
+One field the brief hoped for is not available. The harvest kept only group,
+position, name and the ER mark, so `healthcare:speciality` is NOT in the file
+and the specialty rule is name-based only. Re-harvesting to add that tag would
+mean re-downloading all 51 states, which this step exists to avoid. Recorded
+rather than worked around.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter, defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+DEFAULT_IN = os.path.join(REPO_ROOT, "data", "places-us.json")
+
+# ---------------------------------------------------------------- patterns
+
+#: Mental-health hospitals. Marked specialty, not removed.
+MENTAL = re.compile(
+    r"\b(behaviou?ral|mental health|psychiatric|psychiatry|psychiatrist|"
+    r"behavioral health|state hospital for the insane)\b", re.I)
+
+#: Rehabilitation / recovery hospitals. Marked specialty, not removed.
+REHAB = re.compile(
+    r"\b(rehab|rehabilitation|recovery center|recovery centre|"
+    r"detox|substance abuse|addiction)\b", re.I)
+
+#: Animal medicine. Removed: a vet cannot treat a person.
+#: Note these are few, because vets are tagged amenity=veterinary which the
+#: harvest never queried. This rule is a safety net, not a bulk filter.
+ANIMAL = re.compile(
+    r"(veterinar|animal (hospital|clinic|care|medical|emergency)|"
+    r"\bequine\b|\bpet (hospital|clinic|care)\b|banfield|\bvca\b)", re.I)
+
+#: Custody and enforcement sites that are not a police station you can walk
+#: into for help.
+POLICE_DROP = re.compile(
+    r"\b(jail|detention|detention center|correctional|corrections|prison|"
+    r"penitentiary|impound|tow (yard|lot)|border patrol|"
+    r"immigration and customs|\bice\b processing)\b", re.I)
+
+#: Training-only sites, for both police and fire.
+TRAINING = re.compile(
+    r"\b(training (center|centre|facility|academy|ground|grounds|site|tower)|"
+    r"fire academy|police academy|academy|burn building|burn tower|"
+    r"drill (ground|grounds|tower)|training)\b", re.I)
+
+#: Words proving a REAL operational station, used to rescue a site whose name
+#: merely also mentions training -- "Fire Station 2 & Training" stays.
+REAL_STATION = re.compile(
+    r"\b(station|engine|ladder|truck|company|co\.|battalion|headquarters|"
+    r"hq|department|dept|firehouse|fire hall|precinct|substation|post)\b", re.I)
+
+#: Permanently shut. "formerly" is EXCLUDED on purpose: it usually introduces
+#: a previous name for a station that is open today, e.g. "Sandy Spring Fire
+#: Station 4 (Formerly Atlanta Station 39)". Matching "former" as a whole word
+#: catches "(Former)" and "[Former!]" where a startswith test would not, while
+#: the negative lookahead keeps "formerly" safe.
+CLOSED = re.compile(
+    r"(\bformer\b(?!ly)|\bclosed\b|\bdisused\b|\babandoned\b|\bdemolished\b|"
+    r"\bno longer\b|\binactive\b|\bout of service\b|\bvacant\b|\bdefunct\b)",
+    re.I)
+
+
+def clean(places: list, verbose: bool = True) -> tuple:
+    removed: dict = defaultdict(list)
+    marked: list = []
+    kept: list = []
+
+    for place in places:
+        name = place.get("n") or ""
+        group = place["g"]
+
+        # 1. Animal medicine -- any group. A veterinary pharmacy will not fill
+        #    a human prescription either, so it goes with the vets.
+        if name and ANIMAL.search(name):
+            removed["animal/vet"].append(place)
+            continue
+
+        # 2. Permanently shut, any group.
+        if name and CLOSED.search(name):
+            removed["closed/former"].append(place)
+            continue
+
+        # 3. Police: custody and enforcement-only sites.
+        if group == "police" and name and POLICE_DROP.search(name):
+            removed["police: custody/enforcement"].append(place)
+            continue
+
+        # 4. Training-only, police and fire. A name that also proves a real
+        #    operational station is kept.
+        if group in ("police", "fire_station") and name and TRAINING.search(name):
+            if not REAL_STATION.search(name):
+                removed[f"{group}: training-only"].append(place)
+                continue
+
+        # 5. Specialty hospitals -- MARKED, not removed. An ER mark wins:
+        #    Arnold Palmer Hospital for Children carries one, so it is never
+        #    marked specialty however its name reads.
+        if group == "hospital" and name and place.get("er") != 1:
+            if MENTAL.search(name):
+                place["t"] = "specialty"
+                marked.append(("mental health", place))
+            elif REHAB.search(name):
+                place["t"] = "specialty"
+                marked.append(("rehab", place))
+
+        kept.append(place)
+
+    # 6. Exact copies: same group AND same position. Keep the first, and
+    #    prefer one that carries a name over one that does not.
+    seen: dict = {}
+    order: list = []
+    exact_dupes = 0
+    for place in kept:
+        key = (place["g"], place["lat"], place["lon"])
+        if key in seen:
+            exact_dupes += 1
+            prior = seen[key]
+            # Keep the richer record: a name beats no name, an ER mark counts.
+            if (not prior.get("n") and place.get("n")) or \
+               (place.get("er") == 1 and prior.get("er") != 1):
+                seen[key].clear()
+                seen[key].update(place)
+            continue
+        seen[key] = place
+        order.append(place)
+    deduped = order
+
+    return deduped, removed, marked, exact_dupes
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--in", dest="src", default=DEFAULT_IN)
+    parser.add_argument("--out", dest="dst", default=DEFAULT_IN)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--examples", type=int, default=10)
+    args = parser.parse_args()
+
+    with open(args.src, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    header, places = data[0], data[1:]
+    before = len(places)
+    before_groups = Counter(p["g"] for p in places)
+
+    kept, removed, marked, exact_dupes = clean(places)
+
+    print(f"before: {before:,} places")
+    print(f"after:  {len(kept):,} places  "
+          f"({before - len(kept):,} removed)\n")
+
+    print("REMOVED, by rule:")
+    for rule in sorted(removed):
+        rows = removed[rule]
+        print(f"\n  {rule}: {len(rows)}")
+        for place in rows[:args.examples]:
+            print(f"      {place['g']:<14} {(place.get('n') or '(unnamed)')[:52]}")
+    print(f"\n  exact duplicates (same group + position): {exact_dupes}")
+
+    print(f"\nMARKED specialty (kept, flagged t=specialty): {len(marked)}")
+    by_kind: dict = defaultdict(list)
+    for kind, place in marked:
+        by_kind[kind].append(place)
+    for kind in sorted(by_kind):
+        rows = by_kind[kind]
+        print(f"\n  {kind}: {len(rows)}")
+        for place in rows[:args.examples]:
+            print(f"      {(place.get('n') or '')[:58]}")
+
+    # Guard rails the owner named explicitly.
+    names = {(p.get("n") or "").lower() for p in kept}
+    checks = [
+        ("Arnold Palmer Hospital for Children present",
+         any("arnold palmer" in n for n in names)),
+        ("Arnold Palmer NOT marked specialty",
+         all(p.get("t") != "specialty" for p in kept
+             if "arnold palmer" in (p.get("n") or "").lower())),
+        ("'Formerly' station kept",
+         any("formerly" in n for n in names)),
+    ]
+    print("\nGUARDS:")
+    ok = True
+    for label, passed in checks:
+        print(f"  {'PASS' if passed else 'FAIL'}  {label}")
+        ok = ok and passed
+    if not ok:
+        print("\nREFUSING to write: a guard failed.")
+        return 1
+
+    after_groups = Counter(p["g"] for p in kept)
+    print("\nby group, before -> after:")
+    for group in sorted(before_groups):
+        print(f"  {group:<16} {before_groups[group]:>8,} -> {after_groups[group]:>8,}")
+    spec = sum(1 for p in kept if p.get("t") == "specialty")
+    print(f"  hospitals flagged specialty: {spec:,}")
+
+    if args.dry_run:
+        print("\n--dry-run: nothing written")
+        return 0
+
+    header = dict(header)
+    header["counts"] = dict(after_groups)
+    header["cleaned"] = True
+    tmp = args.dst + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump([header] + kept, handle, separators=(",", ":"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, args.dst)
+    print(f"\nwrote {args.dst}: {len(kept):,} places")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
