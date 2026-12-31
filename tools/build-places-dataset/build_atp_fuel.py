@@ -29,7 +29,11 @@ from clean_places import clean, country_is_us, in_claimed_state  # noqa: E402
 CACHE = os.path.join(HERE, ".cache-atp")
 OUT = os.path.join(REPO_ROOT, "data", "places-atp-fuel.json")
 RUN = "2026-12-26-13-32-33"
-BASE = f"https://alltheplaces-data.openaddresses.io/runs/{RUN}/output"
+#: Same empty-body story as the other groups; 2026-12-05 is the first
+#: complete walmart_us. Recorded separately in the header.
+WALMART_RUN = "2026-12-05-13-32-33"
+MIRROR = "https://alltheplaces-data.openaddresses.io/runs"
+BASE = f"{MIRROR}/{RUN}/output"
 
 STATES_50_DC = frozenset("""
 AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO
@@ -142,11 +146,14 @@ def is_fuel(props: dict) -> bool:
 
 def fetch(spider: str) -> str | None:
     os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, f"{spider}.geojson")
+    run = WALMART_RUN if spider == "walmart_us" else RUN
+    tag = spider if run == RUN else f"{spider}@{run}"
+    path = os.path.join(CACHE, f"{tag}.geojson")
     if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
     try:
-        with urllib.request.urlopen(f"{BASE}/{spider}.geojson", timeout=300) as r:
+        with urllib.request.urlopen(f"{MIRROR}/{run}/output/{spider}.geojson",
+                                    timeout=300) as r:
             if r.status != 200:
                 return None
             blob = r.read()
@@ -288,6 +295,7 @@ def main() -> int:
         "date": time.strftime("%Y-%m-%d", time.gmtime()),
         "counts": {"fuel": len(kept)},
         "run": RUN,
+        "walmart_run": WALMART_RUN,
         "brands_used": {label: n for label, _s, n, _o in used},
         "brands_skipped": {label: why for label, _s, why in skipped},
         "pairs_within_50m": pairs,

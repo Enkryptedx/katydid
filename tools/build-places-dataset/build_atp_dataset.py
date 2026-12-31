@@ -45,7 +45,13 @@ from clean_places import clean, country_is_us, in_claimed_state  # noqa: E402
 CACHE = os.path.join(HERE, ".cache-atp")
 OUT = os.path.join(REPO_ROOT, "data", "places-atp-pharmacy.json")
 RUN = "2026-12-26-13-32-33"
-BASE = f"https://alltheplaces-data.openaddresses.io/runs/{RUN}/output"
+#: walmart_us answers HTTP 200 with an EMPTY BODY in the pinned run. Walking
+#: the live run history back from newest, 2026-12-19 is unparseable and
+#: 2026-12-12 holds 95 records against ~4,600 stores; 2026-12-05 is the first
+#: COMPLETE one at 4,037. Recorded separately in the header, never folded in.
+WALMART_RUN = "2026-12-05-13-32-33"
+MIRROR = "https://alltheplaces-data.openaddresses.io/runs"
+BASE = f"{MIRROR}/{RUN}/output"
 
 STATES_50_DC = frozenset("""
 AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO
@@ -96,14 +102,16 @@ def is_pharmacy(props: dict) -> bool:
 
 def fetch(spider: str) -> str | None:
     os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, f"{spider}.geojson")
+    run = WALMART_RUN if spider == "walmart_us" else RUN
+    tag = spider if run == RUN else f"{spider}@{run}"
+    path = os.path.join(CACHE, f"{tag}.geojson")
     # A 0-byte file is NOT a cached answer. walmart_us returned HTTP 200 with
     # an empty body in this run, and an `os.path.exists` check alone read that
     # back as complete on the retry -- the same truncated-cache-as-complete
     # trap the harvester's atomic writes exist to stop.
     if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
-    url = f"{BASE}/{spider}.geojson"
+    url = f"{MIRROR}/{run}/output/{spider}.geojson"
     try:
         with urllib.request.urlopen(url, timeout=300) as r:
             if r.status != 200:
@@ -212,6 +220,7 @@ def main() -> int:
         "date": time.strftime("%Y-%m-%d", time.gmtime()),
         "counts": {"pharmacy": len(kept)},
         "run": RUN,
+        "walmart_run": WALMART_RUN,
         "brands_used": {label: n for label, _s, n, _o in used},
         "brands_skipped": {label: why for label, _s, why in skipped},
         "source": "All The Places (alltheplaces.xyz), CC0. Data only; "

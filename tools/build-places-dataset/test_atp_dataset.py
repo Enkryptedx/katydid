@@ -177,3 +177,23 @@ def test_pharmacy_rejects_a_perth_position():
         assert b.rows_for(path) == []
     finally:
         _o.unlink(path)
+
+
+def test_walmart_is_fetched_from_the_earlier_complete_run():
+    assert b.WALMART_RUN == "2026-12-05-13-32-33" and b.WALMART_RUN != b.RUN
+
+
+def test_walmart_still_contributes_no_pharmacy_rows():
+    """Verified at source: amenity=None on all 4,037, departments=None
+    throughout. A complete file was found and it still marks no pharmacy."""
+    import json as _j, os as _o, tempfile as _t
+    feat = {"geometry": {"coordinates": [-97.74, 30.27]},
+            "properties": {"shop": "supermarket", "addr:state": "TX",
+                           "name": "Walmart Supercenter", "brand": "Walmart"}}
+    fdn, path = _t.mkstemp(suffix=".geojson")
+    with _o.fdopen(fdn, "w") as fh:
+        _j.dump({"type": "FeatureCollection", "features": [feat]}, fh)
+    try:
+        assert b.rows_for(path) == []
+    finally:
+        _o.unlink(path)

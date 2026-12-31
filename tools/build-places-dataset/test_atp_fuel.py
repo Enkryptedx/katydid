@@ -195,3 +195,20 @@ def test_the_written_header_records_the_pair_count():
         pytest.skip("fuel file not built in this checkout")
     header = json.load(open(path))[0]
     assert header["pairs_within_50m"] > 1000
+
+
+def test_walmart_is_fetched_from_the_earlier_complete_run():
+    """walmart_us is empty in the pinned run, so the builder reaches back to
+    the first complete weekly run and records that date in the header."""
+    assert f.WALMART_RUN == "2026-12-05-13-32-33"
+    assert f.WALMART_RUN != f.RUN
+
+
+def test_walmart_still_contributes_no_fuel_rows():
+    """Checked at the SOURCE, not inferred from the filter: that file carries
+    amenity=None on all 4,037 features, shop=supermarket on 4,034, and
+    departments=None throughout. It marks no gas station itself, so it adds
+    nothing here -- "don't assume every Walmart has a pharmacy" turned out to
+    apply to fuel as well."""
+    assert not _rows({"shop": "supermarket", "addr:state": "TX",
+                      "name": "Walmart Supercenter", "brand": "Walmart"})
