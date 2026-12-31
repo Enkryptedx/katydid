@@ -64,10 +64,21 @@ BRANDS = {
     "meijer_us": ("Meijer", r"meijer"),
     "giant_eagle_us": ("Giant Eagle", r"giant.?eagle"),
     "publix_us": ("Publix", r"publix"),
+    "h_e_b_us": ("H-E-B", r"\bh.?e.?b\b"),
+    "walmart_us": ("Walmart", r"walmart"),
+    "sams_club": ("Sam's Club", r"sam.?s club"),
     "hy_vee_us": ("Hy-Vee", r"hy.?vee"),
     "target_us": ("Target", r"target"),
     "wegmans_us": ("Wegmans", r"wegmans"),
 }
+
+#: Names that are NOT a pharmacy even though the source marked one. The Little
+#: Clinic is Kroger's walk-in CLINIC brand: it rides in on the grocery
+#: pharmacy marker but dispenses nothing, and sending someone there for a
+#: prescription is the wrong-place failure this pipeline exists to prevent.
+#: 128 rows, not the 126 first counted -- there are "- Tennessee" and
+#: "- Ohio" variants too, which is why this matches as a prefix.
+NOT_A_PHARMACY = re.compile(r"^\s*the little clinic\b", re.I)
 
 #: A brand is skipped when it holds under this share of the OSM count for the
 #: same brand. Set from measurement: Hy-Vee came back at 0.14 and is plainly
@@ -86,7 +97,11 @@ def is_pharmacy(props: dict) -> bool:
 def fetch(spider: str) -> str | None:
     os.makedirs(CACHE, exist_ok=True)
     path = os.path.join(CACHE, f"{spider}.geojson")
-    if os.path.exists(path):
+    # A 0-byte file is NOT a cached answer. walmart_us returned HTTP 200 with
+    # an empty body in this run, and an `os.path.exists` check alone read that
+    # back as complete on the retry -- the same truncated-cache-as-complete
+    # trap the harvester's atomic writes exist to stop.
+    if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
     url = f"{BASE}/{spider}.geojson"
     try:
@@ -95,6 +110,8 @@ def fetch(spider: str) -> str | None:
                 return None
             blob = r.read()
     except Exception:
+        return None
+    if not blob.strip():
         return None
     tmp = path + ".tmp"
     with open(tmp, "wb") as fh:
@@ -123,6 +140,16 @@ def rows_for(path: str) -> list:
         name = props.get("name") or props.get("brand")
         if not name:
             continue
+        if NOT_A_PHARMACY.search(str(name)):
+            continue
+        # A bare "Pharmacy" names nothing a person could look for. Giant Eagle
+        # ships all 205 of its rows that way, with the real identity only in
+        # `brand` ("Giant Eagle Pharmacy"), so prefer brand when the name is
+        # generic rather than publishing 205 anonymous points.
+        if str(name).strip().lower() in ("pharmacy", "rx", "drug store"):
+            brand = props.get("brand") or props.get("operator")
+            if brand:
+                name = brand
         out.append({"g": "pharmacy",
                     "lat": round(float(coords[1]), 5),
                     "lon": round(float(coords[0]), 5),

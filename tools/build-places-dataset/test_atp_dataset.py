@@ -71,3 +71,78 @@ def test_clean_is_imported_not_reimplemented():
     source = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "build_atp_dataset.py"), encoding="utf-8").read()
     assert "from clean_places import clean" in source
+
+
+# ---------------------------------------------------- not-a-pharmacy names
+@pytest.mark.parametrize("name", [
+    "The Little Clinic",
+    "The Little Clinic - Tennessee",
+    "The Little Clinic - Ohio",
+    "the little clinic",
+])
+def test_the_little_clinic_is_not_a_pharmacy(name):
+    """Kroger's walk-in CLINIC brand rides in on the grocery pharmacy marker
+    but dispenses nothing. 128 rows, not the 126 first counted -- the
+    "- Tennessee" and "- Ohio" variants are why this matches as a prefix."""
+    assert b.NOT_A_PHARMACY.search(name)
+
+
+@pytest.mark.parametrize("name", [
+    "CVS Pharmacy", "Walgreens", "Kroger", "Little Clinic Pharmacy",
+    "Clinic Pharmacy of Little Rock",
+])
+def test_real_pharmacies_are_not_caught_by_the_clinic_rule(name):
+    """Anchored at the start so a pharmacy merely containing those words
+    survives."""
+    assert not b.NOT_A_PHARMACY.search(name)
+
+
+# ------------------------------------------------------- generic names
+def test_a_bare_pharmacy_name_falls_back_to_brand():
+    """Giant Eagle ships all 205 of its rows named only "Pharmacy", with the
+    real identity in `brand`. Publishing 205 anonymous points helps nobody."""
+    feat = {"geometry": {"coordinates": [-80.0, 40.0]},
+            "properties": {"amenity": "pharmacy", "addr:state": "PA",
+                           "name": "Pharmacy", "brand": "Giant Eagle Pharmacy"}}
+    import json as _j, os as _o, tempfile
+    fd, path = tempfile.mkstemp(suffix=".geojson")
+    with _o.fdopen(fd, "w") as fh:
+        _j.dump({"type": "FeatureCollection", "features": [feat]}, fh)
+    try:
+        rows = b.rows_for(path)
+    finally:
+        _o.unlink(path)
+    assert len(rows) == 1
+    assert rows[0]["n"] == "Giant Eagle Pharmacy"
+
+
+def test_a_real_name_is_never_replaced_by_brand():
+    feat = {"geometry": {"coordinates": [-80.0, 40.0]},
+            "properties": {"amenity": "pharmacy", "addr:state": "PA",
+                           "name": "Smith's", "brand": "Kroger"}}
+    import json as _j, os as _o, tempfile
+    fd, path = tempfile.mkstemp(suffix=".geojson")
+    with _o.fdopen(fd, "w") as fh:
+        _j.dump({"type": "FeatureCollection", "features": [feat]}, fh)
+    try:
+        rows = b.rows_for(path)
+    finally:
+        _o.unlink(path)
+    assert rows[0]["n"] == "Smith's"
+
+
+# ------------------------------------------------- the five named chains
+def test_the_five_chains_charlie_named_are_all_in_the_brand_list():
+    """Whether used or skipped, each must APPEAR so it lands in the header's
+    brands_skipped with a reason instead of silently missing."""
+    labels = {label for label, _pat in b.BRANDS.values()}
+    for chain in ("Walmart", "Sam's Club", "H-E-B"):
+        assert chain in labels, f"{chain} missing from BRANDS"
+
+
+def test_health_mart_and_medicine_shoppe_have_no_spider():
+    """Neither exists in the project at all, so there is nothing to fetch.
+    Recorded here so the next person does not re-probe for them."""
+    joined = " ".join(b.BRANDS).lower()
+    assert "health_mart" not in joined
+    assert "medicine_shoppe" not in joined
