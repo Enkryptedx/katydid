@@ -20,6 +20,7 @@ local.properties
 tools/build-camera-dataset/.cache/
 tools/build-places-dataset/.cache/
 tools/build-places-dataset/.cache-usgs/
+tools/build-places-dataset/.cache-atp/
 tools/build-enforcement-dataset/.cache/
 tools/build-traffic-camera-dataset/.cache/
 tools/build-signature-tables/.cache/
