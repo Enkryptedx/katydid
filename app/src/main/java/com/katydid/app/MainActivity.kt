@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -105,6 +106,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.katydid.app.design.ChipTone
@@ -639,6 +641,9 @@ fun KatydidScreen() {
     // answers a geo: link. Neither is saved - see PlacesPanel.
     var placesOpen by remember { mutableStateOf(false) }
     var placesNotice by remember { mutableStateOf<String?>(null) }
+    // The pins, and the place whose pin was tapped so its card opens first.
+    val placesOnMap = remember { PlacesOnMap() }
+    var placesStart by remember { mutableStateOf<PlacesIndex.Place?>(null) }
 
     // Which of the three areas is showing, and a counter bumped on each
     // radio-permission result so availability is re-read after a grant.
@@ -1552,6 +1557,14 @@ fun KatydidScreen() {
                     },
                     onCamera = { sharedCamera = it },
                     onDotsDrawn = { dotsInView = it },
+                    places = placesOnMap,
+                    onPlace = { spot ->
+                        placesNotice = null
+                        placesStart = spot
+                        filtersOpen = false
+                        offlineOpen = false
+                        placesOpen = true
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -1678,6 +1691,7 @@ fun KatydidScreen() {
                     StatusPill(text = mapNotice!!)
                 }
                 compassNote?.let { note -> StatusPill(text = note) }
+                if (newMapEnabled && placesOnMap.needsZoom) StatusPill(text = PlacesPinRules.ZOOM_IN)
                 CamerasInViewPill(
                     count = inViewCount,
                     dots = dotsInView,
@@ -1864,6 +1878,7 @@ fun KatydidScreen() {
                     PlacesButton(
                         onClick = {
                             placesNotice = null
+                            placesStart = null
                             selectedCamera = null
                             placesOpen = true
                         },
@@ -1872,30 +1887,6 @@ fun KatydidScreen() {
                             .padding(start = rect.left.dp, bottom = rect.bottom.dp),
                     )
                 }
-            }
-
-            // zIndex 5f like the filter and offline panels, and composed after
-            // them, so an open Places panel covers those two buttons as well.
-            if (placesOpen && locateTarget == null) {
-                val fix = userLocation
-                PlacesPanel(
-                    lat = fix?.latitude ?: centerLatitude,
-                    lon = fix?.longitude ?: centerLongitude,
-                    fromPhone = fix != null,
-                    onShowOnMap = { spot ->
-                        placesOpen = false
-                        zoomControls.moveTo?.invoke(spot.lat, spot.lon)
-                    },
-                    onDirections = { spot ->
-                        placesNotice = if (openInMapApp(context, spot)) null else PlacesWording.NO_MAP_APP
-                    },
-                    onClose = { placesOpen = false },
-                    notice = placesNotice,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .zIndex(5f)
-                        .padding(8.dp),
-                )
             }
 
             // Replaces the silent network fetch an online map would do here.
@@ -2227,6 +2218,14 @@ fun KatydidScreen() {
             MapBottomChrome(
                 onSaveArea = { offlineOpen = true },
                 onStateMaps = { view = MainView.STATE_MAPS },
+                onPlaces = {
+                    placesNotice = null
+                    placesStart = null
+                    selectedCamera = null
+                    filtersOpen = false
+                    offlineOpen = false
+                    placesOpen = true
+                },
                 newMapEnabled = newMapEnabled,
                 fallbackLine = mapFellBack?.let { MapStyleWording.fallbackLine(it) },
                 modifier = Modifier
@@ -2260,6 +2259,50 @@ fun KatydidScreen() {
         // lands on exactly the list the user left - and the radios never stop,
         // because they are driven from this screen's scope rather than from
         // whichever view happens to be on top.
+        // Places takes the whole screen as well. Inside the map's own box it had
+        // three rows to show, and none at all at the largest text size, where
+        // the blocks above and below the map leave it no height.
+        if (placesOpen && view == MainView.MAP && locateTarget == null) {
+            val fix = userLocation
+            val togglePlaceKind = { group: String ->
+                placesOnMap.toggle(group)
+                // Get out of the way so the pins can be seen.
+                if (group in placesOnMap.shown) placesOpen = false
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(5f)
+                    .nightVisionOverlay(stealth)
+                    .background(KatydidColors.BackgroundBase)
+                    // Nothing underneath may be tapped or dragged through it.
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .safeDrawingPadding(),
+            ) {
+                PlacesPanel(
+                    lat = fix?.latitude ?: centerLatitude,
+                    lon = fix?.longitude ?: centerLongitude,
+                    fromPhone = fix != null,
+                    onShowOnMap = { spot ->
+                        placesOpen = false
+                        placesOnMap.picked = spot
+                        zoomControls.moveTo?.invoke(spot.lat, spot.lon)
+                    },
+                    onDirections = { spot ->
+                        placesNotice = if (openInMapApp(context, spot)) null else PlacesWording.NO_MAP_APP
+                    },
+                    onClose = { placesOpen = false },
+                    notice = placesNotice,
+                    start = placesStart,
+                    shownKinds = placesOnMap.shown,
+                    // The old map draws no pins, so it is not offered them.
+                    onToggleKind = if (newMapEnabled) togglePlaceKind else null,
+                    onHideAll = { placesOnMap.clear() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
         if (identifyOpen) {
             IdentifyDeviceScreen(
                 state = identify,
@@ -2333,6 +2376,7 @@ private fun MapAttribution(newMap: Boolean, modifier: Modifier = Modifier) {
         },
         color = if (night) NightPalette.CREDIT_TEXT_NIGHT else Color.Black,
         fontSize = 11.sp,
+        lineHeight = 14.sp,
         textAlign = TextAlign.Center,
         modifier = modifier
             .background(
@@ -3370,6 +3414,7 @@ private fun MapTopChrome(
     onTestAlert: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val compact = LocalDensity.current.fontScale >= COMPACT_CHROME_FONT_SCALE
     val verdict = when (banner.level) {
         AlertLevel.RED -> Verdict.ALERT
         AlertLevel.AMBER -> Verdict.WORTH_A_LOOK
@@ -3401,7 +3446,7 @@ private fun MapTopChrome(
 
         // Horizontally scrollable so a long label can never clip a count. The
         // three kinds are always all present, including the zeros.
-        Row(
+        if (!compact) Row(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -3424,8 +3469,8 @@ private fun MapTopChrome(
         // statement - there was no way to act on it. An old list is the one
         // staleness in this app the user can actually fix, so the fix sits
         // next to the fact.
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!compact) Spacer(modifier = Modifier.height(6.dp))
+        if (!compact) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = DatasetWording.settingsLine(datasetAgeDays, datasetBuiltIn, datasetDate, datasetDownloadedOn),
                 color = KatydidColors.TextMuted,
@@ -3513,6 +3558,7 @@ private fun MapTopChrome(
 private fun MapBottomChrome(
     onSaveArea: () -> Unit,
     onStateMaps: () -> Unit,
+    onPlaces: () -> Unit,
     newMapEnabled: Boolean,
     /** Set while the old map is standing in for the new one this session. */
     fallbackLine: String?,
@@ -3522,6 +3568,7 @@ private fun MapBottomChrome(
     // tap away and still says the same thing; it just no longer costs three
     // lines of map on every open.
     var coverageOpen by remember { mutableStateOf(false) }
+    val compact = LocalDensity.current.fontScale >= COMPACT_CHROME_FONT_SCALE
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -3536,7 +3583,7 @@ private fun MapBottomChrome(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Row(
+        if (!compact) Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -3569,7 +3616,7 @@ private fun MapBottomChrome(
                     .wrapContentSize(Alignment.Center),
             )
         }
-        if (coverageOpen) {
+        if (coverageOpen && !compact) {
             Text(
                 text = MAP_COVERAGE_NOTE,
                 color = KatydidColors.TextFaint,
@@ -3597,6 +3644,22 @@ private fun MapBottomChrome(
                     .heightIn(min = 40.dp)
                     .padding(horizontal = 4.dp, vertical = 10.dp),
             )
+            // Also here, not only as the pin on the map: at the largest text
+            // size the map can be too short to hold its buttons.
+            Text(
+                text = "Places \u203a",
+                color = KatydidColors.TextPrimary,
+                fontFamily = Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onPlaces() }
+                    .semantics { contentDescription = "Places: hospitals, gas, pharmacies and more" }
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+            )
             Spacer(modifier = Modifier.weight(1f))
             // The test switch and the fps readout are gone from here. The map
             // style is a setting (Settings -> Map style), and a fallback is
@@ -3614,7 +3677,9 @@ private fun MapBottomChrome(
         // "Add a camera" is hidden until it does something. A disabled button
         // plus a note explaining that it is disabled was two more lines of
         // map; the feature will bring its own button back when it lands.
-        KatydidGhostButton(
+        // At very large text it gives way to the map and the tabs below; the
+        // offline button on the map opens the same panel.
+        if (!compact) KatydidGhostButton(
             label = "Save this area",
             onClick = onSaveArea,
             modifier = Modifier.fillMaxWidth(),
@@ -3622,6 +3687,13 @@ private fun MapBottomChrome(
         Spacer(modifier = Modifier.height(4.dp))
     }
 }
+
+/**
+ * From this font scale the map screen keeps only its warnings, credits, links
+ * and tabs. With everything shown, the largest text left the map no height and
+ * pushed the bottom tabs off the screen, so there was no way to leave the map.
+ */
+const val COMPACT_CHROME_FONT_SCALE: Float = 1.5f
 
 /** The coverage caveat under the map, behind the info button. */
 const val MAP_COVERAGE_NOTE: String =

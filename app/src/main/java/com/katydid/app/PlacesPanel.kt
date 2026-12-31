@@ -1,6 +1,7 @@
 package com.katydid.app
 
 import android.content.Context
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
@@ -145,6 +145,15 @@ object PlacesWording {
         return "geo:$coords?q=$coords($encoded)"
     }
 
+    /** A choice's label, saying so when its pins are on the map. */
+    fun choiceLabel(kind: Kind, onMap: Boolean): String =
+        if (onMap) "${kind.label} (on the map)" else kind.label
+
+    fun toggleLabel(onMap: Boolean): String =
+        if (onMap) "Hide these from the map" else "Show these on the map"
+
+    const val HIDE_ALL = "Hide all places from the map"
+
     const val SAFETY_LINE =
         "Places can be missing, moved or closed. In an emergency, call 911."
     const val FROM_MAP_CENTRE = "From the middle of the map"
@@ -198,14 +207,23 @@ fun PlacesPanel(
     modifier: Modifier = Modifier,
     /** Shown on the card, for "No map app found". Null shows nothing. */
     notice: String? = null,
+    /** Opens on this place's card, for a tapped pin. Null opens the choices. */
+    start: PlacesIndex.Place? = null,
+    /** The kinds with pins on the map right now. */
+    shownKinds: Set<String> = emptySet(),
+    /** Switches one kind's pins. Null means this map cannot draw them. */
+    onToggleKind: ((String) -> Unit)? = null,
+    onHideAll: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var ready by remember { mutableStateOf(false) }
     var damaged by remember { mutableStateOf(false) }
     var dataDate by remember { mutableStateOf<String?>(null) }
-    var view by remember { mutableStateOf(PlacesView.CHOICES) }
-    var chosen by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf<PlacesIndex.Place?>(null) }
+    // Keyed on [start], so tapping a second pin while a card is open shows the
+    // second place.
+    var view by remember(start) { mutableStateOf(if (start == null) PlacesView.CHOICES else PlacesView.CARD) }
+    var chosen by remember(start) { mutableStateOf(start?.group) }
+    var selected by remember(start) { mutableStateOf(start) }
 
     // The last answer stays on screen while a new one is being found, so the
     // list does not blink empty every time the person takes a step.
@@ -247,13 +265,23 @@ fun PlacesPanel(
     }
 
     // Card goes back to the list, list back to the choices, choices close.
-    BackHandler(enabled = true) {
+    // A card opened from its pin on the map goes back to the map.
+    fun goBack() {
         when (view) {
-            PlacesView.CARD -> { selected = null; view = PlacesView.LIST }
+            PlacesView.CARD -> if (start != null && selected == start) {
+                onClose()
+            } else {
+                selected = null
+                view = PlacesView.LIST
+            }
             PlacesView.LIST -> { chosen = null; view = PlacesView.CHOICES }
             PlacesView.CHOICES -> onClose()
         }
     }
+    BackHandler(enabled = true) { goBack() }
+
+    // Each view starts at its own top, not wherever the last one was scrolled.
+    val scroll = remember(view, chosen, selected) { ScrollState(0) }
 
     Column(
         modifier = modifier
@@ -261,7 +289,7 @@ fun PlacesPanel(
             .background(KatydidColors.CardSurface, RoundedCornerShape(18.dp))
             .border(1.dp, KatydidColors.CardBorder, RoundedCornerShape(18.dp))
             .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val kind = chosen?.let { PlacesWording.kindFor(it) }
@@ -281,13 +309,7 @@ fun PlacesPanel(
                 KatydidGhostButton(
                     label = "Back",
                     fillWidth = false,
-                    onClick = {
-                        if (view == PlacesView.CARD) {
-                            selected = null; view = PlacesView.LIST
-                        } else {
-                            chosen = null; view = PlacesView.CHOICES
-                        }
-                    },
+                    onClick = { goBack() },
                     modifier = Modifier.semantics { contentDescription = "Back" },
                 )
                 SectionLabel(
@@ -326,14 +348,24 @@ fun PlacesPanel(
                                 view = PlacesView.LIST
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .semantics { contentDescription = k.label },
+                            .semantics { contentDescription = PlacesWording.choiceLabel(k, k.group in shownKinds) },
                     ) {
-                        PanelText(k.label, weight = FontWeight.SemiBold)
+                        PanelText(PlacesWording.choiceLabel(k, k.group in shownKinds), weight = FontWeight.SemiBold)
                     }
+                }
+                if (shownKinds.isNotEmpty()) {
+                    KatydidGhostButton(label = PlacesWording.HIDE_ALL, onClick = onHideAll)
                 }
             }
 
             view == PlacesView.LIST -> {
+                val group = chosen
+                if (onToggleKind != null && group != null) {
+                    KatydidGhostButton(
+                        label = PlacesWording.toggleLabel(group in shownKinds),
+                        onClick = { onToggleKind(group) },
+                    )
+                }
                 if (hits.isEmpty()) {
                     PanelNote(if (searching) PlacesWording.LOADING else "Nothing of this kind nearby.")
                 }
@@ -451,6 +483,7 @@ private fun PanelText(
         text = text,
         color = colour,
         fontSize = size.sp,
+        lineHeight = (size * 1.3f).sp,
         fontWeight = weight,
         textAlign = TextAlign.Start,
         modifier = Modifier.fillMaxWidth(),

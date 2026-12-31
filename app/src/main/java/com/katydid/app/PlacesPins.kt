@@ -1,0 +1,199 @@
+package com.katydid.app
+
+import android.graphics.PointF
+import android.graphics.RectF
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+
+/**
+ * What the map should show of the Places list, for this session only.
+ *
+ * Which kinds somebody switched on says something about them, so it is held in
+ * memory and never saved or logged - the same rule [PlacesPanel] keeps.
+ */
+@Stable
+internal class PlacesOnMap {
+    /** The kinds switched on, by group key. Empty is the default: no pins. */
+    var shown: Set<String> by mutableStateOf(emptySet())
+
+    /** The one place sent here by "Show on map". Drawn whatever [shown] says. */
+    var picked: PlacesIndex.Place? by mutableStateOf(null)
+
+    /** True while kinds are on but the map is too far out to draw them. */
+    var needsZoom: Boolean by mutableStateOf(false)
+
+    fun toggle(group: String) {
+        shown = if (group in shown) shown - group else shown + group
+    }
+
+    fun clear() {
+        shown = emptySet()
+        picked = null
+    }
+}
+
+/**
+ * The rules for the pins, with no map in them, so they run on the JVM.
+ *
+ * A pin is a white disc with a coloured rim and a letter. Cameras are plain
+ * filled dots, so the two cannot be mistaken for each other even by somebody
+ * who cannot tell the colours apart.
+ */
+internal object PlacesPinRules {
+
+    /** Letter and colour for one kind. */
+    data class Look(val letter: String, val color: String)
+
+    val LOOKS: Map<String, Look> = mapOf(
+        "hospital" to Look("H", "#C62828"),
+        "pharmacy" to Look("Rx", "#2E7D32"),
+        "fuel" to Look("G", "#5D4037"),
+        "supermarket" to Look("S", "#6A1B9A"),
+        "drinking_water" to Look("W", "#0277BD"),
+        "fire_station" to Look("F", "#BF360C"),
+        "police" to Look("P", "#1A237E"),
+    )
+
+    /** Below this MapLibre zoom a city is one heap of discs, so none are drawn. */
+    const val MIN_ZOOM = 10.5
+
+    /** Discs on screen at once, shared out between the kinds switched on. */
+    const val MAX_PINS = 240
+
+    const val ZOOM_IN = "Zoom in to see places"
+
+    fun limitPerKind(kinds: Int): Int = if (kinds <= 0) 0 else MAX_PINS / kinds
+
+    fun needsZoom(shown: Set<String>, zoom: Double): Boolean =
+        shown.isNotEmpty() && zoom < MIN_ZOOM
+
+    /**
+     * Names a place without its name: kind and position. Rides on the drawn
+     * feature so a tap finds the exact place again, rather than matching the
+     * rounded position the renderer hands back.
+     */
+    fun keyOf(place: PlacesIndex.Place): String =
+        "%s:%.5f,%.5f".format(java.util.Locale.US, place.group, place.lat, place.lon)
+
+    /** The picked place first, then the rest, each place once. */
+    fun merge(picked: PlacesIndex.Place?, others: List<PlacesIndex.Place>): Map<String, PlacesIndex.Place> {
+        val out = LinkedHashMap<String, PlacesIndex.Place>()
+        if (picked != null) out[keyOf(picked)] = picked
+        for (place in others) out.putIfAbsent(keyOf(place), place)
+        return out
+    }
+
+    /**
+     * The GeoJSON the pins are drawn from. Only fixed words and numbers go in,
+     * never a place's name, so there is nothing here that needs escaping.
+     */
+    fun geoJson(places: Map<String, PlacesIndex.Place>, picked: PlacesIndex.Place?): String {
+        val pickedKey = picked?.let { keyOf(it) }
+        val sb = StringBuilder(64 + places.size * 160)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        var first = true
+        for ((key, place) in places) {
+            val look = LOOKS[place.group] ?: continue
+            if (!first) sb.append(',')
+            first = false
+            val at = "%.5f,%.5f".format(java.util.Locale.US, place.lon, place.lat)
+            sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""").append(at)
+                .append("""]},"properties":{"k":"""").append(key)
+                .append("""","t":"""").append(look.letter)
+                .append("""","c":"""").append(look.color)
+                .append("""","p":""").append(key == pickedKey)
+                .append("}}")
+        }
+        return sb.append("]}").toString()
+    }
+}
+
+/** The pins on the map itself. Everything here runs on the main thread. */
+internal object PlacesPins {
+    const val SOURCE = "places-pins"
+    const val PICKED_LAYER = "places-pin-picked"
+    const val DISC_LAYER = "places-pin-disc"
+    const val LETTER_LAYER = "places-pin-letter"
+
+    /** Draw [json], adding the source and layers if this style has none yet. */
+    fun draw(style: Style, json: String, night: Boolean) {
+        val source = style.getSource(SOURCE) as? GeoJsonSource
+        if (source != null) {
+            source.setGeoJson(json)
+            return
+        }
+        style.addSource(GeoJsonSource(SOURCE, json))
+        // Under the person's own dot when it is already there, so the dot is
+        // never hidden by a pin.
+        val above = if (style.getLayer(NewMap.ME_ACCURACY_LAYER) != null) {
+            NewMap.ME_ACCURACY_LAYER
+        } else {
+            NewMap.PLACES_LAYER
+        }
+        val color = Expression.toColor(Expression.get("c"))
+        val rim = if (night) Expression.toColor(Expression.literal(NIGHT_INK)) else color
+        style.addLayerBelow(
+            CircleLayer(PICKED_LAYER, SOURCE).withProperties(
+                PropertyFactory.circleRadius(19f),
+                PropertyFactory.circleColor(rim),
+                PropertyFactory.circleOpacity(0.35f),
+            ).withFilter(Expression.eq(Expression.get("p"), Expression.literal(true))),
+            above,
+        )
+        style.addLayerBelow(
+            CircleLayer(DISC_LAYER, SOURCE).withProperties(
+                PropertyFactory.circleRadius(11f),
+                PropertyFactory.circleColor(if (night) NIGHT_FILL else "#FFFFFF"),
+                PropertyFactory.circleStrokeColor(rim),
+                PropertyFactory.circleStrokeWidth(2f),
+            ),
+            above,
+        )
+        style.addLayerBelow(
+            SymbolLayer(LETTER_LAYER, SOURCE).withProperties(
+                PropertyFactory.textField(Expression.get("t")),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(12f),
+                PropertyFactory.textColor(rim),
+                // Heavier than the font: a hairline letter is lost outdoors.
+                PropertyFactory.textHaloColor(rim),
+                PropertyFactory.textHaloWidth(0.4f),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            ),
+            above,
+        )
+    }
+
+    /** The place whose pin is nearest the finger, or null if none is under it. */
+    fun placeAt(
+        map: MapLibreMap,
+        screen: PointF,
+        slopPx: Float,
+        drawn: Map<String, PlacesIndex.Place>,
+    ): PlacesIndex.Place? {
+        if (drawn.isEmpty()) return null
+        val box = RectF(screen.x - slopPx, screen.y - slopPx, screen.x + slopPx, screen.y + slopPx)
+        return map.queryRenderedFeatures(box, DISC_LAYER)
+            .mapNotNull { drawn[it.getStringProperty("k")] }
+            .minByOrNull {
+                val at = map.projection.toScreenLocation(LatLng(it.lat, it.lon))
+                val dx = at.x - screen.x
+                val dy = at.y - screen.y
+                dx * dx + dy * dy
+            }
+    }
+
+    private const val NIGHT_FILL = "#2A1013"
+    private const val NIGHT_INK = "#C2434B"
+}

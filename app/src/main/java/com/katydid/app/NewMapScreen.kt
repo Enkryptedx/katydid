@@ -238,6 +238,9 @@ object NewMap {
         add(ME_ARROW_LAYER)
         add(SAVED_RASTER_LAYER)
         add(SAVED_TINT_LAYER)
+        add(PlacesPins.PICKED_LAYER)
+        add(PlacesPins.DISC_LAYER)
+        add(PlacesPins.LETTER_LAYER)
     }
 
     /** Every source the app adds. */
@@ -246,6 +249,7 @@ object NewMap {
         for (kind in CameraKind.entries) add(sourceId(kind))
         add(ME_SOURCE)
         add(SAVED_SOURCE)
+        add(PlacesPins.SOURCE)
     }
 
     /** The per-kind sources stop generating tiles here; the renderer overzooms past it. */
@@ -406,15 +410,21 @@ internal fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, Str
         out.toString()
     }
 
-    val nationalOut = StringWriter(1 shl 18)
+    // Sized up front. A StringWriter that grows doubles its array and holds the
+    // old one while copying, and on a phone with a small heap that is what ran
+    // the app out of memory on launch: this one string was ~17 million
+    // characters. The zeros left out below are the other half of the saving.
+    val nationalOut = StringWriter(64 + cells.size * NATIONAL_CELL_CHARS)
     val national = JsonWriter(nationalOut).apply { beginFeatureCollection() }
     for (cell in cells.values) {
-        national.pointFeature(cell.meanLat, cell.meanLon) { w ->
+        national.pointFeature(roundedDegrees(cell.meanLat), roundedDegrees(cell.meanLon)) { w ->
             w.name("kind").value(cell.kind.name)
             w.name("n").value(cell.count)
-            // Per-kind counts as separate properties so the cluster sums
-            // ("+" over n_KIND) need no per-feature expression.
-            for (k in CameraKind.entries) w.name(NewMap.clusterCountProperty(k)).value(if (k == cell.kind) cell.count else 0)
+            // The count under its own kind's name, for the cluster sums ("+"
+            // over n_KIND). A cell holds one kind only, so the other kinds are
+            // absent rather than written as 0; the cluster expression reads
+            // absent as 0.
+            w.name(NewMap.clusterCountProperty(cell.kind)).value(cell.count)
             if (cell.count == 1) w.name("i").value(cell.onlyRow)
         }
     }
@@ -425,6 +435,12 @@ internal fun buildGeoJson(index: CameraIndex): Pair<Map<CameraKind, String>, Str
 
 /** Side of a national cell, degrees. ~2 km; well under the 60 px cluster radius at zoom 7 (~70 km). */
 internal const val NATIONAL_CELL_DEG = 0.02
+
+/** Room for one national cell's feature as text. A little over the longest. */
+internal const val NATIONAL_CELL_CHARS = 170
+
+/** Five decimals, about a meter. A mean otherwise prints up to 17 digits. */
+internal fun roundedDegrees(value: Double): Double = Math.round(value * 100_000.0) / 100_000.0
 
 internal fun nationalCellKey(kind: CameraKind, lat: Double, lon: Double): Long {
     val cy = Math.floor((lat + 90.0) / NATIONAL_CELL_DEG).toLong()
@@ -682,6 +698,10 @@ internal fun NewMapScreen(
      */
     onBounds: (MapBounds) -> Unit,
     onCamera: (MapCameraPosition) -> Unit,
+    /** Which places to draw. Null draws none (tests). */
+    places: PlacesOnMap? = null,
+    /** A tapped place pin. */
+    onPlace: (PlacesIndex.Place) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -751,6 +771,14 @@ internal fun NewMapScreen(
      * drift apart.
      */
     val sourceIndex = remember { mutableStateOf<CameraIndex?>(null) }
+
+    // The places the pins were built from, by key, for the same reason: a tap
+    // must resolve against what is drawn. And a counter that moves each time
+    // the camera comes to rest, which is when the pins are looked up again.
+    val drawnPlaces = remember { mutableStateOf<Map<String, PlacesIndex.Place>>(emptyMap()) }
+    var cameraRests by remember { mutableStateOf(0) }
+    val placesNow by rememberUpdatedState(places)
+    val onPlaceNow by rememberUpdatedState(onPlace)
 
     // (The per-second fps readout that lived here is gone with the test
     // line it fed: a one-second timer formatting a string for nothing is
@@ -928,6 +956,7 @@ internal fun NewMapScreen(
                 }
                 map.addOnCameraIdleListener {
                     publish()
+                    cameraRests++
                     onDotsDrawn(countDrawnDots(map))
                     // No disk write here: while following, idle fires every
                     // couple of seconds for half an hour. The position is
@@ -947,6 +976,19 @@ internal fun NewMapScreen(
                     val screen = map.projection.toScreenLocation(point)
                     // Read at TAP time, not at registration time.
                     val hit = cameraAt(map, screen, slopPx, sourceIndex.value)
+                    // A single camera wins over a place, and a place wins over
+                    // a bubble, which is only a region.
+                    if (hit !is Tapped.Single) {
+                        val place = PlacesPins.placeAt(map, screen, slopPx, drawnPlaces.value)
+                        if (place != null) {
+                            if (followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))
+                            onSelect(null)
+                            onPlaceNow(place)
+                            return@addOnMapClickListener true
+                        }
+                    }
+                    // A tap on empty map puts away the one place sent here.
+                    if (hit == null) placesNow?.picked = null
                     // A tap on a camera or a bubble is the user looking at
                     // something else: stop following.
                     if (hit != null && followNow.following) onFollowChange(DriveCamera.onUserMoved(followNow))
@@ -1341,6 +1383,39 @@ internal fun NewMapScreen(
         applyNightDimming(style, night)
     }
 
+    // Place pins: the kinds switched on, inside the visible box, plus the one
+    // sent here by "Show on map". Looked up off the main thread, and only when
+    // the camera has come to rest or the choice has changed.
+    LaunchedEffect(styleRef, libreMap, places?.shown, places?.picked, cameraRests, night) {
+        val style = styleRef ?: return@LaunchedEffect
+        val map = libreMap ?: return@LaunchedEffect
+        val wanted = places ?: return@LaunchedEffect
+        val shown = wanted.shown
+        val picked = wanted.picked
+        val tooFar = PlacesPinRules.needsZoom(shown, map.cameraPosition.zoom)
+        wanted.needsZoom = tooFar
+        val box = map.projection.visibleRegion.latLngBounds
+        val built = withContext(Dispatchers.Default) {
+            val found = if (shown.isEmpty() || tooFar) {
+                emptyList()
+            } else {
+                PlacesIndex.ensureLoaded(context)
+                val limit = PlacesPinRules.limitPerKind(shown.size)
+                shown.flatMap {
+                    PlacesIndex.inBounds(it, box.latitudeSouth, box.longitudeWest, box.latitudeNorth, box.longitudeEast, limit)
+                }
+            }
+            val all = PlacesPinRules.merge(picked, found)
+            all to PlacesPinRules.geoJson(all, picked)
+        }
+        // The style can be torn down while the lookup was running.
+        if (styleRef !== style) return@LaunchedEffect
+        // Nothing to draw and nothing drawn yet: leave the style alone.
+        if (built.first.isEmpty() && style.getSource(PlacesPins.SOURCE) == null) return@LaunchedEffect
+        PlacesPins.draw(style, built.second, night)
+        drawnPlaces.value = built.first
+    }
+
     // Filters: visibility per kind, and the combined bubble's sum expression.
     //
     // Keyed on night as well, so the dimming is re-applied after a swap even if
@@ -1553,7 +1628,7 @@ private fun addCameraLayers(
         allOptions.withClusterProperty(
             NewMap.clusterCountProperty(kind),
             Expression.literal("+"),
-            Expression.toNumber(Expression.get(NewMap.clusterCountProperty(kind))),
+            Expression.toNumber(Expression.coalesce(Expression.get(NewMap.clusterCountProperty(kind)), Expression.literal(0))),
         )
     }
     style.addSource(GeoJsonSource(NewMap.ALL_SOURCE, nationalJson, allOptions))
