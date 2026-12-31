@@ -12,7 +12,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_atp_fuel as f  # noqa: E402
 
 
-def _rows(props, coords=(-80.0, 40.0)):
+# Austin, Texas -- the default state in these fixtures is TX, so the default
+# position must actually BE in Texas. It was (-80.0, 40.0), which is
+# Pennsylvania, and every TX fixture broke the moment the position-vs-claimed-
+# state check landed. The check was right; the fixture was wrong.
+def _rows(props, coords=(-97.74, 30.27)):
     feat = {"geometry": {"coordinates": list(coords)}, "properties": props}
     fd, path = tempfile.mkstemp(suffix=".geojson")
     with os.fdopen(fd, "w") as fh:
@@ -122,3 +126,72 @@ def test_clean_is_imported_not_reimplemented():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "build_atp_fuel.py"), encoding="utf-8").read()
     assert "from clean_places import clean" in src
+
+
+# ----------------------------------------------------------- brand field
+def test_brand_is_carried_in_a_short_b_field():
+    """~18,500 fuel rows carry a store code or a local name with no brand in
+    it -- "TX0326", "LEE LIPTON MART". The merge needs the brand."""
+    rows = _rows({"amenity": "fuel", "addr:state": "TX",
+                  "name": "TX0326", "brand": "Exxon"})
+    assert rows[0]["n"] == "TX0326"
+    assert rows[0]["b"] == "Exxon"
+
+
+def test_the_sources_own_brand_is_used_per_record():
+    """So a Texaco stays Texaco instead of being folded into Chevron, even
+    though it arrives under chevron_us."""
+    rows = _rows({"amenity": "fuel", "addr:state": "TX",
+                  "name": "LEE LIPTON MART", "brand": "Texaco"})
+    assert rows[0]["b"] == "Texaco"
+
+
+def test_no_brand_field_when_the_source_gives_none():
+    rows = _rows({"amenity": "fuel", "addr:state": "TX", "name": "Joe's Gas"})
+    assert "b" not in rows[0]
+
+
+# ------------------------------------------------- position vs claimed state
+def test_a_perth_shell_station_is_refused():
+    """addr:state "WA" is Western Australia as well as Washington."""
+    assert not _rows({"amenity": "fuel", "addr:state": "WA",
+                      "name": "Shell", "brand": "Shell"},
+                     coords=(115.86, -31.95))
+
+
+def test_a_seattle_shell_station_is_kept():
+    assert _rows({"amenity": "fuel", "addr:state": "WA", "name": "Shell"},
+                 coords=(-122.33, 47.61))
+
+
+def test_an_aleutian_station_past_180_is_kept():
+    assert _rows({"amenity": "fuel", "addr:state": "AK", "name": "Shell"},
+                 coords=(172.94, 52.91))
+
+
+def test_a_foreign_country_value_is_refused_even_with_a_us_looking_state():
+    assert not _rows({"amenity": "fuel", "addr:state": "WA", "name": "Shell",
+                      "addr:country": "AU"}, coords=(-122.33, 47.61))
+
+
+# ------------------------------------------------------------ close pairs
+def test_the_pair_count_compares_every_record_with_every_other():
+    """The first version compared only store files against brand files and
+    reported 13 -- two orders of magnitude low, because most duplicates are
+    brand-against-brand: an Exxon row and a Mobil row on one forecourt. The
+    all-pairs count is ~1,361. Nothing is removed either way."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "build_atp_fuel.py"), encoding="utf-8").read()
+    assert "pairs_within_50m" in src
+    assert "store_brand_pairs_within_50m" not in src
+    assert "if jdx <= idx:" in src, "each unordered pair must be counted once"
+
+
+def test_the_written_header_records_the_pair_count():
+    path = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))), "data",
+        "places-atp-fuel.json")
+    if not os.path.exists(path):
+        pytest.skip("fuel file not built in this checkout")
+    header = json.load(open(path))[0]
+    assert header["pairs_within_50m"] > 1000

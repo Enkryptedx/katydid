@@ -282,3 +282,65 @@ def test_rite_aid_taken_over_by_walgreens_stays():
     """"Rite Aid (Walgreens)" is a trading Walgreens on a former Rite Aid
     site. Found in the real data and correctly kept by the successor guard."""
     assert _survives("Rite Aid (Walgreens)", "pharmacy")
+
+
+# ------------------------------------------------- position vs claimed state
+from clean_places import country_is_us, in_claimed_state  # noqa: E402
+
+
+def test_perth_australia_is_not_washington():
+    """The actual bug. ~350 rows were Shell stations in PERTH whose
+    addr:state reads "WA" -- Western Australia -- and a two-letter set test
+    passed them as Washington."""
+    assert not in_claimed_state(-31.95, 115.86, "WA")
+
+
+def test_seattle_is_washington():
+    assert in_claimed_state(47.61, -122.33, "WA")
+
+
+@pytest.mark.parametrize("lat,lon,label", [
+    (51.88, -176.63, "Adak"),
+    (52.91, 172.94, "Attu, POSITIVE longitude"),
+    (61.22, -149.90, "Anchorage"),
+    (71.29, -156.79, "Utqiagvik"),
+])
+def test_alaska_including_the_aleutians_past_180(lat, lon, label):
+    """Alaska needs TWO boxes: the Aleutians cross the 180th meridian into
+    positive longitude, and a single -180..-129 box silently drops Attu,
+    Shemya and Adak."""
+    assert in_claimed_state(lat, lon, "AK"), label
+
+
+@pytest.mark.parametrize("lat,lon", [
+    (21.31, -157.86), (19.72, -155.08), (22.08, -159.52),
+])
+def test_hawaii_is_not_lost(lat, lon):
+    assert in_claimed_state(lat, lon, "HI")
+
+
+def test_dc_is_its_own_box():
+    assert in_claimed_state(38.90, -77.04, "DC")
+
+
+@pytest.mark.parametrize("state", ["PR", "GU", "VI", "MP", "AS", "ON", "BC", ""])
+def test_states_outside_the_fifty_plus_dc_have_no_box(state):
+    assert not in_claimed_state(18.47, -66.11, state)
+
+
+def test_a_foreign_country_value_is_refused():
+    assert not country_is_us("AU")
+    assert not country_is_us("CA")
+
+
+def test_an_absent_country_is_not_a_failure():
+    """Many rows carry no country at all, which is why the POSITION check is
+    the load-bearing one rather than this."""
+    assert country_is_us(None)
+    assert country_is_us("")
+    assert country_is_us("US") and country_is_us("usa")
+
+
+def test_missing_coordinates_cannot_pass():
+    assert not in_claimed_state(None, -122.3, "WA")
+    assert not in_claimed_state(47.6, None, "WA")

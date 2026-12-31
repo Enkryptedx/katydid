@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 
-from clean_places import clean  # noqa: E402  (same rules, not re-implemented)
+from clean_places import clean, country_is_us, in_claimed_state  # noqa: E402
 
 CACHE = os.path.join(HERE, ".cache-atp")
 OUT = os.path.join(REPO_ROOT, "data", "places-atp-pharmacy.json")
@@ -132,6 +132,11 @@ def rows_for(path: str) -> list:
         state = (props.get("addr:state") or "").upper()
         if state not in STATES_50_DC:
             continue
+        # "WA" is Western Australia as well as Washington. The two-letter test
+        # alone passed Perth as Washington, so the POSITION must match the
+        # state it claims, and a country value (when present) must say US.
+        if not country_is_us(props.get("addr:country")):
+            continue
         if str(props.get("opening_hours") or "").lower() == "closed":
             continue
         coords = (feat.get("geometry") or {}).get("coordinates")
@@ -150,11 +155,19 @@ def rows_for(path: str) -> list:
             brand = props.get("brand") or props.get("operator")
             if brand:
                 name = brand
-        out.append({"g": "pharmacy",
-                    "lat": round(float(coords[1]), 5),
-                    "lon": round(float(coords[0]), 5),
-                    "n": " ".join(str(name).split())[:80],
-                    "_st": state})
+        lat, lon = round(float(coords[1]), 5), round(float(coords[0]), 5)
+        if not in_claimed_state(lat, lon, state):
+            continue
+        row = {"g": "pharmacy", "lat": lat, "lon": lon,
+               "n": " ".join(str(name).split())[:80], "_st": state}
+        # Short brand field. The merge needs it: ~18,500 fuel rows and many
+        # pharmacy rows carry a store-code or local name with no brand in it.
+        # The SOURCE's own brand is used per record, so Texaco stays Texaco
+        # rather than being folded into its parent.
+        brand = props.get("brand")
+        if brand:
+            row["b"] = " ".join(str(brand).split())[:40]
+        out.append(row)
     return out
 
 

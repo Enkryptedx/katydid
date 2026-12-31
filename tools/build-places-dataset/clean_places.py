@@ -141,6 +141,81 @@ CLOSED_DEFINITE = re.compile(
 FORMER_WORD = re.compile(r"\bformer\b(?!ly)", re.I)
 
 
+# ──────────────────────────────────────────────────────────────────────
+# Is this position really inside the state it claims?
+#
+# WHY THIS EXISTS. About 350 rows sat outside the United States entirely, most
+# of them Shell stations in PERTH, AUSTRALIA. Their `addr:state` reads "WA" --
+# Western Australia -- and a set-membership test on those two letters passed
+# them as Washington. A country check alone would not have caught them either,
+# because many rows carry no country at all.
+#
+# So the position is checked AGAINST THE STATE IT CLAIMS. Perth sits at about
+# -31.95, 115.86, nowhere near Washington's box, and is refused.
+#
+# The boxes are deliberately generous: this is a gross-error filter for
+# another continent, not a boundary test. A station a mile over a state line
+# is not the problem being solved, and tightening these would start throwing
+# away real places.
+#
+# ALASKA AND HAWAII ARE NOT AFTERTHOUGHTS. Alaska needs TWO boxes because the
+# Aleutians cross the 180th meridian into POSITIVE longitude; a single
+# -180..-129 box silently drops Attu, Shemya and Adak. Hawaii is its own box
+# far out in the Pacific. Both are pinned by tests.
+_STATE_BOX = {
+    "AL": (30.1, -88.6, 35.1, -84.8), "AZ": (31.2, -115.0, 37.1, -109.0),
+    "AR": (32.9, -94.7, 36.6, -89.6), "CA": (32.4, -124.5, 42.1, -114.0),
+    "CO": (36.9, -109.2, 41.1, -102.0), "CT": (40.9, -73.8, 42.1, -71.7),
+    "DE": (38.4, -75.9, 39.9, -74.9), "DC": (38.7, -77.2, 39.0, -76.8),
+    "FL": (24.4, -87.7, 31.1, -79.9), "GA": (30.3, -85.7, 35.1, -80.7),
+    "ID": (41.9, -117.3, 49.1, -110.9), "IL": (36.9, -91.6, 42.6, -87.4),
+    "IN": (37.7, -88.2, 41.8, -84.7), "IA": (40.3, -96.7, 43.6, -90.1),
+    "KS": (36.9, -102.1, 40.1, -94.5), "KY": (36.4, -89.7, 39.2, -81.9),
+    "LA": (28.8, -94.1, 33.1, -88.7), "ME": (42.9, -71.2, 47.6, -66.9),
+    "MD": (37.8, -79.6, 39.8, -74.9), "MA": (41.1, -73.6, 43.0, -69.8),
+    "MI": (41.6, -90.5, 48.4, -82.3), "MN": (43.4, -97.3, 49.5, -89.4),
+    "MS": (30.1, -91.7, 35.1, -88.0), "MO": (35.9, -95.9, 40.7, -89.0),
+    "MT": (44.3, -116.1, 49.1, -104.0), "NE": (39.9, -104.1, 43.1, -95.2),
+    "NV": (34.9, -120.1, 42.1, -114.0), "NH": (42.6, -72.6, 45.4, -70.6),
+    "NJ": (38.8, -75.6, 41.4, -73.8), "NM": (31.2, -109.2, 37.1, -102.9),
+    "NY": (40.4, -79.9, 45.1, -71.8), "NC": (33.7, -84.4, 36.7, -75.4),
+    "ND": (45.8, -104.1, 49.1, -96.5), "OH": (38.3, -84.9, 42.4, -80.4),
+    "OK": (33.6, -103.1, 37.1, -94.4), "OR": (41.9, -124.7, 46.4, -116.4),
+    "PA": (39.6, -80.6, 42.4, -74.6), "RI": (41.1, -71.9, 42.1, -71.0),
+    "SC": (32.0, -83.4, 35.3, -78.4), "SD": (42.4, -104.1, 46.0, -96.4),
+    "TN": (34.9, -90.4, 36.8, -81.6), "TX": (25.7, -106.7, 36.6, -93.4),
+    "UT": (36.9, -114.1, 42.1, -109.0), "VT": (42.6, -73.5, 45.1, -71.4),
+    "VA": (36.5, -83.7, 39.5, -75.1), "WA": (45.5, -124.9, 49.1, -116.8),
+    "WV": (37.1, -82.7, 40.7, -77.6), "WI": (42.4, -92.9, 47.4, -86.2),
+    "WY": (40.9, -111.1, 45.1, -104.0), "HI": (18.8, -160.4, 22.4, -154.7),
+}
+#: Alaska: mainland box plus the Aleutian tail across the 180th meridian.
+_AK_BOXES = ((51.0, -180.0, 71.6, -129.0), (51.0, 172.0, 54.5, 180.0))
+
+
+def in_claimed_state(lat, lon, state) -> bool:
+    """True when the position plausibly sits in the state it claims."""
+    if lat is None or lon is None or not state:
+        return False
+    state = str(state).strip().upper()
+    if state == "AK":
+        return any(s <= lat <= n and w <= lon <= e for s, w, n, e in _AK_BOXES)
+    box = _STATE_BOX.get(state)
+    if box is None:
+        return False
+    s, w, n, e = box
+    return s <= lat <= n and w <= lon <= e
+
+
+def country_is_us(value) -> bool:
+    """A country value, WHEN PRESENT, must say US. Absent is not a failure:
+    many rows carry no country at all, which is why the position check is the
+    load-bearing one rather than this."""
+    if not value:
+        return True
+    return str(value).strip().upper() in ("US", "USA", "UNITED STATES")
+
+
 def clean(places: list, verbose: bool = True) -> tuple:
     removed: dict = defaultdict(list)
     marked: list = []

@@ -146,3 +146,34 @@ def test_health_mart_and_medicine_shoppe_have_no_spider():
     joined = " ".join(b.BRANDS).lower()
     assert "health_mart" not in joined
     assert "medicine_shoppe" not in joined
+
+
+def test_pharmacy_rows_carry_the_brand_field():
+    import json as _j, os as _o, tempfile
+    feat = {"geometry": {"coordinates": [-80.0, 40.0]},
+            "properties": {"amenity": "pharmacy", "addr:state": "PA",
+                           "name": "Store 4821", "brand": "CVS Pharmacy"}}
+    fd, path = _o.fdopen, None
+    import tempfile as _t
+    fdn, path = _t.mkstemp(suffix=".geojson")
+    with _o.fdopen(fdn, "w") as fh:
+        _j.dump({"type": "FeatureCollection", "features": [feat]}, fh)
+    try:
+        rows = b.rows_for(path)
+    finally:
+        _o.unlink(path)
+    assert rows[0]["n"] == "Store 4821" and rows[0]["b"] == "CVS Pharmacy"
+
+
+def test_pharmacy_rejects_a_perth_position():
+    import json as _j, os as _o, tempfile as _t
+    feat = {"geometry": {"coordinates": [115.86, -31.95]},
+            "properties": {"amenity": "pharmacy", "addr:state": "WA",
+                           "name": "Chemist"}}
+    fdn, path = _t.mkstemp(suffix=".geojson")
+    with _o.fdopen(fdn, "w") as fh:
+        _j.dump({"type": "FeatureCollection", "features": [feat]}, fh)
+    try:
+        assert b.rows_for(path) == []
+    finally:
+        _o.unlink(path)

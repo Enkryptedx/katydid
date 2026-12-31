@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 
-from clean_places import clean  # noqa: E402
+from clean_places import clean, country_is_us, in_claimed_state  # noqa: E402
 
 CACHE = os.path.join(HERE, ".cache-atp")
 OUT = os.path.join(REPO_ROOT, "data", "places-atp-fuel.json")
@@ -173,6 +173,12 @@ def rows_for(path: str, spider: str) -> list:
         state = (props.get("addr:state") or "").upper()
         if state not in STATES_50_DC:
             continue
+        # "WA" is Western Australia as well as Washington. Roughly 350 rows
+        # were Shell stations in PERTH that passed the two-letter test as
+        # Washington, so the position must match the claimed state and a
+        # country value, when present, must say US.
+        if not country_is_us(props.get("addr:country")):
+            continue
         if str(props.get("opening_hours") or "").lower() == "closed":
             continue
         coords = (feat.get("geometry") or {}).get("coordinates")
@@ -187,11 +193,20 @@ def rows_for(path: str, spider: str) -> list:
             brand = props.get("brand") or props.get("operator")
             if brand:
                 name = brand
-        out.append({"g": "fuel",
-                    "lat": round(float(coords[1]), 5),
-                    "lon": round(float(coords[0]), 5),
-                    "n": " ".join(str(name).split())[:80],
-                    "_st": state, "_sp": spider})
+        lat, lon = round(float(coords[1]), 5), round(float(coords[0]), 5)
+        if not in_claimed_state(lat, lon, state):
+            continue
+        row = {"g": "fuel", "lat": lat, "lon": lon,
+               "n": " ".join(str(name).split())[:80],
+               "_st": state, "_sp": spider}
+        # Short brand field. ~18,500 rows carry a store code or a local name
+        # with no brand in it at all -- "TX0326", "LEE LIPTON MART". The
+        # SOURCE's own brand is used per record, so a Texaco stays Texaco
+        # instead of being folded into Chevron.
+        brand = props.get("brand")
+        if brand:
+            row["b"] = " ".join(str(brand).split())[:40]
+        out.append(row)
     return out
 
 
@@ -231,41 +246,38 @@ def main() -> int:
     dc_kept, *_ = clean([dict(p) for p in dc])
     in_kept, *_ = clean([dict(p) for p in ind])
 
-    # Close pairs between a FUEL-brand file and a STORE file on the same spot.
-    # Kept for now, counted so the decision can be made when the lists are
-    # combined rather than guessed at here.
-    store_spiders = {"costco_ca_gb_us", "sams_club", "bjs_wholesale",
-                     "kroger_us", "safeway", "meijer_us", "hy_vee_us",
-                     "walmart_us"}
-    brandrows = [p for p in kept if p.get("_sp") not in store_spiders]
-    storerows = [p for p in kept if p.get("_sp") in store_spiders]
-    cell = 0.0005
-
-    def key(p):
-        return (int(p["lat"] / cell), int(p["lon"] / cell))
-
-    buck = {}
-    for p in brandrows:
-        buck.setdefault(key(p), []).append(p)
+    # Close pairs: EVERY record against every other, not just a store file
+    # against a brand file.
+    #
+    # The first version compared only store-brand against fuel-brand and
+    # reported 13. That answered a narrower question than the one asked and
+    # undercounted by two orders of magnitude, because most duplicates are
+    # brand-against-brand -- an Exxon row and a Mobil row on one forecourt,
+    # or the same site under both a parent and its sub-brand. Counted all
+    # pairs it is ~1,370.
+    #
+    # NOTHING IS REMOVED. Which of a close pair to keep is a merge decision
+    # and needs the other two sources in hand; this only measures it.
+    cell = 0.0006  # ~66 m of latitude: one cell wider than the 50 m radius
+    buckets: dict = {}
+    for idx, place in enumerate(kept):
+        buckets.setdefault((int(place["lat"] / cell),
+                            int(place["lon"] / cell)), []).append(idx)
     pairs = 0
-    for q in storerows:
-        gx, gy = key(q)
-        hit = False
+    for idx, place in enumerate(kept):
+        gx, gy = int(place["lat"] / cell), int(place["lon"] / cell)
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                for p in buck.get((gx + dx, gy + dy), ()):
-                    ml = math.radians((p["lat"] + q["lat"]) / 2)
-                    d = math.hypot((q["lon"] - p["lon"]) * 111320 * math.cos(ml),
-                                   (q["lat"] - p["lat"]) * 110540)
+                for jdx in buckets.get((gx + dx, gy + dy), ()):
+                    if jdx <= idx:        # count each unordered pair once
+                        continue
+                    other = kept[jdx]
+                    ml = math.radians((place["lat"] + other["lat"]) / 2)
+                    d = math.hypot(
+                        (other["lon"] - place["lon"]) * 111320 * math.cos(ml),
+                        (other["lat"] - place["lat"]) * 110540)
                     if d <= 50:
-                        hit = True
-                        break
-                if hit:
-                    break
-            if hit:
-                break
-        if hit:
-            pairs += 1
+                        pairs += 1
 
     for place in kept:
         place.pop("_st", None)
@@ -278,7 +290,7 @@ def main() -> int:
         "run": RUN,
         "brands_used": {label: n for label, _s, n, _o in used},
         "brands_skipped": {label: why for label, _s, why in skipped},
-        "store_brand_pairs_within_50m": pairs,
+        "pairs_within_50m": pairs,
         "source": "All The Places (alltheplaces.xyz), CC0. Data only; "
                   "no spider code vendored.",
         "cleaned": True,
@@ -301,7 +313,7 @@ def main() -> int:
     for label, spider, why in skipped:
         print(f"  {label:<22} {spider:<28} {why}")
     print(f"country {len(kept):,} | DC {len(dc_kept):,} | Indiana {len(in_kept):,}")
-    print(f"store/brand pairs within 50m: {pairs:,}")
+    print(f"pairs within 50m (all records): {pairs:,}")
     return 0
 
 
