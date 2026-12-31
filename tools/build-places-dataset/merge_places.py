@@ -308,6 +308,11 @@ def join_pair(primary, other) -> dict:
     # Sources, in a stable order so the field is comparable.
     merged_src = "".join(sorted(set(primary["s"]) | set(other["s"])))
     base["s"] = merged_src
+    # Rule 6 naming takes precedence: the local chemist's name leads.
+    gn_name = good_neighbor_name(primary, other)
+    if gn_name:
+        base["n"] = gn_name
+        base["_gn"] = True
     # Name: prefer one that is not a bare code, then fill brand.
     for cand in (primary, other):
         if cand.get("n") and not base.get("n"):
@@ -473,10 +478,31 @@ def second_pass(rows: list, group: str) -> tuple:
     return out, joins
 
 
+def good_neighbor_name(primary, other) -> str | None:
+    """Rule 6's naming: the DRUGSTORE's own name leads, banner in brackets.
+
+    Good Neighbor Pharmacy is a buying banner over independent chemists that
+    keep their own names, so "Times Pharmacy (Good Neighbor Pharmacy)" is what
+    a person is looking for. Brand-first would print the banner on hundreds of
+    unrelated shops and bury the only name anyone knows them by.
+    """
+    gn = primary if is_good_neighbor(primary) else (
+        other if is_good_neighbor(other) else None)
+    if gn is None:
+        return None
+    local = other if gn is primary else primary
+    local_name = local.get("n")
+    if not local_name or is_good_neighbor(local):
+        return None
+    return f"{local_name} (Good Neighbor Pharmacy)"[:90]
+
+
 def brand_first_name(place) -> dict:
     """Rule 7. "Asheville" for an Ingles, "TX0326" for a Valero: if the name
     does not show the brand, put the brand first and keep the old name after
     it, so the row is findable without losing what the source said."""
+    if place.pop("_gn", False):
+        return place          # rule 6 already named it, local name first
     brand, name = place.get("b"), place.get("n")
     if not brand or not name:
         return place
