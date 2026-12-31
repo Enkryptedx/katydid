@@ -369,6 +369,31 @@ object PlacesIndex {
         return out
     }
 
+    /** How many places of one group are inside a map rectangle. */
+    fun countInBounds(
+        group: String,
+        southLat: Double,
+        westLon: Double,
+        northLat: Double,
+        eastLon: Double,
+    ): Int {
+        val g = groupNames.indexOf(group)
+        if (g < 0) return 0
+        val south = (southLat * SCALE).toInt()
+        val north = (northLat * SCALE).toInt()
+        val west = (westLon * SCALE).toInt()
+        val east = (eastLon * SCALE).toInt()
+        val wraps = west > east
+        var inside = 0
+        for (i in groupFirst[g] until groupFirst[g] + groupCount[g]) {
+            val y = lat[i]
+            if (y < south || y > north) continue
+            val x = lon[i]
+            if (if (wraps) x >= west || x <= east else x in west..east) inside++
+        }
+        return inside
+    }
+
     /**
      * Places of one group inside a map rectangle, up to [limit].
      *

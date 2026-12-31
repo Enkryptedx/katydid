@@ -224,8 +224,11 @@ fun PlacesPanel(
     start: PlacesIndex.Place? = null,
     /** The kinds with pins on the map right now. */
     shownKinds: Set<String> = emptySet(),
-    /** Switches one kind's pins. Null means this map cannot draw them. */
-    onToggleKind: ((String) -> Unit)? = null,
+    /**
+     * Switches one kind's pins, with the places the list is showing, nearest
+     * first. Null means this map cannot draw them.
+     */
+    onToggleKind: ((String, List<PlacesIndex.Place>) -> Unit)? = null,
     onHideAll: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -376,7 +379,7 @@ fun PlacesPanel(
                 if (onToggleKind != null && group != null) {
                     KatydidGhostButton(
                         label = PlacesWording.toggleLabel(group in shownKinds),
-                        onClick = { onToggleKind(group) },
+                        onClick = { onToggleKind(group, hits.map { it.place }) },
                     )
                 }
                 if (hits.isEmpty()) {

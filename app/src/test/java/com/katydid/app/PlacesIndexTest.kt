@@ -60,6 +60,22 @@ class PlacesIndexTest {
         assertEquals(PlacesIndex.size, mergedCounts.values.sum())
     }
 
+    @Test
+    fun `counting inside a box agrees with listing it`() {
+        for (group in mergedCounts.keys) {
+            // Around Indianapolis, and a box across the 180th meridian.
+            for (box in listOf(listOf(39.5, -86.5, 40.0, -85.9), listOf(50.0, 170.0, 56.0, -160.0))) {
+                val (south, west, north, east) = box
+                assertEquals(
+                    group,
+                    PlacesIndex.inBounds(group, south, west, north, east, limit = Int.MAX_VALUE).size,
+                    PlacesIndex.countInBounds(group, south, west, north, east),
+                )
+            }
+        }
+        assertEquals(0, PlacesIndex.countInBounds("castle", 0.0, 0.0, 1.0, 1.0))
+    }
+
     // ---------------------------------------------------------- nearest
     /** The obvious implementation: look at everything, sort, take the top. */
     private fun slowNearest(group: String, lat: Double, lon: Double, limit: Int):

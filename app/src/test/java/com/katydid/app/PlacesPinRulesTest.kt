@@ -24,19 +24,31 @@ class PlacesPinRulesTest {
 
     @Test
     fun `the pins on screen never pass the limit, however many kinds are on`() {
-        assertEquals(0, PlacesPinRules.limitPerKind(0))
+        assertEquals(0, PlacesPinRules.limitPerKind(0, 0))
         for (kinds in 1..PlacesWording.KINDS.size) {
-            val each = PlacesPinRules.limitPerKind(kinds)
+            val each = PlacesPinRules.limitPerKind(kinds, PlacesPinRules.MAX_PINS + 1)
             assertTrue(each > 0)
             assertTrue(each * kinds <= PlacesPinRules.MAX_PINS)
+            // While they all fit, one busy kind may use the whole allowance.
+            assertEquals(PlacesPinRules.MAX_PINS, PlacesPinRules.limitPerKind(kinds, PlacesPinRules.MAX_PINS))
         }
     }
 
     @Test
-    fun `it asks for a closer look only when something is switched on`() {
-        assertFalse(PlacesPinRules.needsZoom(emptySet(), 3.0))
-        assertTrue(PlacesPinRules.needsZoom(setOf("fuel"), 3.0))
-        assertFalse(PlacesPinRules.needsZoom(setOf("fuel"), PlacesPinRules.MIN_ZOOM))
+    fun `a few hospitals are drawn however far out the map is`() {
+        // The bug from the first drive: three hospitals within five miles, and
+        // the zoom that could hold them was the zoom that hid them.
+        assertFalse(PlacesPinRules.tooMany(3, 6.0))
+        assertEquals(null, PlacesPinRules.hintFor(setOf("hospital"), 3, 6.0))
+        assertTrue(PlacesPinRules.tooMany(PlacesPinRules.MAX_PINS + 1, 6.0))
+        assertFalse(PlacesPinRules.tooMany(PlacesPinRules.MAX_PINS + 1, PlacesPinRules.MIN_ZOOM))
+    }
+
+    @Test
+    fun `an empty map always says why`() {
+        assertEquals(null, PlacesPinRules.hintFor(emptySet(), 0, 12.0))
+        assertEquals("No places in view. Zoom out.", PlacesPinRules.hintFor(setOf("hospital"), 0, 14.0))
+        assertEquals("Zoom in to see places", PlacesPinRules.hintFor(setOf("fuel"), 5000, 6.0))
     }
 
     @Test

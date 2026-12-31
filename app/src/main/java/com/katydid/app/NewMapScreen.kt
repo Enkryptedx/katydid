@@ -43,6 +43,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import com.katydid.app.design.LocalNightMode
 import com.katydid.app.design.NightPalette
 import org.maplibre.android.maps.MapLibreMap
@@ -1323,6 +1324,25 @@ internal fun NewMapScreen(
                 map.setPadding(0, 0, (MapControlLayout.CONTROL_COLUMN_DP * density).toInt(), 0)
                 map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), z))
             }
+            // Open out (or in) just far enough to hold every one of these.
+            zoomControls.fit = fit@{ points ->
+                if (points.size < 2) return@fit
+                onFollowChange(DriveCamera.onUserMoved(followNow))
+                startState = startState.copy(centredOnce = true, locatePending = false)
+                val density = context.resources.displayMetrics.density
+                map.setPadding(0, 0, (MapControlLayout.CONTROL_COLUMN_DP * density).toInt(), 0)
+                val box = LatLngBounds.Builder()
+                for ((latitude, longitude) in points) box.include(LatLng(latitude, longitude))
+                // Clear of the button on each side and of the pill at the top.
+                val side = (48f * density).toInt()
+                val top = (72f * density).toInt()
+                val wanted = map.getCameraForLatLngBounds(box.build(), intArrayOf(side, top, side, side))
+                    ?: return@fit
+                val at = wanted.target ?: return@fit
+                val z = minOf(wanted.zoom, DriveCamera.firstZoom(density))
+                intendedZoom = z
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(at, z))
+            }
         }
         onDispose {
             // Cleared so a stale lambda cannot drive a destroyed map after a
@@ -1330,6 +1350,7 @@ internal fun NewMapScreen(
             zoomControls.zoomIn = null
             zoomControls.zoomOut = null
             zoomControls.moveTo = null
+            zoomControls.fit = null
         }
     }
 
@@ -1391,15 +1412,18 @@ internal fun NewMapScreen(
         val wanted = places ?: return@LaunchedEffect
         val shown = wanted.shown
         val picked = wanted.picked
-        val tooFar = PlacesPinRules.needsZoom(shown, map.cameraPosition.zoom)
-        wanted.needsZoom = tooFar
+        val zoom = map.cameraPosition.zoom
         val box = map.projection.visibleRegion.latLngBounds
+        var inView = 0
         val built = withContext(Dispatchers.Default) {
-            val found = if (shown.isEmpty() || tooFar) {
+            if (shown.isNotEmpty()) PlacesIndex.ensureLoaded(context)
+            inView = shown.sumOf {
+                PlacesIndex.countInBounds(it, box.latitudeSouth, box.longitudeWest, box.latitudeNorth, box.longitudeEast)
+            }
+            val found = if (PlacesPinRules.tooMany(inView, zoom)) {
                 emptyList()
             } else {
-                PlacesIndex.ensureLoaded(context)
-                val limit = PlacesPinRules.limitPerKind(shown.size)
+                val limit = PlacesPinRules.limitPerKind(shown.size, inView)
                 shown.flatMap {
                     PlacesIndex.inBounds(it, box.latitudeSouth, box.longitudeWest, box.latitudeNorth, box.longitudeEast, limit)
                 }
@@ -1409,6 +1433,7 @@ internal fun NewMapScreen(
         }
         // The style can be torn down while the lookup was running.
         if (styleRef !== style) return@LaunchedEffect
+        wanted.hint = PlacesPinRules.hintFor(shown, inView, zoom)
         // Nothing to draw and nothing drawn yet: leave the style alone.
         if (built.first.isEmpty() && style.getSource(PlacesPins.SOURCE) == null) return@LaunchedEffect
         PlacesPins.draw(style, built.second, night, context.resources.displayMetrics.density)

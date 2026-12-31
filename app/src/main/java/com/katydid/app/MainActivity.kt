@@ -271,6 +271,9 @@ internal class MapZoomControls {
      * map exists, like the zoom pair above.
      */
     internal var moveTo: ((Double, Double) -> Unit)? = null
+
+    /** Stop following and show all of these points: latitude to longitude. */
+    internal var fit: ((List<Pair<Double, Double>>) -> Unit)? = null
 }
 
 /**
@@ -1691,7 +1694,7 @@ fun KatydidScreen() {
                     StatusPill(text = mapNotice!!)
                 }
                 compassNote?.let { note -> StatusPill(text = note) }
-                if (newMapEnabled && placesOnMap.needsZoom) StatusPill(text = PlacesPinRules.ZOOM_IN)
+                if (newMapEnabled) placesOnMap.hint?.let { StatusPill(text = it) }
                 CamerasInViewPill(
                     count = inViewCount,
                     dots = dotsInView,
@@ -2264,10 +2267,22 @@ fun KatydidScreen() {
         // the blocks above and below the map leave it no height.
         if (placesOpen && view == MainView.MAP && locateTarget == null) {
             val fix = userLocation
-            val togglePlaceKind = { group: String ->
+            val fromLat = fix?.latitude ?: centerLatitude
+            val fromLon = fix?.longitude ?: centerLongitude
+            val togglePlaceKind = { group: String, nearest: List<PlacesIndex.Place> ->
                 placesOnMap.toggle(group)
-                // Get out of the way so the pins can be seen.
-                if (group in placesOnMap.shown) placesOpen = false
+                if (group in placesOnMap.shown) {
+                    // Get out of the way, and show the nearest ones together
+                    // with where the person is. The map was often zoomed in
+                    // too close to hold any, and turning them on showed nothing.
+                    placesOpen = false
+                    if (fromLat != null && fromLon != null && nearest.isNotEmpty()) {
+                        zoomControls.fit?.invoke(
+                            listOf(fromLat to fromLon) +
+                                nearest.take(PlacesPinRules.FIT_NEAREST).map { it.lat to it.lon },
+                        )
+                    }
+                }
             }
             Box(
                 modifier = Modifier
@@ -2280,8 +2295,8 @@ fun KatydidScreen() {
                     .safeDrawingPadding(),
             ) {
                 PlacesPanel(
-                    lat = fix?.latitude ?: centerLatitude,
-                    lon = fix?.longitude ?: centerLongitude,
+                    lat = fromLat,
+                    lon = fromLon,
                     fromPhone = fix != null,
                     onShowOnMap = { spot ->
                         placesOpen = false

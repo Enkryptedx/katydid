@@ -34,8 +34,12 @@ internal class PlacesOnMap {
     /** The one place sent here by "Show on map". Drawn whatever [shown] says. */
     var picked: PlacesIndex.Place? by mutableStateOf(null)
 
-    /** True while kinds are on but the map is too far out to draw them. */
-    var needsZoom: Boolean by mutableStateOf(false)
+    /**
+     * What to say when kinds are on but no pin can be seen: too many to draw,
+     * or none here. Null when there are pins, or nothing is on. Never silent -
+     * an empty map after "Show these on the map" reads as broken.
+     */
+    var hint: String? by mutableStateOf(null)
 
     fun toggle(group: String) {
         shown = if (group in shown) shown - group else shown + group
@@ -44,6 +48,7 @@ internal class PlacesOnMap {
     fun clear() {
         shown = emptySet()
         picked = null
+        hint = null
     }
 }
 
@@ -69,18 +74,40 @@ internal object PlacesPinRules {
         "police" to Look("P", "#1A237E"),
     )
 
-    /** Below this MapLibre zoom a city is one heap of discs, so none are drawn. */
+    /**
+     * From this MapLibre zoom pins are always drawn, up to [MAX_PINS]. Further
+     * out they are drawn only while all of them fit under it. Going by the
+     * count and not by the zoom alone matters for the kinds that are few: the
+     * nearest hospitals can be five miles off, which is further out than any
+     * zoom that suits gas stations in a city.
+     */
     const val MIN_ZOOM = 10.5
 
     /** Discs on screen at once, shared out between the kinds switched on. */
     const val MAX_PINS = 240
 
     const val ZOOM_IN = "Zoom in to see places"
+    const val NONE_HERE = "No places in view. Zoom out."
 
-    fun limitPerKind(kinds: Int): Int = if (kinds <= 0) 0 else MAX_PINS / kinds
+    /** How many of the nearest places the map opens out to include. */
+    const val FIT_NEAREST = 3
 
-    fun needsZoom(shown: Set<String>, zoom: Double): Boolean =
-        shown.isNotEmpty() && zoom < MIN_ZOOM
+    /** Pins allowed per kind: everything while it all fits, else a fair share. */
+    fun limitPerKind(kinds: Int, inView: Int): Int = when {
+        kinds <= 0 -> 0
+        inView <= MAX_PINS -> MAX_PINS
+        else -> MAX_PINS / kinds
+    }
+
+    /** Too many to draw at this zoom. */
+    fun tooMany(inView: Int, zoom: Double): Boolean = inView > MAX_PINS && zoom < MIN_ZOOM
+
+    fun hintFor(shown: Set<String>, inView: Int, zoom: Double): String? = when {
+        shown.isEmpty() -> null
+        inView == 0 -> NONE_HERE
+        tooMany(inView, zoom) -> ZOOM_IN
+        else -> null
+    }
 
     /**
      * Names a place without its name: kind and position. Rides on the drawn
