@@ -92,6 +92,30 @@ REAL_STATION = re.compile(
     r"\b(station|engine|ladder|truck|company|co\.|battalion|headquarters|"
     r"hq|department|dept|firehouse|fire hall|precinct|substation|post)\b", re.I)
 
+#: Chains that have shut every store nationwide. A closed chain is the same
+#: wrong-place failure as a closed branch, just 898 times over.
+#:
+#: Rite Aid closed all of its stores in October 2025, so every remaining
+#: "Rite Aid" in OpenStreetMap is a shopfront that is not there any more.
+#: OSM carried 898 of them.
+#:
+#: Bartell Drugs is included for the same reason: Rite Aid acquired it in 2020
+#: and it went down with the parent. OSM carried 5, and NONE of them carries
+#: any open/closed marker -- the source shows no evidence either way, which is
+#: not evidence that one survived. Removed on that basis, and the count is
+#: small enough to restore by name if any turns out to be trading.
+CLOSED_CHAIN = re.compile(r"\b(rite[\s\-]*aide?s?|bartell[\s\-]*drugs?)\b", re.I)
+
+#: Brands that may have TAKEN OVER a closed chain's site. A name carrying one
+#: of these is kept even if it also still says the old chain -- "CVS (former
+#: Rite Aid)" is an open CVS, and deleting it would remove a real pharmacy.
+#: Zero such names exist in the current OSM extract, so this guard is
+#: protecting against the next refresh rather than today's data.
+SUCCESSOR_BRAND = re.compile(
+    r"\b(cvs|walgreens|walgreen|duane reade|rite care|"
+    r"kroger|safeway|albertsons|walmart|target|costco|publix|"
+    r"health ?mart|good ?neighbor)\b", re.I)
+
 #: Permanently shut. "formerly" is EXCLUDED on purpose: it usually introduces
 #: a previous name for a station that is open today, e.g. "Sandy Spring Fire
 #: Station 4 (Formerly Atlanta Station 39)". Matching "former" as a whole word
@@ -101,6 +125,20 @@ CLOSED = re.compile(
     r"(\bformer\b(?!ly)|\bclosed\b|\bdisused\b|\babandoned\b|\bdemolished\b|"
     r"\bno longer\b|\binactive\b|\bout of service\b|\bvacant\b|\bdefunct\b)",
     re.I)
+
+#: Says THIS place is shut. A successor brand cannot override these.
+CLOSED_DEFINITE = re.compile(
+    r"(\bclosed\b|\bdisused\b|\babandoned\b|\bdemolished\b|\bno longer\b|"
+    r"\binactive\b|\bout of service\b|\bvacant\b|\bdefunct\b)", re.I)
+
+#: "former" on its own, which may describe the PREVIOUS OCCUPANT rather than
+#: this place. "CVS Pharmacy (former Rite Aid)" is an open CVS.
+#:
+#: Split out after a spot-check caught the ordering bug: the closed rule ran
+#: before the closed-chain rule, so that CVS was deleted as "former" before
+#: the successor-brand guard was ever consulted. A name with no successor
+#: brand -- "Former DFW Airport Fire Station 2" -- is still removed.
+FORMER_WORD = re.compile(r"\bformer\b(?!ly)", re.I)
 
 
 def clean(places: list, verbose: bool = True) -> tuple:
@@ -118,9 +156,21 @@ def clean(places: list, verbose: bool = True) -> tuple:
             removed["animal/vet"].append(place)
             continue
 
-        # 2. Permanently shut, any group.
-        if name and CLOSED.search(name):
+        # 2. Permanently shut, any group. A word saying THIS place is shut
+        #    always wins; a bare "former" is overridden by a successor brand,
+        #    because it is then describing who used to be here.
+        if name and CLOSED_DEFINITE.search(name):
             removed["closed/former"].append(place)
+            continue
+        if name and FORMER_WORD.search(name) and not SUCCESSOR_BRAND.search(name):
+            removed["closed/former"].append(place)
+            continue
+
+        # 2b. A chain that closed every store. Skipped when the name also
+        #     carries a successor brand, because that site reopened as
+        #     somebody else and is a real pharmacy today.
+        if name and CLOSED_CHAIN.search(name) and not SUCCESSOR_BRAND.search(name):
+            removed["closed chain (Rite Aid / Bartell)"].append(place)
             continue
 
         # 3. Police: custody and enforcement-only sites.

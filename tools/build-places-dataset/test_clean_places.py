@@ -219,3 +219,66 @@ def test_no_shelter_rule_lives_here():
         "shelter filtering belongs in the harvester's tag rules, not in a "
         "name-matching cleanup"
     )
+
+
+# ------------------------------------------------------- closed chains
+@pytest.mark.parametrize("name", [
+    "Rite Aid",
+    "Rite Aid Pharmacy 05334",
+    "RITE AID",
+    "Rite-Aid",
+    "Bartell Drugs",
+    "Bartell Drug",
+])
+def test_closed_chain_pharmacies_go(name):
+    """Rite Aid shut every US store in October 2025; Bartell Drugs was its
+    subsidiary from 2020. OSM still carried 898 and 5 respectively."""
+    assert not _survives(name, "pharmacy"), f"{name!r} must go"
+
+
+@pytest.mark.parametrize("name", [
+    "CVS Pharmacy (former Rite Aid)",
+    "Walgreens (Former Rite Aid)",
+    "Kroger Pharmacy - former Rite Aid",
+])
+def test_successor_brand_on_a_former_site_stays(name):
+    """The owner's rule: do not remove a store that already has a new name.
+
+    This also pins a real ordering bug. The closed/former rule used to run
+    BEFORE the closed-chain rule, so "former" matched and an open CVS was
+    deleted before the successor-brand guard was ever consulted.
+    """
+    assert _survives(name, "pharmacy"), f"{name!r} must stay"
+
+
+@pytest.mark.parametrize("name", [
+    "CVS (closed)",
+    "Walgreens (CLOSED)",
+    "CVS Pharmacy - Out of Service",
+])
+def test_a_successor_brand_cannot_rescue_a_definitely_closed_store(name):
+    """CLOSED_DEFINITE always wins: those words describe THIS store."""
+    assert not _survives(name, "pharmacy"), f"{name!r} must go"
+
+
+def test_bartell_hardware_is_not_a_pharmacy_chain():
+    """Only 'Bartell Drugs' is the closed chain, not every Bartell."""
+    assert _survives("Bartell Hardware", "supermarket")
+
+
+def test_closed_chain_rule_is_name_scoped_not_group_scoped():
+    """A Rite Aid mapped under another group is still gone."""
+    assert not _survives("Rite Aid", "supermarket")
+
+
+@pytest.mark.parametrize("name", ["Rite Aide", "Rite Aides", "RITE AIDE"])
+def test_misspelled_rite_aide_also_goes(name):
+    """Two survivors of the first run were spelled "Rite Aide". The pattern
+    ended at `aid\\b`, and the word boundary fails before the trailing e."""
+    assert not _survives(name, "pharmacy"), f"{name!r} must go"
+
+
+def test_rite_aid_taken_over_by_walgreens_stays():
+    """"Rite Aid (Walgreens)" is a trading Walgreens on a former Rite Aid
+    site. Found in the real data and correctly kept by the successor guard."""
+    assert _survives("Rite Aid (Walgreens)", "pharmacy")

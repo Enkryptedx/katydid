@@ -62,6 +62,16 @@ LAYERS = {
     "police": 18,
 }
 
+#: The 50 states + DC. USGS covers the territories too, and the brief's scope
+#: is the 50 states + DC, so anything else is dropped to match the
+#: OpenStreetMap list, which was harvested per-jurisdiction and never
+#: included them. Measured on the first full fetch: 242 records outside this
+#: set -- PR 183, GU 25, VI 23, MP 8, AS 3.
+STATES_50_DC = frozenset("""
+AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO
+MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY
+""".split())
+
 PAGE = 2000          # the service's own maxRecordCount
 SLEEP_BETWEEN = 1.0
 HTTP_TIMEOUT = 180
@@ -274,6 +284,19 @@ def main() -> int:
             group, LAYERS[group], not args.no_cache)
         ledger[group] = {"promised": promised, "received": received}
         raw.extend(places)
+
+    # Scope to the 50 states + DC. Done AFTER the promised-vs-received check,
+    # deliberately: the gate is about whether the service gave us everything
+    # it said it had, so narrowing the scope first would make that check
+    # compare against a number nobody promised.
+    outside = [p for p in raw if p.get("_st") not in STATES_50_DC]
+    if outside:
+        from collections import Counter as _Counter
+        tally_out = _Counter(p.get("_st") or "(none)" for p in outside)
+        log(f"\noutside the 50 states + DC: {len(outside):,} removed")
+        for state, count in tally_out.most_common():
+            log(f"  {state:<8} {count:,}")
+        raw = [p for p in raw if p.get("_st") in STATES_50_DC]
 
     # Completeness gate, per group. Refuse to write on ANY shortfall.
     log("\npromised vs received:")
