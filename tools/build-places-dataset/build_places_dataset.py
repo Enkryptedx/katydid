@@ -29,7 +29,10 @@ import os
 import shutil
 import sys
 import time
+import ssl
+import urllib.error
 import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -189,7 +192,74 @@ def build_query(south: float, west: float, north: float, east: float) -> str:
     )
 
 
-def build_area_query(iso: str) -> str:
+def post_strict(endpoint: str, query: str, iso: str) -> list:
+    """POST one query and refuse ANY remark in the response.
+
+    This does the HTTP itself rather than calling cam.post_overpass, and the
+    reason is the whole of Charlie's requirement 2. cam.post_overpass returns
+    only `elements` and DISCARDS the remark, raising solely when the remark
+    contains "error", "timed out" or "out of memory". Overpass can return a
+    PARTIAL result set under a differently-worded remark, which that filter
+    waves through.
+
+    A partial state cached as a complete one is the worst failure available
+    here: the cache file looks finished forever, the resume logic skips it,
+    and the hole is undetectable downstream. So any remark at all fails the
+    state and sends it to the group-by-group retry.
+    """
+    payload = urllib.parse.urlencode({"data": query}).encode("utf-8")
+    request = urllib.request.Request(
+        endpoint,
+        data=payload,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+            "User-Agent": cam.USER_AGENT,
+        },
+    )
+    context = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(request, timeout=cam.HTTP_TIMEOUT,
+                                    context=context) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+            retry_after = response.headers.get("Retry-After")
+    except urllib.error.HTTPError as error:
+        # Honour a server that tells us how long to wait; their usage policy.
+        wait = error.headers.get("Retry-After") if error.headers else None
+        if wait:
+            try:
+                seconds = min(float(wait), 300.0)
+            except ValueError:
+                seconds = 60.0
+            cam.log(f"    {iso}: server asked to wait {seconds:.0f}s")
+            time.sleep(seconds)
+        elif error.code in (429, 504):
+            time.sleep(max(cam.BACKOFF, 30.0))
+        raise cam.OverpassFailure(f"HTTP {error.code}") from error
+    except Exception as error:
+        raise cam.OverpassFailure(type(error).__name__) from error
+
+    if retry_after:
+        try:
+            time.sleep(min(float(retry_after), 300.0))
+        except ValueError:
+            pass
+
+    stripped = raw.lstrip()
+    if not stripped.startswith("{"):
+        raise cam.OverpassFailure("non-JSON response")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise cam.OverpassFailure("undecodable JSON") from error
+
+    remark = str(parsed.get("remark", "")).strip()
+    if remark:
+        raise cam.OverpassFailure(f"remark present: {remark[:110]}")
+    return parsed.get("elements", [])
+
+
+def build_area_query(iso: str, only_group: str | None = None) -> str:
     """All seven groups inside ONE jurisdiction, by boundary not by rectangle.
 
     This exists because a bounding box is not a state. The first DC probe used
@@ -202,8 +272,9 @@ def build_area_query(iso: str) -> str:
     `ISO3166-2` carries US-DC and US-IN and is on the state relation, so it
     selects the jurisdiction exactly without needing a name match.
     """
+    groups = GROUPS if only_group is None else {only_group: GROUPS[only_group]}
     parts = []
-    for selectors in GROUPS.values():
+    for selectors in groups.values():
         for key, value in selectors:
             parts.append(f'nwr["{key}"="{value}"](area.a);')
     return (
@@ -214,20 +285,51 @@ def build_area_query(iso: str) -> str:
     )
 
 
-def query_area(iso: str) -> list:
+def query_area(iso: str, only_group: str | None = None) -> list:
     """Try every endpoint for one jurisdiction. Raises if all fail."""
-    query = build_area_query(iso)
+    query = build_area_query(iso, only_group)
     failures = []
     ordered = cam.endpoints_in_preference_order()
     for index, endpoint in enumerate(ordered):
         try:
-            return cam.post_overpass(endpoint, query)
+            return post_strict(endpoint, query, iso)
         except cam.OverpassFailure as failure:
             host = urllib.parse.urlparse(endpoint).netloc
             failures.append(f"{host} {failure}")
             if index < len(ordered) - 1:
                 time.sleep(cam.BACKOFF)
     raise cam.OverpassFailure("; ".join(failures))
+
+
+def query_area_split(iso: str) -> list:
+    """Retry a failed state one GROUP at a time.
+
+    This is the "split into smaller pieces" fallback. Seven small queries ask
+    Overpass for a fraction of the result set each, which is what gets a big
+    state through when the combined query exceeds a mirror's memory or time
+    budget. Every piece must succeed: a partial state must never be cached.
+    """
+    merged = []
+    for group in GROUP_ORDER:
+        cam.log(f"    split {iso} {group}")
+        merged.extend(query_area(iso, only_group=group))
+        time.sleep(cam.SLEEP_BETWEEN)
+    return merged
+
+
+def write_state_atomic(path: str, kept: list) -> None:
+    """Write to a temp file in the same directory, then rename.
+
+    os.replace is atomic within a filesystem, so a run killed mid-write leaves
+    either the previous file or nothing -- never a truncated state that the
+    resume logic would read back as complete.
+    """
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(kept, handle, separators=(",", ":"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
 
 
 def classify(tags: dict) -> str | None:
@@ -433,6 +535,16 @@ def main() -> int:
                              "only the gap.")
     parser.add_argument("--skip", action="append", metavar="ISO",
                         help="Skip a jurisdiction (repeatable).")
+    parser.add_argument("--limit", type=int, default=None, metavar="N",
+                        help="Stop after N NEW states. Cached states do not "
+                             "count towards it, so repeated runs march "
+                             "forward instead of re-counting work already "
+                             "done. Lets the harvest be driven in "
+                             "foreground batches that fit inside a command "
+                             "time limit.")
+    parser.add_argument("--only", action="append", metavar="ISO",
+                        help="Harvest only these jurisdictions (repeatable). "
+                             "Used to take a big state on its own.")
     parser.add_argument("--step", type=float, default=None,
                         help="Tile size in degrees for --bbox (default 1.0).")
     parser.add_argument("--no-cache", action="store_true",
@@ -452,6 +564,9 @@ def main() -> int:
         per_state: dict = {}
         raw: list = []
         todo = [s for s in STATES if s not in (args.skip or [])]
+        if args.only:
+            todo = [s for s in todo if s in args.only]
+        fetched_new = 0
         for index, iso in enumerate(todo, 1):
             path = area_cache_path(iso)
             if os.path.exists(path) and not args.no_cache:
@@ -460,16 +575,32 @@ def main() -> int:
                 stats["cached"] += 1
                 cam.log(f"[{index}/{len(todo)}] {iso} cached {len(kept)}")
             else:
+                # --limit counts only states actually fetched, so a batch of
+                # 4 means 4 NEW states however many are already cached.
+                if args.limit is not None and fetched_new >= args.limit:
+                    cam.log(f"limit {args.limit} new states reached; stopping "
+                            f"before {iso}. Re-run to continue.")
+                    break
                 check_disk()
                 try:
                     elements = query_area(iso)
                 except cam.OverpassFailure as failure:
-                    # Record and carry on. A state that failed is simply not in
-                    # the cache, so re-running picks up exactly the gap.
-                    stats["failed"] += 1
-                    stats["failed_tiles"].append({"area": iso, "error": str(failure)})
-                    cam.log(f"[{index}/{len(todo)}] {iso} FAILED {failure}")
-                    continue
+                    # Charlie's requirement 2: a cut-short answer must never be
+                    # saved as a full one. post_strict already turned any
+                    # remark into a failure, so landing here can mean the state
+                    # was partial. Retry it split one group at a time, which is
+                    # a fraction of the result set per query.
+                    cam.log(f"[{index}/{len(todo)}] {iso} first try failed ({failure}); splitting")
+                    try:
+                        elements = query_area_split(iso)
+                    except cam.OverpassFailure as split_failure:
+                        # Still bad: leave it OUT of the cache entirely so a
+                        # re-run picks up precisely this hole.
+                        stats["failed"] += 1
+                        stats["failed_tiles"].append(
+                            {"area": iso, "error": str(split_failure)})
+                        cam.log(f"[{index}/{len(todo)}] {iso} FAILED after split: {split_failure}")
+                        continue
                 kept = []
                 for element in elements:
                     converted = to_place(element)
@@ -481,9 +612,11 @@ def main() -> int:
                         continue
                     if place:
                         kept.append(place)
-                with open(path, "w", encoding="utf-8") as handle:
-                    json.dump(kept, handle, separators=(",", ":"))
+                # Atomic: temp file then rename, so a kill mid-write cannot
+                # leave a truncated state that resume would read as complete.
+                write_state_atomic(path, kept)
                 stats["queried"] += 1
+                fetched_new += 1
                 cam.log(f"[{index}/{len(todo)}] {iso} {len(elements)} elements -> {len(kept)} kept")
                 time.sleep(cam.SLEEP_BETWEEN)
             per_state[iso] = {}
@@ -491,6 +624,11 @@ def main() -> int:
                 per_state[iso][place["g"]] = per_state[iso].get(place["g"], 0) + 1
             raw.extend(kept)
 
+        done = len([s for s in STATES if os.path.exists(area_cache_path(s))])
+        cam.log(f"states cached: {done}/51")
+        if done < 51:
+            cam.log("INCOMPLETE — not writing the national file yet; re-run to continue")
+            return 1
         cam.log(f"raw across {len(per_state)} jurisdictions: {len(raw):,}")
         places = dedupe(raw, stats)
         for place in places:
