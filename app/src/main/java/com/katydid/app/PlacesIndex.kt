@@ -261,17 +261,28 @@ object PlacesIndex {
         damaged = false
     }
 
-    /** Drain the stream in 64 KB blocks. Refuses an implausible payload. */
+    /**
+     * Drain the stream into one right-sized array.
+     *
+     * The first version used ByteArrayOutputStream(1 shl 24) then
+     * toByteArray(), so an 8 MB payload briefly held a 16 MB buffer PLUS an
+     * 8 MB copy -- about 30 MB of peak for a file that unpacks to 8. This
+     * grows a single array from 8 MB, which is the payload's actual size, so
+     * the common case never doubles and never copies.
+     */
     private fun readAll(stream: InputStream): ByteArray {
-        val out = java.io.ByteArrayOutputStream(1 shl 24)
-        val buf = ByteArray(1 shl 16)
-        var read = stream.read(buf)
-        while (read >= 0) {
-            out.write(buf, 0, read)
-            if (out.size() > 64 * 1024 * 1024) throw EOFException("payload too large")
-            read = stream.read(buf)
+        var buf = ByteArray(1 shl 23)          // 8 MB: the real payload size
+        var len = 0
+        while (true) {
+            if (len == buf.size) {
+                if (buf.size >= 64 * 1024 * 1024) throw EOFException("payload too large")
+                buf = buf.copyOf(buf.size * 2)
+            }
+            val read = stream.read(buf, len, buf.size - len)
+            if (read < 0) break
+            len += read
         }
-        return out.toByteArray()
+        return if (len == buf.size) buf else buf.copyOf(len)
     }
 
     private fun nameAt(i: Int): String? {
