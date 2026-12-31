@@ -1,0 +1,48 @@
+{
+  "counts": {
+    "drinking_water": 26139,
+    "fire_station": 56550,
+    "fuel": 128661,
+    "hospital": 8515,
+    "pharmacy": 32685,
+    "police": 22122,
+    "supermarket": 42470
+  },
+  "credits": [
+    "\u00a9 OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright)",
+    "USGS National Structures Dataset, U.S. Public Domain. Credit: U.S. Geological Survey",
+    "All The Places (alltheplaces.xyz), CC0"
+  ],
+  "dataDate": "2026-12-31",
+  "flags": {
+    "emergencyRoom": 1,
+    "mayBeClosed": 4,
+    "specialty": 2
+  },
+  "groups": [
+    "drinking_water",
+    "fire_station",
+    "fuel",
+    "hospital",
+    "pharmacy",
+    "police",
+    "supermarket"
+  ],
+  "gzipBytes": 3243261,
+  "mayBeClosed": 592,
+  "rawBytes": 8027697,
+  "sha256": "69548c8587bae62d0e7f0ce23388136e158e82bcecda1562e2af89a686fd4d30",
+  "source": "data/places-merged.json",
+  "sourceDates": {
+    "alltheplaces": {
+      "fuel": "2026-12-31",
+      "pharmacy": "2026-12-31",
+      "supermarket": "2026-12-31"
+    },
+    "alltheplaces_run": "2026-12-26-13-32-33",
+    "alltheplaces_walmart_run": "2026-12-05-13-32-33",
+    "openstreetmap": "2026-12-31",
+    "usgs": "2026-12-31"
+  },
+  "total": 317142
+}

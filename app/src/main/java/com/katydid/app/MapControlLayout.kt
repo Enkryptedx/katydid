@@ -171,14 +171,18 @@ internal object MapControlLayout {
         val filter: Rect?,
         val offline: Rect?,
         val savePrompt: Rect?,
+        /** Places, at the top left. */
+        val places: Rect? = null,
+        /** The compass's slot, below Places. The caller decides if it shows. */
+        val compass: Rect? = null,
         val topArrangement: Arrangement = Arrangement.STACKED,
         val bottomArrangement: Arrangement = Arrangement.STACKED,
     ) {
         /** Every control actually on screen, for invariant checks. */
         fun visible(): List<Rect> =
-            listOfNotNull(zoomIn, zoomOut, locate, filter, offline, savePrompt)
+            listOfNotNull(zoomIn, zoomOut, locate, filter, offline, savePrompt, places, compass)
 
-        /** Every button on screen - the save prompt is not one. */
+        /** Every right-hand button on screen - not the prompt, Places or compass. */
         fun buttons(): List<Rect> = listOfNotNull(zoomIn, zoomOut, locate, filter, offline)
     }
 
@@ -229,6 +233,13 @@ internal object MapControlLayout {
     /** Map must be at least this tall for the save prompt to be shown. */
     const val SAVE_PROMPT_MIN_HEIGHT_DP =
         SAVE_PROMPT_BOTTOM + SAVE_PROMPT_HEIGHT_DP + TOP_MARGIN_DP
+
+    /** Map must be at least this tall for the Places button, prompt or not. */
+    const val PLACES_MIN_HEIGHT_DP =
+        ATTRIBUTION_CLEARANCE_DP + SAVE_PROMPT_HEIGHT_DP + GAP_DP + BUTTON_DP + TOP_INSET_DP
+
+    /** The same for the compass, which sits one slot below Places. */
+    const val COMPASS_MIN_HEIGHT_DP = PLACES_MIN_HEIGHT_DP + BUTTON_DP + GAP_DP
 
     /**
      * A deliberately pessimistic floor for "the map on a real phone, with a
@@ -413,6 +424,27 @@ internal object MapControlLayout {
             null
         }
 
+        // ---- the left column: Places, then the compass -----------------------
+        //
+        // Top-anchored on the left edge. The heights below leave room for the
+        // attribution strip and the save prompt under them, whether or not the
+        // prompt is showing, so neither can appear and then vanish. The width
+        // check keeps them clear of the bottom row on a very narrow map.
+        val leftFits = leftmostButton >= EDGE_DP + BUTTON_DP + GAP_DP
+        fun leftSlot(downFromTop: Float) = Rect(
+            left = EDGE_DP,
+            right = EDGE_DP + BUTTON_DP,
+            bottom = mapHeightDp - downFromTop - BUTTON_DP,
+            top = mapHeightDp - downFromTop,
+        )
+        val places =
+            if (leftFits && mapHeightDp >= PLACES_MIN_HEIGHT_DP) leftSlot(TOP_INSET_DP) else null
+        val compass = if (leftFits && mapHeightDp >= COMPASS_MIN_HEIGHT_DP) {
+            leftSlot(TOP_INSET_DP + BUTTON_DP + GAP_DP)
+        } else {
+            null
+        }
+
         return Controls(
             zoomIn = zoomIn,
             zoomOut = zoomOut,
@@ -420,6 +452,8 @@ internal object MapControlLayout {
             filter = filter,
             offline = offline,
             savePrompt = savePrompt,
+            places = places,
+            compass = compass,
             topArrangement = topArrangement,
             bottomArrangement = bottomArrangement,
         )

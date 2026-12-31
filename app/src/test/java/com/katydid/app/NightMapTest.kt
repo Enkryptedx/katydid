@@ -180,10 +180,12 @@ class NightMapTest {
         // location dot, its invisible placement claim, the saved raster and
         // the dark red wash over it.
         // ...plus the arrow that replaces the dot while moving.
-        val expectedLayers = 5 + CameraKind.entries.size * 3 + 6
+        // ...plus two for the place pins: the ring round a picked one, and the pins.
+        val expectedLayers = 5 + CameraKind.entries.size * 3 + 6 + 2
         assertEquals(expectedLayers, NewMap.appLayerIds().size)
-        // The national cell source, one per kind, the dot's source and the raster.
-        assertEquals(1 + CameraKind.entries.size + 2, NewMap.appSourceIds().size)
+        // The national cell source, one per kind, the dot's source, the raster
+        // and the place pins.
+        assertEquals(1 + CameraKind.entries.size + 3, NewMap.appSourceIds().size)
         // No duplicates: a repeated id would mean two layers fighting over one
         // name, and MapLibre silently keeps whichever was added last.
         assertEquals(NewMap.appLayerIds().size, NewMap.appLayerIds().toSet().size)

@@ -86,6 +86,9 @@ object SettingsWording {
         "Old map base" to "Natural Earth (public domain) \u00b7 street detail: OpenStreetMap France tiles, \u00a9 OpenStreetMap contributors",
         "New map and state maps" to "\u00a9 OpenStreetMap contributors, ODbL \u00b7 Protomaps builds \u00b7 US Census Bureau state boundaries",
         "Map renderer" to "MapLibre Native (BSD-2) \u00b7 osmdroid (Apache 2.0)",
+        "Places data" to "\u00a9 OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright)",
+        "Places data" to "USGS National Structures Dataset \u00b7 U.S. Public Domain \u00b7 Credit: U.S. Geological Survey",
+        "Places data" to "All The Places (alltheplaces.xyz) \u00b7 CC0",
         "Fonts" to "Inter, Space Grotesk, Noto Sans \u00b7 SIL Open Font License 1.1",
         "Libraries" to "Jetpack Compose, AndroidX, Kotlin coroutines \u00b7 Apache 2.0",
     )

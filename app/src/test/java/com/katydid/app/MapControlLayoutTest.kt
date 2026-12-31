@@ -272,11 +272,13 @@ class MapControlLayoutTest {
             assertNotNull(controls.filter)
             assertNotNull(controls.offline)
             assertNotNull(controls.savePrompt)
-            // Five buttons and the prompt. The count is asserted, not just the
+            assertNotNull(controls.places)
+            assertNotNull(controls.compass)
+            // Five buttons, the prompt, Places and the compass. The count is asserted, not just the
             // nullability, so that adding a control to Controls without adding
             // it to visible() fails here rather than silently leaving it out of
             // every sweep in this file - which is the shape of the vc66 miss.
-            assertEquals(6, controls.visible().size)
+            assertEquals(8, controls.visible().size)
             assertEquals(5, controls.buttons().size)
         }
     }
@@ -376,6 +378,8 @@ class MapControlLayoutTest {
                 assertNotNull(why, controls.filter)
                 assertNotNull(why, controls.offline)
                 assertEquals(why, 5, controls.buttons().size)
+                assertNotNull(why, controls.places)
+                assertNotNull(why, controls.compass)
                 height += 1f
             }
         }
@@ -497,6 +501,40 @@ class MapControlLayoutTest {
                         "locate kept while filter was dropped at $width x $height",
                         controls.filter,
                     )
+                }
+                height += 1f
+            }
+        }
+    }
+
+    @Test
+    fun `Places and the compass are placed from this object, not by hand`() {
+        val source = mainActivitySource()
+        assertTrue(source.contains("controls.places"))
+        assertTrue(source.contains("controls.compass"))
+        assertFalse(
+            "the hand-placed compass is back",
+            source.contains("padding(start = 8.dp, top = 8.dp)"),
+        )
+    }
+
+    @Test
+    fun `Places sits above the compass, on the left, and neither vanishes as the map grows`() {
+        for (width in widths) {
+            var sawPlaces = false
+            var sawCompass = false
+            var height = 0f
+            while (height <= 1200f) {
+                val controls = MapControlLayout.layout(width, height, wantSavePrompt = true)
+                if (controls.places != null) sawPlaces = true
+                if (controls.compass != null) sawCompass = true
+                if (sawPlaces) assertNotNull("Places vanished at $width x $height", controls.places)
+                if (sawCompass) assertNotNull("compass vanished at $width x $height", controls.compass)
+                val places = controls.places
+                val compass = controls.compass
+                if (places != null && compass != null) {
+                    assertTrue(places.bottom >= compass.top + MapControlLayout.GAP_DP - 0.001f)
+                    assertTrue(places.right < width / 2f)
                 }
                 height += 1f
             }

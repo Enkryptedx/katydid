@@ -100,6 +100,9 @@ class GeoJsonOutputTest {
             val p = cells.getJSONObject(i).getJSONObject("properties")
             if (p.getString("kind") == "ALPR") {
                 assertEquals(3, p.getInt("n")); assertEquals(3, p.getInt("n_ALPR")); assertFalse(p.has("i"))
+                // Only its own kind's count. The zeros for the other kinds were
+                // most of a string that ran a small phone out of memory.
+                assertFalse(p.has("n_CAMERA"))
             } else {
                 assertEquals(1, p.getInt("n")); assertEquals(1, p.getInt("n_CAMERA")); assertTrue(p.has("i"))
             }
