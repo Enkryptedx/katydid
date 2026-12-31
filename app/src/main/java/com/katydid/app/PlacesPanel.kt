@@ -98,10 +98,10 @@ object PlacesWording {
      * the shared helper's rule rather than a second one invented here.
      */
     fun distanceAndDirection(
-        metres: Double,
+        meters: Double,
         bearingDegrees: Double,
         metric: Boolean = Units.metric,
-    ): String = "${Units.distance(metres, metric)}, ${directionWord(bearingDegrees)}"
+    ): String = "${Units.distance(meters, metric)}, ${directionWord(bearingDegrees)}"
 
     /** The notes a card shows, in the order they are shown. Empty when none
      *  apply, which is the common case for most kinds. */
@@ -157,11 +157,11 @@ object PlacesWording {
     fun rowDescription(
         group: String,
         name: String?,
-        metres: Double,
+        meters: Double,
         bearingDegrees: Double,
         metric: Boolean = Units.metric,
     ): String = "${displayName(group, name)}, " +
-        distanceAndDirection(metres, bearingDegrees, metric)
+        distanceAndDirection(meters, bearingDegrees, metric)
 }
 
 // ---------------------------------------------------------------- screen
@@ -327,7 +327,7 @@ private fun PlaceCard(
     onDismiss: () -> Unit,
 ) {
     val kind = PlacesWording.kindFor(place.group)?.singular.orEmpty()
-    val metres = PlacesIndex.metresBetween(fromLat, fromLon, place.lat, place.lon)
+    val meters = PlacesIndex.metresBetween(fromLat, fromLon, place.lat, place.lon)
     val bearing = PlacesIndex.bearing(fromLat, fromLon, place.lat, place.lon)
     val notes = PlacesWording.cardNotes(
         place.group, place.hasEmergencyRoom, place.isSpecialty, place.mayBeClosed,
@@ -348,7 +348,7 @@ private fun PlaceCard(
         )
         PanelText(kind, colour = KatydidColors.TextMuted, size = 13)
         PanelText(
-            PlacesWording.distanceAndDirection(metres, bearing),
+            PlacesWording.distanceAndDirection(meters, bearing),
             colour = KatydidColors.TextPrimary,
             size = 14,
         )
