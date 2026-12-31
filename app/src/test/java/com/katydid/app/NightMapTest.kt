@@ -180,8 +180,8 @@ class NightMapTest {
         // location dot, its invisible placement claim, the saved raster and
         // the dark red wash over it.
         // ...plus the arrow that replaces the dot while moving.
-        // ...plus three for the place pins: the picked ring, the disc, the letter.
-        val expectedLayers = 5 + CameraKind.entries.size * 3 + 6 + 3
+        // ...plus two for the place pins: the ring round a picked one, and the pins.
+        val expectedLayers = 5 + CameraKind.entries.size * 3 + 6 + 2
         assertEquals(expectedLayers, NewMap.appLayerIds().size)
         // The national cell source, one per kind, the dot's source, the raster
         // and the place pins.

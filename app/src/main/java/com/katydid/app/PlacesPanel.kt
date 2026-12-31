@@ -167,6 +167,19 @@ object PlacesWording {
     fun dataDateLine(date: String?): String? =
         date?.trim()?.takeIf { it.isNotEmpty() }?.let { "Places data from $it" }
 
+    /**
+     * The one thing worth knowing before tapping a row, or null. In the list
+     * and not only on the card, because somebody hurt is reading the list: the
+     * nearest hospital may be a cancer center, and the emergency room is the
+     * fifth one down.
+     */
+    fun rowNote(place: PlacesIndex.Place): String? = when {
+        place.group == "hospital" && place.isSpecialty -> "Specialty hospital"
+        place.group == "hospital" && place.hasEmergencyRoom -> "Emergency room"
+        place.mayBeClosed -> "May be closed"
+        else -> null
+    }
+
     /** What TalkBack reads for one row. */
     fun rowDescription(
         group: String,
@@ -401,6 +414,7 @@ fun PlacesPanel(
 private fun PlaceRow(hit: PlacesIndex.Near, onClick: () -> Unit) {
     val name = PlacesWording.displayName(hit.place.group, hit.place.name)
     val line = PlacesWording.distanceAndDirection(hit.metres, hit.bearingDegrees)
+    val note = PlacesWording.rowNote(hit.place)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -408,14 +422,18 @@ private fun PlaceRow(hit: PlacesIndex.Near, onClick: () -> Unit) {
             .clickable { onClick() }
             .padding(vertical = 10.dp, horizontal = 4.dp)
             .clearAndSetSemantics {
-                contentDescription = PlacesWording.rowDescription(
-                    hit.place.group, hit.place.name, hit.metres, hit.bearingDegrees,
-                )
+                contentDescription = listOfNotNull(
+                    PlacesWording.rowDescription(
+                        hit.place.group, hit.place.name, hit.metres, hit.bearingDegrees,
+                    ),
+                    note,
+                ).joinToString(", ")
             },
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         PanelText(name, weight = FontWeight.SemiBold)
         PanelText(line, colour = KatydidColors.TextMuted, size = 13)
+        note?.let { PanelText(it, colour = KatydidColors.TextPrimary, size = 13) }
     }
 }
 

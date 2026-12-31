@@ -1,7 +1,12 @@
 package com.katydid.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Typeface
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -123,14 +128,19 @@ internal object PlacesPins {
     const val SOURCE = "places-pins"
     const val PICKED_LAYER = "places-pin-picked"
     const val DISC_LAYER = "places-pin-disc"
-    const val LETTER_LAYER = "places-pin-letter"
+
+    /** The style's name for one kind's picture. */
+    private fun imageId(letter: String) = "places-pin-$letter"
 
     /** Draw [json], adding the source and layers if this style has none yet. */
-    fun draw(style: Style, json: String, night: Boolean) {
+    fun draw(style: Style, json: String, night: Boolean, density: Float) {
         val source = style.getSource(SOURCE) as? GeoJsonSource
         if (source != null) {
             source.setGeoJson(json)
             return
+        }
+        for (look in PlacesPinRules.LOOKS.values) {
+            style.addImage(imageId(look.letter), pinBitmap(density, look, night))
         }
         style.addSource(GeoJsonSource(SOURCE, json))
         // Under the person's own dot when it is already there, so the dot is
@@ -150,29 +160,44 @@ internal object PlacesPins {
             ).withFilter(Expression.eq(Expression.get("p"), Expression.literal(true))),
             above,
         )
+        // Disc, rim and letter are ONE picture. As separate layers every letter
+        // was drawn above every disc, so a pharmacy inside a supermarket came
+        // out as an R, an x and an S on top of each other.
         style.addLayerBelow(
-            CircleLayer(DISC_LAYER, SOURCE).withProperties(
-                PropertyFactory.circleRadius(11f),
-                PropertyFactory.circleColor(if (night) NIGHT_FILL else "#FFFFFF"),
-                PropertyFactory.circleStrokeColor(rim),
-                PropertyFactory.circleStrokeWidth(2f),
+            SymbolLayer(DISC_LAYER, SOURCE).withProperties(
+                PropertyFactory.iconImage(
+                    Expression.concat(Expression.literal(imageId("")), Expression.get("t")),
+                ),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
             ),
             above,
         )
-        style.addLayerBelow(
-            SymbolLayer(LETTER_LAYER, SOURCE).withProperties(
-                PropertyFactory.textField(Expression.get("t")),
-                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-                PropertyFactory.textSize(12f),
-                PropertyFactory.textColor(rim),
-                // Heavier than the font: a hairline letter is lost outdoors.
-                PropertyFactory.textHaloColor(rim),
-                PropertyFactory.textHaloWidth(0.4f),
-                PropertyFactory.textAllowOverlap(true),
-                PropertyFactory.textIgnorePlacement(true),
-            ),
-            above,
-        )
+    }
+
+    /** One kind's pin: a disc, a colored rim and its letter. */
+    private fun pinBitmap(density: Float, look: PlacesPinRules.Look, night: Boolean): Bitmap {
+        val px = (PIN_DP * density).toInt().coerceAtLeast(24)
+        val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        // MapLibre draws a picture at its pixels divided by its own density.
+        bitmap.density = (density * 160f).toInt()
+        val canvas = Canvas(bitmap)
+        val middle = px / 2f
+        val rimWidth = 2f * density
+        val ink = Color.parseColor(if (night) NIGHT_INK else look.color)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = Color.parseColor(if (night) NIGHT_FILL else "#FFFFFF")
+        canvas.drawCircle(middle, middle, middle - rimWidth / 2f, paint)
+        paint.color = ink
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = rimWidth
+        canvas.drawCircle(middle, middle, middle - rimWidth, paint)
+        paint.style = Paint.Style.FILL
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = (if (look.letter.length > 1) 11f else 13f) * density
+        canvas.drawText(look.letter, middle, middle - (paint.ascent() + paint.descent()) / 2f, paint)
+        return bitmap
     }
 
     /** The place whose pin is nearest the finger, or null if none is under it. */
@@ -193,6 +218,9 @@ internal object PlacesPins {
                 dx * dx + dy * dy
             }
     }
+
+    /** Across, rim included. */
+    private const val PIN_DP = 26f
 
     private const val NIGHT_FILL = "#2A1013"
     private const val NIGHT_INK = "#C2434B"

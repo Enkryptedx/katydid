@@ -240,7 +240,6 @@ object NewMap {
         add(SAVED_TINT_LAYER)
         add(PlacesPins.PICKED_LAYER)
         add(PlacesPins.DISC_LAYER)
-        add(PlacesPins.LETTER_LAYER)
     }
 
     /** Every source the app adds. */
@@ -1412,7 +1411,7 @@ internal fun NewMapScreen(
         if (styleRef !== style) return@LaunchedEffect
         // Nothing to draw and nothing drawn yet: leave the style alone.
         if (built.first.isEmpty() && style.getSource(PlacesPins.SOURCE) == null) return@LaunchedEffect
-        PlacesPins.draw(style, built.second, night)
+        PlacesPins.draw(style, built.second, night, context.resources.displayMetrics.density)
         drawnPlaces.value = built.first
     }
 

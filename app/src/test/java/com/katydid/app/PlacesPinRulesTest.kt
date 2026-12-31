@@ -94,4 +94,14 @@ class PlacesPinRulesTest {
         assertEquals("Hide these from the map", PlacesWording.toggleLabel(onMap = true))
         assertEquals("Show these on the map", PlacesWording.toggleLabel(onMap = false))
     }
+
+    @Test
+    fun `the list says which hospital has an emergency room, and which may not take one`() {
+        val plain = place()
+        assertEquals(null, PlacesWording.rowNote(plain))
+        assertEquals("Emergency room", PlacesWording.rowNote(plain.copy(hasEmergencyRoom = true)))
+        // A specialty hospital is never offered as an emergency room.
+        assertEquals("Specialty hospital", PlacesWording.rowNote(plain.copy(hasEmergencyRoom = true, isSpecialty = true)))
+        assertEquals("May be closed", PlacesWording.rowNote(place(group = "pharmacy").copy(mayBeClosed = true)))
+    }
 }

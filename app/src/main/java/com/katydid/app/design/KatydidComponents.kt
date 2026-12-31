@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.katydid.app.R
@@ -721,6 +723,18 @@ data class NavItem(
 )
 
 /**
+ * The tab labels' size. They grow with the phone's text size up to
+ * [NAV_LABEL_MAX_SCALE] and then stop: five words share one row, and past that
+ * they were cut to "Followin" and "Nigh". The icons and the spoken names are
+ * unaffected.
+ */
+@Composable
+private fun navLabelSize(): TextUnit =
+    (10f * minOf(1f, NAV_LABEL_MAX_SCALE / LocalDensity.current.fontScale)).sp
+
+private const val NAV_LABEL_MAX_SCALE = 1.25f
+
+/**
  * The bottom bar, plus the night-mode switch.
  *
  * The switch lives here because this bar is the one piece of chrome every
@@ -774,7 +788,7 @@ fun KatydidBottomNav(
                     color = tint,
                     fontFamily = SpaceGrotesk,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 10.sp,
+                    fontSize = navLabelSize(),
                     maxLines = 1,
                 )
             }
@@ -866,7 +880,7 @@ fun NightModeSwitch(
             color = tint,
             fontFamily = SpaceGrotesk,
             fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 10.sp,
+            fontSize = navLabelSize(),
             maxLines = 1,
         )
     }
