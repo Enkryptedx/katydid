@@ -56,6 +56,30 @@ POLICE_DROP = re.compile(
     r"penitentiary|impound|tow (yard|lot)|border patrol|"
     r"immigration and customs|\bice\b processing)\b", re.I)
 
+#: Removed even when the name also names a sheriff or police department,
+#: because these are a custody or support UNIT rather than somewhere a person
+#: can walk in for help.
+POLICE_HARD_DROP = re.compile(
+    r"\b(training|academy|impound|tow (yard|lot)|"
+    r"corrections bureau|corrections division|correctional bureau|"
+    r"jail division|detention division|warrants division)\b", re.I)
+
+#: Rescues a police place whose name ALSO says it is a sheriff's office or a
+#: police department/station.
+#:
+#: Why this exists: the first pass removed anything matching jail/detention,
+#: which swept up "Garza County Sheriff's Office & Jail" and "Traill County
+#: Sheriff's Department/Jail". In a small county that shared building IS the
+#: only law enforcement for miles, so deleting it is the wrong-place failure
+#: this cleanup is supposed to prevent, pointing the other way. A name that is
+#: ONLY a jail ("Harris County Jail") still goes.
+POLICE_RESCUE = re.compile(
+    r"(sheriff|police department|police dept|police station|"
+    r"\bpolice\b.*\b(hq|headquarters|precinct|substation|post)\b|"
+    r"\b(hq|headquarters|precinct|substation)\b.*\bpolice\b|"
+    r"state (police|patrol)|highway patrol|marshal's office|public safety)",
+    re.I)
+
 #: Training-only sites, for both police and fire.
 TRAINING = re.compile(
     r"\b(training (center|centre|facility|academy|ground|grounds|site|tower)|"
@@ -100,13 +124,22 @@ def clean(places: list, verbose: bool = True) -> tuple:
             continue
 
         # 3. Police: custody and enforcement-only sites.
-        if group == "police" and name and POLICE_DROP.search(name):
-            removed["police: custody/enforcement"].append(place)
-            continue
+        #    A shared sheriff's-office-and-jail building is KEPT; a name that
+        #    is only a jail, or that names a custody/support unit, is not.
+        if group == "police" and name:
+            if POLICE_HARD_DROP.search(name):
+                removed["police: custody/support unit"].append(place)
+                continue
+            if POLICE_DROP.search(name) and not POLICE_RESCUE.search(name):
+                removed["police: custody only"].append(place)
+                continue
 
-        # 4. Training-only, police and fire. A name that also proves a real
-        #    operational station is kept.
-        if group in ("police", "fire_station") and name and TRAINING.search(name):
+        # 4. Training-only, fire. A name that also proves a real operational
+        #    station is kept, so "Fire Station 2 & Training" stays.
+        #    (Police training is handled above by POLICE_HARD_DROP, which is
+        #    unconditional: a sheriff's training academy is still not a place
+        #    to walk into for help.)
+        if group == "fire_station" and name and TRAINING.search(name):
             if not REAL_STATION.search(name):
                 removed[f"{group}: training-only"].append(place)
                 continue
